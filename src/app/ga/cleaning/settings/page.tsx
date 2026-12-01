@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 import {
     AlertTriangle,
     ChevronDown,
@@ -824,16 +826,12 @@ export default function CleaningSettingsPage() {
     const inactiveRoomCount = rooms.length - activeRoomCount;
 
     return (
-        <div className="max-w-5xl mx-auto px-4 py-6">
-            {/* Header */}
-            <div className="mb-4">
-                <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                    Pengaturan Inspeksi
-                </h1>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                    Atur daftar pemeriksaan, ruangan, jadwal petugas, dan pemantau kebersihan.
-                </p>
-            </div>
+        <div className="max-w-6xl mx-auto">
+            <InspectionPageHeader
+                domain="cleaning"
+                title="Pengaturan Inspeksi Ruangan"
+                description="Atur template checklist, daftar ruangan, penugasan petugas kebersihan, serta pemeriksa dan pemantau ruangan."
+            />
 
             {/* Sticky Tab Bar */}
             <div className="sticky top-0 z-10 bg-background/95 backdrop-blur -mx-4 px-4 border-b border-border">
@@ -1337,17 +1335,13 @@ export default function CleaningSettingsPage() {
                                 </div>
 
                                 <div className="flex items-center gap-2 shrink-0">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setShowOutsourceModal(true);
-                                            void fetchOutsourceUsers();
-                                        }}
+                                    <Link
+                                        href="/ga/outsource-users"
                                         className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium border border-border rounded-md hover:bg-muted text-foreground min-h-[42px]"
                                     >
                                         <UserPlus className="h-4 w-4 text-primary" />
-                                        Petugas Outsource
-                                    </button>
+                                        Kelola Akun Outsource
+                                    </Link>
                                     <button
                                         type="button"
                                         onClick={() => openAssignModal()}

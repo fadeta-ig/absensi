@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Loader2, AlertTriangle } from "lucide-react";
 import SettingsTabs, { type SettingsTab } from "@/components/equipment/settings/SettingsTabs";
+import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 import TemplatesTab from "@/components/equipment/settings/TemplatesTab";
 import UnitsTab from "@/components/equipment/settings/UnitsTab";
 import AssignmentsTab from "@/components/equipment/settings/AssignmentsTab";
@@ -83,14 +84,24 @@ export default function EquipmentSettingsPanel({
             ? "Anda ditunjuk Admin GA untuk mengelola area pengaturan peralatan di bawah."
             : "Atur standar inspeksi, daftar alat, produk, penugasan petugas, dan hak akses.";
 
+    const isGaMode = mode === "ga";
+
     return (
-        <div className="max-w-5xl mx-auto px-4 py-6">
+        <div className={isGaMode ? "max-w-6xl mx-auto" : "max-w-5xl mx-auto px-4 py-6"}>
+            {isGaMode && (
+                <InspectionPageHeader
+                    domain="equipment"
+                    title="Pengaturan Inspeksi Peralatan"
+                    description="Atur standar checklist alat produksi, master unit alat, pemetaan produk, penugasan petugas, atasan peninjau, dan delegasi PIC."
+                />
+            )}
             <SettingsTabs
                 activeTab={activeTab}
                 onChange={setSelectedTab}
                 visibleTabs={visibleTabs}
                 subtitle={subtitle}
                 backHref={backHref}
+                hideTitle={isGaMode}
                 counts={{
                     templates: data.templates.length,
                     units: data.units.length,

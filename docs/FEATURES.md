@@ -110,6 +110,7 @@ via PATCH. Daftar dan filter karyawan menampilkan shift efektif beserta sumber r
 - **Sinkronisasi Role Atomik**: Penetapan yang belum berakhir menambahkan atau mempertahankan role `CLEANING_WORKER`; pengakhiran penetapan terakhir pada hari berjalan menghapus role dalam transaksi database yang sama. Tanggal efektif tetap menentukan ruangan yang boleh diakses.
 - **Rekap Bulanan (`/ga/cleaning/recap`)**: WIG002 melihat matriks per ruangan untuk bulan lampau atau berjalan. Tanggal tanpa record menampilkan `BELUM`. Tanggal mendatang menampilkan pratinjau template tanpa membuat record.
 - **Persetujuan Bulanan**: GA menetapkan dua reviewer internal (`INSPECTED_BY` dan `KNOWN_BY`). Reviewer menandatangani dari portal employee; tanda tangan berversi dapat dibuka kembali dengan alasan dan diekspor ke PDF.
+- **Pusat Ringkasan & Navigasi Inspeksi Terpadu (`/ga/inspections`)**: Sidebar **Inspeksi** mengelompokkan sub-menu berdasarkan domain (**Ruangan & Kebersihan**, **Alat Produksi**, **Lintas Inspeksi**). Halaman hub `/ga/inspections` (`GET /api/ga/inspections/summary`, read-only dengan RBAC per domain) menyandingkan progres harian & tanda tangan bulanan ruangan, antrean status inspeksi peralatan (klik kartu/baris langsung membuka `/ga/equipment/recap` terfilter lewat URL query), serta ringkasan cakupan akun outsource. Seluruh halaman inspeksi memakai `InspectionPageHeader` dengan badge warna domain (emerald untuk Ruangan, amber untuk Peralatan, indigo untuk Outsource) dan tab sub-navigasi antar-halaman per domain (termasuk `/ga/cleaning/holidays`).
 
 ---
 

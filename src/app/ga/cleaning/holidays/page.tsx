@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, AlertTriangle, Plus, Trash2, X, CalendarOff } from "lucide-react";
+import { Loader2, AlertTriangle, Plus, Trash2, X } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { reportClientError, getResponseErrorMessage } from "@/lib/clientErrors";
 import AccessibleModal from "@/components/ui/AccessibleModal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 
 interface CleaningHoliday {
     id: string;
@@ -185,30 +186,26 @@ export default function CleaningHolidaysPage() {
     }
 
     return (
-        <div className="max-w-4xl mx-auto px-4 py-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-                <div>
-                    <h1 className="text-2xl font-semibold text-foreground mb-1 flex items-center gap-2">
-                        <CalendarOff className="h-6 w-6 text-amber-600" /> Libur Cleaning
-                    </h1>
-                    <p className="text-sm text-muted-foreground">
-                        Tanggal libur bebas paraf. Pada tanggal libur petugas tidak perlu paraf. Pola mingguan
-                        di bawah bebas paraf tanpa perlu didaftarkan per tanggal.
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => {
-                        setWibDate("");
-                        setEndDate("");
-                        setDescription("");
-                        setShowAddModal(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 self-start sm:self-auto"
-                >
-                    <Plus className="h-4 w-4" /> Tambah Libur
-                </button>
-            </div>
+        <div className="max-w-6xl mx-auto">
+            <InspectionPageHeader
+                domain="cleaning"
+                title="Hari Libur Inspeksi Ruangan"
+                description="Atur tanggal libur khusus dan pola libur mingguan yang bebas paraf harian untuk seluruh ruangan kebersihan."
+                actions={
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setWibDate("");
+                            setEndDate("");
+                            setDescription("");
+                            setShowAddModal(true);
+                        }}
+                        className="btn btn-primary btn-sm"
+                    >
+                        <Plus className="h-4 w-4" /> Tambah Libur
+                    </button>
+                }
+            />
 
             <div className="bg-card border border-border rounded-lg p-4 mb-6">
                 <h2 className="text-sm font-semibold text-foreground mb-1">Pola libur mingguan</h2>

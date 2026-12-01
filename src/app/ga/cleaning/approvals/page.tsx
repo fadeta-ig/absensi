@@ -19,6 +19,7 @@ import {
 import { useToast } from "@/components/Toast";
 import { reportClientError, getResponseErrorMessage } from "@/lib/clientErrors";
 import AccessibleModal from "@/components/ui/AccessibleModal";
+import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 // exportCleaningPdf (jspdf) dimuat dinamis saat tombol diklik agar tidak
 // membebani bundle halaman.
 async function renderCleaningMatrixPdf(data: Parameters<typeof import("@/lib/exportCleaningPdf").exportCleaningMatrixPdf>[0]) {
@@ -457,35 +458,33 @@ export default function GaCleaningApprovalsPage() {
     };
 
     return (
-        <div className="max-w-7xl mx-auto px-4 py-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-                <div>
-                    <h1 className="text-2xl font-bold text-[var(--text-primary)]">Tanda Tangan Bulanan Inspeksi</h1>
-                    <p className="text-sm text-[var(--text-muted)] mt-0.5">
-                        Kelola periode persetujuan dan tanda tangan bulanan dua penanda tangan internal. Tanda tangan
-                        Diperiksa Oleh dan Mengetahui baru dapat dilakukan mulai tanggal terakhir bulan itu pukul 00.00
-                        WIB (akhir bulan), meskipun periode sudah dibuka lebih awal.
-                    </p>
-                </div>
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={() => void handleOpenAll()}
-                        className="btn btn-secondary"
-                        disabled={openingAll}
-                        title="Buka periode bulan ini untuk semua ruangan aktif sekaligus"
-                        type="button"
-                    >
-                        {openingAll ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                        Buka Semua Ruangan
-                    </button>
-                    <button
-                        onClick={() => openOpenModal()}
-                        className="btn btn-primary"
-                    >
-                        <Plus className="h-4 w-4" /> Buka Periode Baru
-                    </button>
-                </div>
-            </div>
+        <div className="max-w-6xl mx-auto">
+            <InspectionPageHeader
+                domain="cleaning"
+                title="Tanda Tangan Bulanan Ruangan"
+                description="Kelola periode persetujuan dan tanda tangan bulanan dua penanda tangan internal per ruangan. Tanda tangan Diperiksa Oleh dan Mengetahui dibuka mulai tanggal terakhir bulan berjalan pukul 00.00 WIB."
+                actions={
+                    <>
+                        <button
+                            onClick={() => void handleOpenAll()}
+                            className="btn btn-secondary"
+                            disabled={openingAll}
+                            title="Buka periode bulan ini untuk semua ruangan aktif sekaligus"
+                            type="button"
+                        >
+                            {openingAll ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                            Buka Semua Ruangan
+                        </button>
+                        <button
+                            onClick={() => openOpenModal()}
+                            className="btn btn-primary"
+                            type="button"
+                        >
+                            <Plus className="h-4 w-4" /> Buka Periode Baru
+                        </button>
+                    </>
+                }
+            />
 
             {/* Controls: Month selector and Status Filter */}
             <div className="card flex flex-wrap items-center justify-between gap-4 p-4 mb-6">

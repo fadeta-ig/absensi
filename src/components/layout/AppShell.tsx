@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import { LucideIcon, LogOut, Loader2, Menu, X, ChevronRight } from "lucide-react";
@@ -20,9 +20,17 @@ export interface AppShellUser {
     hasSubordinates?: boolean;
 }
 
+export type NavSubGroupTone = "emerald" | "amber" | "indigo" | "neutral";
+
 export interface NavSubItem {
     href: string;
     label: string;
+    /** Label sub-grup visual opsional di dalam dropdown sidebar. */
+    group?: string;
+    /** Warna dot penanda domain untuk label sub-grup. */
+    groupTone?: NavSubGroupTone;
+    /** Path tambahan yang ikut menandai item ini aktif (contoh: /ga/cleaning/holidays). */
+    alsoMatchPaths?: string[];
 }
 
 export interface NavItem {
@@ -112,17 +120,38 @@ export default function AppShell({
     const pathname  = usePathname();
     const searchParams = useSearchParams();
 
+    const pathsWithQueryVariants = useMemo(() => {
+        const set = new Set<string>();
+        for (const item of navItems) {
+            if (item.href && item.href.includes("?")) {
+                set.add(item.href.split("?")[0]);
+            }
+            for (const sub of item.subItems ?? []) {
+                if (sub.href.includes("?")) {
+                    set.add(sub.href.split("?")[0]);
+                }
+            }
+        }
+        return set;
+    }, [navItems]);
+
     /**
      * Cek apakah href (bisa dengan query params) cocok dengan URL saat ini.
-     * - Href tanpa query params → cocok hanya jika path sama DAN tidak ada query params.
+     * - Href tanpa query params → cocok jika path sama; jika ada sibling query-variant
+     *   pada path yang sama, wajib query URL kosong agar tidak bentrok.
      * - Href dengan query params → cocok jika path sama DAN semua query params-nya ada di URL.
      */
-    const matchesHref = useCallback((href: string): boolean => {
+    const matchesHref = useCallback((href: string, alsoMatchPaths?: string[]): boolean => {
         const [hrefPath, hrefQuery] = href.split("?");
+        if (alsoMatchPaths?.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
+            return true;
+        }
         if (pathname !== hrefPath) return false;
         if (!hrefQuery) {
-            // "Semua Aset" atau item tanpa query: aktif hanya jika URL juga kosong
-            return searchParams.toString() === "";
+            if (pathsWithQueryVariants.has(hrefPath)) {
+                return searchParams.toString() === "";
+            }
+            return true;
         }
         // Cek setiap key-value di href query params harus match
         const hrefParams = new URLSearchParams(hrefQuery);
@@ -130,7 +159,7 @@ export default function AppShell({
             if (searchParams.get(key) !== val) return false;
         }
         return true;
-    }, [pathname, searchParams]);
+    }, [pathname, searchParams, pathsWithQueryVariants]);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const sidebarOpenRef = useRef(sidebarOpen);
     useEffect(() => {
@@ -191,13 +220,14 @@ export default function AppShell({
         if (message) toast(message, "warning");
     }, [toast]);
 
-    // Auto-expand sub-menu jika sub-item aktif (termasuk URL dengan query params)
+    // Auto-expand sub-menu jika sub-item aktif (termasuk URL dengan query params atau alsoMatchPaths)
     useEffect(() => {
         navItems.forEach((item) => {
             if (item.subItems?.some((sub) => {
                 // Bandingkan base path saja (abaikan query params)
                 const subBasePath = sub.href.split("?")[0];
-                return pathname === subBasePath || pathname.startsWith(subBasePath + "/");
+                if (pathname === subBasePath || pathname.startsWith(subBasePath + "/")) return true;
+                return sub.alsoMatchPaths?.some((p) => pathname === p || pathname.startsWith(p + "/")) ?? false;
             })) {
                 setOpenMenus((prev) =>
                     prev.includes(item.label) ? prev : [...prev, item.label]
@@ -307,7 +337,7 @@ export default function AppShell({
                         const isMenuOpen = openMenus.includes(item.label);
                         const isActive = item.href
                             ? matchesHref(item.href)
-                            : item.subItems?.some((s) => matchesHref(s.href));
+                            : item.subItems?.some((s) => matchesHref(s.href, s.alsoMatchPaths));
 
                         return (
                             <div key={item.label} className="flex flex-col gap-1 w-full">
@@ -368,20 +398,41 @@ export default function AppShell({
                                 {/* Sub-items dropdown */}
                                 {hasSubItems && isMenuOpen && !sidebarCollapsed && (
                                     <div className="flex flex-col gap-1 ml-9 mt-1 border-l border-[var(--border)] pl-3">
-                                        {item.subItems!.map((sub) => {
-                                            const isSubActive = matchesHref(sub.href);
+                                        {item.subItems!.map((sub, idx) => {
+                                            const isSubActive = matchesHref(sub.href, sub.alsoMatchPaths);
+                                            const prevGroup = idx > 0 ? item.subItems![idx - 1]?.group : undefined;
+                                            const showGroupHeader = Boolean(sub.group && sub.group !== prevGroup);
+                                            const dotClass =
+                                                sub.groupTone === "emerald"
+                                                    ? "bg-emerald-500"
+                                                    : sub.groupTone === "amber"
+                                                        ? "bg-amber-500"
+                                                        : sub.groupTone === "indigo"
+                                                            ? "bg-indigo-500"
+                                                            : "bg-[var(--text-muted)]";
                                             return (
-                                                <button
-                                                    key={sub.href}
-                                                    onClick={() => handleNavClick(sub.href)}
-                                                    className={`px-3 py-2 rounded-md text-xs font-medium transition-all duration-200 text-left
-                                                        ${isSubActive
-                                                            ? "text-[var(--primary)] bg-[var(--secondary)]"
-                                                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--secondary)]"
-                                                        }`}
-                                                >
-                                                    {sub.label}
-                                                </button>
+                                                <div key={sub.href} className="flex flex-col gap-1">
+                                                    {showGroupHeader && (
+                                                        <div
+                                                            className={`flex items-center gap-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] select-none ${
+                                                                idx === 0 ? "pt-1 pb-0.5" : "pt-2.5 pb-0.5 mt-1 border-t border-[var(--border)]/60"
+                                                            }`}
+                                                        >
+                                                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
+                                                            <span className="truncate">{sub.group}</span>
+                                                        </div>
+                                                    )}
+                                                    <button
+                                                        onClick={() => handleNavClick(sub.href)}
+                                                        className={`px-3 py-2 rounded-md text-xs font-medium transition-all duration-200 text-left w-full
+                                                            ${isSubActive
+                                                                ? "text-[var(--primary)] bg-[var(--secondary)] font-semibold"
+                                                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--secondary)]"
+                                                            }`}
+                                                    >
+                                                        {sub.label}
+                                                    </button>
+                                                </div>
                                             );
                                         })}
                                     </div>

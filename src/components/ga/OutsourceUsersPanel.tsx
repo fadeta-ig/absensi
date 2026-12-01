@@ -17,6 +17,7 @@ import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import AccessibleModal from "@/components/ui/AccessibleModal";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
+import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
     getFriendlyClientErrorMessage,
@@ -388,23 +389,23 @@ export default function OutsourceUsersPanel() {
     );
 
     return (
-        <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                    <h1 className="text-2xl font-semibold text-foreground">Akun Outsource</h1>
-                    <p className="text-sm text-muted-foreground mt-0.5">
-                        Kelola akun petugas outsource dan pilih menu E-Checklist yang dapat mereka akses.
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    onClick={openCreateModal}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 shrink-0 min-h-[44px]"
-                >
-                    <Plus className="h-4 w-4" />
-                    Tambah Akun
-                </button>
-            </div>
+        <div className="max-w-6xl mx-auto space-y-6">
+            <InspectionPageHeader
+                domain="outsource"
+                title="Akun Outsource"
+                description="Kelola akun petugas outsource beserta hak akses modul Inspeksi Ruangan dan Inspeksi Peralatan dalam satu tempat."
+                showDomainNav={false}
+                actions={
+                    <button
+                        type="button"
+                        onClick={openCreateModal}
+                        className="btn btn-primary btn-sm"
+                    >
+                        <Plus className="h-4 w-4" />
+                        Tambah Akun
+                    </button>
+                }
+            />
 
             {/* Ringkasan */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
