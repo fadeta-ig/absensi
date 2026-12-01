@@ -8,12 +8,13 @@ import PushNotificationManager from "@/components/PushNotificationManager";
 import { unsubscribePush } from "@/lib/pushClient";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
+import { useConfirm } from "@/components/ConfirmModal";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
 import { notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
-import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
 const GA_NAV_ITEMS: NavItem[] = [
-    { href: "/ga", icon: LayoutDashboard, label: "Dashboard" },
+    { href: "/ga", icon: LayoutDashboard, label: "Dasbor" },
     {
         icon: CalendarCheck,
         label: "Green Meeting",
@@ -37,11 +38,11 @@ const GA_NAV_ITEMS: NavItem[] = [
         icon: QrCode,
         label: "Operasional QR",
         subItems: [
-            { href: "/ga/scan", label: "Scan / Pindai QR" },
+            { href: "/ga/scan", label: "Pindai QR" },
             { href: "/ga/assets/print", label: "Cetak Label QR" },
         ],
     },
-    { href: "/ga/tickets", icon: Ticket, label: "Ticketing Aset" },
+    { href: "/ga/tickets", icon: Ticket, label: "Tiket Aset" },
     { href: "/ga/sim", icon: Phone, label: "Manajemen SIM" },
     {
         icon: CalendarClock,
@@ -68,6 +69,7 @@ const GA_NAV_ITEMS: NavItem[] = [
 export default function GaLayout({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const toast = useToast();
+    const confirm = useConfirm();
     const [user, setUser] = useState<{ name: string; employeeId: string | null; username: string; permissions: string[] } | null>(null);
     const [canTopViewEquipment, setCanTopViewEquipment] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -82,13 +84,13 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         try {
             const res = await fetch("/api/auth/me");
             if (!res.ok) {
-                storeAuthRedirectMessage("Sesi Anda berakhir atau belum login. Silakan masuk kembali.");
+                storeAuthRedirectMessage("Sesi Anda telah berakhir. Silakan masuk kembali.");
                 router.replace("/");
                 return;
             }
             const data = await res.json();
             if (!data.permissions?.includes("ga.manage")) {
-                storeAuthRedirectMessage("Akses dialihkan sesuai role akun Anda.");
+                storeAuthRedirectMessage("Halaman dialihkan sesuai hak akses akun Anda.");
                 router.replace(
                     data.permissions?.includes("hr.manage")
                         ? "/dashboard"
@@ -107,7 +109,7 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
             }
         } catch (error) {
             reportClientError("GaLayout", "Gagal memverifikasi sesi GA", error);
-            storeAuthRedirectMessage("Sesi tidak dapat diverifikasi. Silakan masuk kembali.");
+            storeAuthRedirectMessage("Sesi tidak dapat diverifikasi. Periksa koneksi lalu masuk kembali.");
             router.replace("/");
         } finally {
             setLoading(false);
@@ -131,22 +133,37 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         void checkAuth();
     }), [checkAuth, router]);
 
-    const handleLogout = useCallback(async () => {
+    const executeLogout = useCallback(async () => {
         if (loggingOut) return;
         setLoggingOut(true);
-        toast("Memproses logout...", "info");
+        toast("Sedang keluar dari akun...", "info");
         try {
             void unsubscribePush();
             const res = await fetch("/api/auth/logout", { method: "POST" });
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal logout."));
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal keluar dari akun."));
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {
-            reportClientError("GaLayout", "Logout GA gagal", error);
-            toast(error instanceof Error ? error.message : "Gagal logout.", "error");
+            reportClientError("GaLayout", "Proses keluar GA gagal", error);
+            toast(
+                getFriendlyClientErrorMessage(error, "Belum berhasil keluar. Periksa koneksi lalu coba lagi."),
+                "error"
+            );
             setLoggingOut(false);
         }
     }, [loggingOut, router, toast]);
+
+    const handleLogout = useCallback(() => {
+        if (loggingOut) return;
+        confirm({
+            title: "Keluar dari portal GA?",
+            message: "Sesi aktif akun ini akan diakhiri dan Anda perlu masuk lagi untuk membuka portal GA.",
+            confirmLabel: "Keluar",
+            cancelLabel: "Batal",
+            variant: "warning",
+            onConfirm: executeLogout,
+        });
+    }, [confirm, executeLogout, loggingOut]);
 
     if (loading || !user) return <AppShellLoading message="Memuat portal GA..." />;
 
@@ -172,7 +189,7 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
                   label: "Sapaan Beranda",
                   subItems: [
                       { href: "/ga/greeting-settings", label: "Aturan Sapaan" },
-                      { href: "/ga/greeting-settings?tab=quotes", label: "Quotes Karyawan" },
+                      { href: "/ga/greeting-settings?tab=quotes", label: "Kutipan Karyawan" },
                   ],
               },
           ]

@@ -1,4 +1,5 @@
 import { prisma } from "../prisma";
+import { AssetDomainError } from "./assets/types";
 
 interface SimCardInput {
     phoneNumber: string;
@@ -6,6 +7,15 @@ interface SimCardInput {
     expiredDate?: string | Date | null;
     assignedToId?: string | null;
     notes?: string | null;
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+    return (
+        err !== null &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code: string }).code === "P2002"
+    );
 }
 
 export async function getSimCards() {
@@ -23,16 +33,23 @@ export async function getSimCardById(id: string) {
 }
 
 export async function createSimCard(data: SimCardInput) {
-    return prisma.simCard.create({
-        data: {
-            phoneNumber: data.phoneNumber,
-            provider: data.provider,
-            expiredDate: data.expiredDate ? new Date(data.expiredDate) : null,
-            assignedToId: data.assignedToId || null,
-            assignedAt: data.assignedToId ? new Date() : null,
-            notes: data.notes
+    try {
+        return await prisma.simCard.create({
+            data: {
+                phoneNumber: data.phoneNumber.trim(),
+                provider: data.provider.trim(),
+                expiredDate: data.expiredDate ? new Date(data.expiredDate) : null,
+                assignedToId: data.assignedToId || null,
+                assignedAt: data.assignedToId ? new Date() : null,
+                notes: data.notes?.trim() || null,
+            }
+        });
+    } catch (err) {
+        if (isUniqueConstraintError(err)) {
+            throw new AssetDomainError("Nomor kartu SIM tersebut sudah terdaftar. Periksa kembali nomor telepon.", 400);
         }
-    });
+        throw err;
+    }
 }
 
 export async function updateSimCard(id: string, data: Partial<SimCardInput>) {
@@ -44,17 +61,24 @@ export async function updateSimCard(id: string, data: Partial<SimCardInput>) {
         assignedAt = data.assignedToId ? new Date() : null;
     }
 
-    return prisma.simCard.update({
-        where: { id },
-        data: {
-            ...(data.phoneNumber !== undefined && { phoneNumber: data.phoneNumber }),
-            ...(data.provider !== undefined && { provider: data.provider }),
-            ...(data.expiredDate !== undefined && { expiredDate: data.expiredDate ? new Date(data.expiredDate) : null }),
-            ...(data.assignedToId !== undefined && { assignedToId: data.assignedToId || null }),
-            ...(data.notes !== undefined && { notes: data.notes }),
-            assignedAt
+    try {
+        return await prisma.simCard.update({
+            where: { id },
+            data: {
+                ...(data.phoneNumber !== undefined && { phoneNumber: data.phoneNumber.trim() }),
+                ...(data.provider !== undefined && { provider: data.provider.trim() }),
+                ...(data.expiredDate !== undefined && { expiredDate: data.expiredDate ? new Date(data.expiredDate) : null }),
+                ...(data.assignedToId !== undefined && { assignedToId: data.assignedToId || null }),
+                ...(data.notes !== undefined && { notes: data.notes?.trim() || null }),
+                assignedAt,
+            }
+        });
+    } catch (err) {
+        if (isUniqueConstraintError(err)) {
+            throw new AssetDomainError("Nomor kartu SIM tersebut sudah dipakai oleh data lain.", 400);
         }
-    });
+        throw err;
+    }
 }
 
 export async function deleteSimCard(id: string) {

@@ -117,19 +117,27 @@ export const POST = apiGuard(
 | `/api/employees/import/template`| `GET` | `employees:import` | Mengunduh template spreadsheet resmi untuk import data massal. |
 
 ### D. General Affairs & Manajemen Aset (`/api/assets`, `/api/ga`)
+Seluruh endpoint aset, tiket GA, dan kartu SIM memeriksa izin lewat `@/lib/permissions` (`canReadAssets`, `canManageGa`, `canManageHr`) dan memetakan pelanggaran aturan domain (`AssetDomainError`) ke `400`/`404` dengan pesan Bahasa Indonesia.
+
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/assets` | `GET`, `POST` | `assets:read`, `create` | Katalog seluruh aset korporat dan pendaftaran aset baru. |
-| `/api/assets/[id]` | `GET`, `PUT`, `DELETE`| `assets:manage` | Detail inventaris aset, update data perangkat, dan hapus aset. |
-| `/api/assets/assign` | `POST` | `assets:assign` | Serah terima aset ke pegawai baru disertai unggahan berkas BAST. |
-| `/api/assets/bast/[id]` | `GET` | `assets:read` | Mengunduh berkas pindaian dokumen BAST biner (`MediumBlob`). |
-| `/api/assets/[id]/inspect` | `POST` | `assets:inspect` | Menyimpan formulir audit checklist inspeksi fisik kondisi aset. |
-| `/api/assets/[id]/maintenance`| `POST` | `assets:maintenance` | Mencatat log servis perbaikan vendor eksternal dan nota biaya. |
-| `/api/assets/[id]/retire` | `POST` | `assets:retire` | Mengafkirkan (*retire*) aset yang rusak permanen atau habis masa pakai. |
-| `/api/assets/categories` | `GET`, `POST` | `assets:categories` | Pengelolaan kategori aset dan kode prefix inventaris unik. |
-| `/api/assets/qr` | `POST` | `assets:qr` | Membuat kode QR/Barcode aset yang dapat dicetak pada stiker label. |
-| `/api/ga/tickets` | `GET`, `POST`, `PUT` | `tickets:read`, `create` | Tiket keluhan kerusakan atau permintaan perangkat dari karyawan ke GA. |
-| `/api/sim-cards` | `GET`, `POST` | `simcards:manage` | Manajemen inventaris kartu SIM korporat dan status peminjam. |
+| `/api/assets` | `GET`, `POST` | `asset.read` / `ga.manage` | Katalog seluruh aset korporat (`GET` termasuk perlindungan visibilitas `COMPANY_OWNED` untuk `ga.manage`) dan pendaftaran aset baru (`POST`). |
+| `/api/assets/[id]` | `GET`, `PUT`, `DELETE` | `asset.read` / `ga.manage` | Detail inventaris aset, update data perangkat, dan hapus aset (`404` bila tidak ditemukan). |
+| `/api/assets/assign` | `POST` | `ga.manage` | Serah terima aset secara atomik (`prisma.$transaction`) ke karyawan, stok GA, atau milik perusahaan. |
+| `/api/assets/bast` | `POST`, `DELETE` | `ga.manage` | Unggah berkas pindaian BAST ke disk (`storage/bast/`) dengan validasi ukuran/tipe dan hapus dokumen BAST. |
+| `/api/assets/bast/[id]` | `GET` | `asset.read` / pemilik aset | Mengunduh berkas pindaian dokumen BAST dari disk (`storage/bast/`) dengan fallback `MediumBlob` data lama. |
+| `/api/assets/[id]/inspect` | `GET`, `POST` | `asset.read` / `ga.manage` | Riwayat dan penyimpanan audit checklist inspeksi fisik kondisi aset. |
+| `/api/assets/[id]/maintenance` | `GET`, `POST`, `PATCH` | `asset.read` / `ga.manage` | Mencatat dan memperbarui log servis perbaikan vendor beserta biaya. |
+| `/api/assets/[id]/retire` | `POST` | `ga.manage` | Menonaktifkan (*retire*) aset secara atomik (`prisma.$transaction`) jika tidak sedang dipinjam. |
+| `/api/assets/categories` | `GET`, `POST` | `asset.read` / `ga.manage` | Pengelolaan kategori aset dan kode awalan (*prefix*) inventaris unik. |
+| `/api/assets/categories/[id]` | `PATCH`, `DELETE` | `ga.manage` | Ubah nama/awalan kategori atau hapus kategori yang tidak lagi memiliki aset. |
+| `/api/assets/bulk` | `POST` | `ga.manage` | Impor massal aset dari berkas Excel berdasarkan awalan kategori aktif. |
+| `/api/assets/export` | `GET` | `asset.read` | Ekspor data aset (`.xlsx`) dengan label status/kondisi/pemegang berbahasa Indonesia dan format tanggal WIB. |
+| `/api/assets/qr` | `GET` | `asset.read` | Menghasilkan gambar kode QR aset (`?code=...` / `?id=...`) untuk cetak label stiker. |
+| `/api/public/assets/[id]` | `GET` | Publik | Ringkasan publik aset (tanpa PII sensitif) untuk halaman pindai QR `/scan/[id]`. |
+| `/api/ga/tickets` | `GET`, `POST`, `PUT` | Autentikasi / `ga.manage` | Tiket keluhan kerusakan atau permintaan perangkat dari karyawan ke GA (`PUT` khusus `ga.manage`). |
+| `/api/sim-cards` | `GET`, `POST` | `asset.read` / `ga.manage` | Manajemen inventaris kartu SIM korporat (duplikat nomor `P2002` dipetakan ke `400`). |
+| `/api/sim-cards/[id]` | `GET`, `PUT`, `DELETE` | `asset.read` / `ga.manage` | Detail, pembaruan, dan penghapusan data kartu SIM korporat. |
 
 Endpoint Inspeksi Harian memakai boundary yang lebih sempit: administrasi GA memerlukan username `WIG002` sekaligus permission `ga.manage`; endpoint petugas memerlukan `cleaning.execute`; endpoint tanda tangan employee memvalidasi reviewer yang ditetapkan.
 

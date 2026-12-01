@@ -2,7 +2,7 @@ import { prisma } from "../../prisma";
 import logger from "@/lib/logger";
 import { Prisma } from "@prisma/client";
 import { AssetCondition, AssetStatus, HolderType } from "@/lib/types/asset";
-import { PublicAssetInfo, InspectionResult, InspectionChecklist } from "./types";
+import { PublicAssetInfo, InspectionResult, InspectionChecklist, AssetDomainError } from "./types";
 import type { AuditActor } from "@/lib/services/auditService";
 
 /** Tipe Prisma untuk baris checklist inspeksi */
@@ -73,7 +73,7 @@ export async function createAssetInspection(data: {
     performedBy: AuditActor;
 }): Promise<InspectionResult> {
     const asset = await prisma.asset.findUnique({ where: { id: data.assetId } });
-    if (!asset) throw new Error("Aset tidak ditemukan");
+    if (!asset) throw new AssetDomainError("Aset tidak ditemukan.", 404);
 
     const itemsPayload = Object.entries(data.checklist).map(([key, val]) => ({
         itemName: key,

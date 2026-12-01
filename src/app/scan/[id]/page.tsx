@@ -1,22 +1,30 @@
 "use client";
 
-import { useEffect, useState, use, Suspense } from "react";
+import { useCallback, useEffect, useState, use, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
-    CheckCircle, AlertCircle, Smartphone, Laptop, Phone,
+    CheckCircle, AlertCircle, Smartphone, Laptop, Phone, Monitor, Tablet, Mouse,
     Package, ClipboardCheck, X, LogIn, ShieldCheck, User, Clock,
-    ChevronRight, Cpu, Tag, Loader2
+    ChevronRight, Cpu, Tag, Loader2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { notifyAuthChanged } from "@/lib/authEvents";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
-
-// ─── Types ──────────────────────────────────────────────────────
-
-type AssetCondition = "BAIK" | "KURANG_BAIK" | "RUSAK";
-type AssetStatus = "AVAILABLE" | "IN_USE" | "MAINTENANCE" | "RETIRED";
-type HolderType = "EMPLOYEE" | "FORMER_EMPLOYEE" | "TEAM" | "GA_POOL" | "COMPANY_OWNED";
+import { useConfirm } from "@/components/ConfirmModal";
+import { useToast } from "@/components/Toast";
+import { formatDisplayDate } from "@/lib/utils";
+import {
+    ASSET_KONDISI_META,
+    formatCategoryBadgeName,
+    getAssetKondisiLabel,
+    getAssetKondisiMeta,
+    getAssetStatusMeta,
+    getCategoryVisualKind,
+    getChecklistForCategory,
+    getHolderDisplayName,
+} from "@/features/ga/lib/assetLabels";
+import type { AssetCondition, AssetStatus, HolderType } from "@/lib/types/asset";
 
 type PublicAssetInfo = {
     id: string;
@@ -32,84 +40,27 @@ type PublicAssetInfo = {
     lastInspection: { inspectedAt: string; kondisiSaat: AssetCondition } | null;
 };
 
-// ─── Checklist ──────────────────────────────────────────────────
-
-const CHECKLIST_CONFIG: Record<string, { key: string; label: string }[]> = {
-    HANDPHONE: [
-        { key: "layar", label: "Layar Normal" },
-        { key: "body", label: "Body Mulus" },
-        { key: "charging", label: "Charging OK" },
-        { key: "speaker", label: "Audio OK" },
-        { key: "kamera", label: "Kamera OK" },
-        { key: "baterai", label: "Baterai Normal" },
-    ],
-    LAPTOP: [
-        { key: "layar", label: "LCD Normal" },
-        { key: "keyboard", label: "Keyboard OK" },
-        { key: "charging", label: "Charger OK" },
-        { key: "port", label: "USB Ports OK" },
-        { key: "baterai", label: "Battery Hold" },
-        { key: "body", label: "Fisik Mulus" },
-    ],
-    DEFAULT: [
-        { key: "fisik", label: "Kondisi Fisik Normal" },
-        { key: "fungsi", label: "Fungsi OK" },
-    ],
-};
-
-function getChecklist(cat: string | null) {
-    if (!cat) return CHECKLIST_CONFIG.DEFAULT;
-    return CHECKLIST_CONFIG[cat] ?? CHECKLIST_CONFIG.DEFAULT;
-}
-
-// ─── Design Helpers ─────────────────────────────────────────────
-
 function CategoryIcon({ name, size = 14 }: { name: string | null; size?: number }) {
-    if (name === "HANDPHONE") return <Smartphone size={size} />;
-    if (name === "LAPTOP") return <Laptop size={size} />;
-    if (name === "NOMOR_HP") return <Phone size={size} />;
+    const kind = getCategoryVisualKind(null, name);
+    if (kind === "phone") return <Smartphone size={size} />;
+    if (kind === "laptop") return <Laptop size={size} />;
+    if (kind === "tablet") return <Tablet size={size} />;
+    if (kind === "computer") return <Monitor size={size} />;
+    if (kind === "sim") return <Phone size={size} />;
+    if (kind === "accessory") return <Mouse size={size} />;
     return <Package size={size} />;
 }
-
-const STATUS_MAP: Record<AssetStatus, { label: string; color: string; bg: string }> = {
-    AVAILABLE: { label: "Tersedia", color: "var(--success)", bg: "var(--success-bg)" },
-    IN_USE: { label: "Digunakan", color: "var(--info)", bg: "var(--info-bg)" },
-    MAINTENANCE: { label: "Perbaikan", color: "var(--warning)", bg: "var(--warning-bg)" },
-    RETIRED: { label: "Retired", color: "var(--neutral)", bg: "var(--neutral-bg)" },
-};
-
-const KONDISI_MAP: Record<AssetCondition, { label: string; color: string; bg: string }> = {
-    BAIK: { label: "Baik", color: "var(--success)", bg: "var(--success-bg)" },
-    KURANG_BAIK: { label: "Kurang Baik", color: "var(--warning)", bg: "var(--warning-bg)" },
-    RUSAK: { label: "Rusak", color: "var(--destructive)", bg: "var(--destructive-bg)" },
-};
-
-function holderLabel(type: HolderType, name: string | null): string {
-    if (name) return name;
-    const map: Record<HolderType, string> = {
-        EMPLOYEE: "Karyawan",
-        FORMER_EMPLOYEE: "Ex-Karyawan",
-        TEAM: "Tim",
-        GA_POOL: "GA Pool",
-        COMPANY_OWNED: "Perusahaan",
-    };
-    return map[type] ?? type;
-}
-
-// ─── Small Badge (identical to system badges) ───────────────────
 
 function Badge({ label, color, bg }: { label: string; color: string; bg: string }) {
     return (
         <span
-            className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold"
+            className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
             style={{ color, backgroundColor: bg }}
         >
             {label}
         </span>
     );
 }
-
-// ─── Row Component (matches GA detail page SpecRow) ─────────────
 
 function InfoRow({ label, value, icon: Icon }: { label: string; value: string | null | undefined; icon?: LucideIcon }) {
     return (
@@ -119,13 +70,11 @@ function InfoRow({ label, value, icon: Icon }: { label: string; value: string | 
                 {label}
             </span>
             <span className="text-sm font-medium text-[var(--text-primary)] text-right max-w-[55%] truncate">
-                {value || <span className="text-[var(--text-muted)] italic font-normal">—</span>}
+                {value || <span className="text-[var(--text-muted)] italic font-normal">-</span>}
             </span>
         </div>
     );
 }
-
-// ─── Login Modal ────────────────────────────────────────────────
 
 function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: () => void }) {
     const [employeeId, setEmployeeId] = useState("");
@@ -141,16 +90,25 @@ function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: ()
             const res = await fetch("/api/auth/login", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ employeeId, password }),
+                body: JSON.stringify({ employeeId: employeeId.trim(), password }),
             });
+            if (!res.ok) {
+                throw new Error(await getResponseErrorMessage(res, "ID akun atau kata sandi tidak sesuai. Periksa kembali lalu coba lagi."));
+            }
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Login gagal");
-            if (!data.permissions?.includes("ga.manage")) throw new Error("Akses terbatas untuk tim General Affairs.");
+            if (!data.permissions?.includes("ga.manage")) {
+                throw new Error("Akses inspeksi terbatas untuk akun tim General Affairs.");
+            }
             notifyAuthChanged("login");
             onSuccess();
         } catch (err: unknown) {
-            reportClientError("PublicAssetScanLogin", "Login GA untuk inspeksi aset gagal", err);
-            setError(err instanceof Error ? err.message : "Login gagal");
+            reportClientError("PublicAssetScanLogin", "Gagal masuk akun GA untuk inspeksi aset", err);
+            setError(
+                getFriendlyClientErrorMessage(
+                    err,
+                    "Gagal masuk ke akun GA. Periksa koneksi dan data akun lalu coba lagi."
+                )
+            );
         } finally {
             setLoading(false);
         }
@@ -159,55 +117,67 @@ function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: ()
     return (
         <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center">
             <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-            <div className="relative w-full sm:max-w-sm bg-[var(--card)] rounded-t-2xl sm:rounded-xl shadow-xl p-6 animate-in slide-in-from-bottom duration-200">
+            <div className="relative w-full sm:max-w-sm bg-[var(--card)] border border-[var(--border)] rounded-t-2xl sm:rounded-xl shadow-xl p-6 animate-in slide-in-from-bottom duration-200">
                 <div className="flex items-center justify-between mb-5">
                     <div className="flex items-center gap-3">
                         <div className="w-9 h-9 bg-[var(--secondary)] rounded-lg flex items-center justify-center border border-[var(--border)]">
                             <ShieldCheck size={18} className="text-[var(--text-secondary)]" />
                         </div>
                         <div>
-                            <h3 className="text-sm font-bold text-[var(--text-primary)]">Login GA</h3>
-                            <p className="text-[11px] text-[var(--text-secondary)]">Masuk untuk inspeksi aset</p>
+                            <h3 className="text-sm font-bold text-[var(--text-primary)]">Masuk Admin GA</h3>
+                            <p className="text-[11px] text-[var(--text-secondary)]">Verifikasi akun untuk mencatat inspeksi aset</p>
                         </div>
                     </div>
-                    <button onClick={onClose} className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Tutup jendela masuk"
+                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                    >
                         <X size={18} />
                     </button>
                 </div>
 
                 {error && (
-                    <div className="mb-4 p-3 bg-[var(--destructive-bg)] border border-[var(--destructive-border)] rounded-lg text-xs font-medium text-[var(--destructive)]" role="alert">
+                    <div
+                        className="mb-4 p-3 bg-[var(--destructive-bg)] border border-[var(--destructive-border)] rounded-lg text-xs font-medium text-[var(--destructive-text)]"
+                        role="alert"
+                    >
                         {error}
                     </div>
                 )}
 
                 <form onSubmit={handleSubmit} className="flex flex-col gap-3">
                     <div>
-                        <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">ID Karyawan</label>
+                        <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">
+                            ID Akun
+                        </label>
                         <input
                             type="text"
                             value={employeeId}
                             onChange={e => setEmployeeId(e.target.value)}
                             required
-                            placeholder="WIG-XXX"
-                            className="w-full px-3.5 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg text-sm font-medium focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--ring)] outline-none transition-all placeholder:text-[var(--text-muted)]"
+                            placeholder="Contoh: WIG002"
+                            className="form-input"
                         />
                     </div>
                     <div>
-                        <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">Password</label>
+                        <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">
+                            Kata Sandi
+                        </label>
                         <input
                             type="password"
                             value={password}
                             onChange={e => setPassword(e.target.value)}
                             required
-                            placeholder="••••••••"
-                            className="w-full px-3.5 py-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg text-sm font-medium focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--ring)] outline-none transition-all placeholder:text-[var(--text-muted)]"
+                            placeholder="Masukkan kata sandi"
+                            className="form-input"
                         />
                     </div>
                     <button
                         type="submit"
                         disabled={loading}
-                        className="mt-2 w-full py-2.5 bg-[var(--foreground)] text-[var(--background)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="mt-2 w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                         {loading ? "Memverifikasi..." : <><LogIn size={15} /> Masuk</>}
                     </button>
@@ -217,18 +187,22 @@ function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: ()
     );
 }
 
-// ─── Inspection Sheet ───────────────────────────────────────────
-
-function InspectionSheet({ asset, onClose, onSuccess }: {
+function InspectionSheet({
+    asset,
+    onClose,
+    onSuccess,
+}: {
     asset: PublicAssetInfo;
     onClose: () => void;
-    onSuccess: () => void;
+    onSuccess: () => void | Promise<void>;
 }) {
-    const checklistItems = getChecklist(asset.categoryName);
+    const confirm = useConfirm();
+    const toast = useToast();
+    const checklistItems = getChecklistForCategory(asset.categoryName);
     const [checklist, setChecklist] = useState<Record<string, boolean>>(
-        Object.fromEntries(checklistItems.map(i => [i.key, true]))
+        () => Object.fromEntries(checklistItems.map(i => [i.key, true]))
     );
-    const [kondisi, setKondisi] = useState<AssetCondition>("BAIK");
+    const [kondisi, setKondisi] = useState<AssetCondition>(asset.kondisi);
     const [notes, setNotes] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -237,48 +211,71 @@ function InspectionSheet({ asset, onClose, onSuccess }: {
         setChecklist(prev => ({ ...prev, [key]: !prev[key] }));
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const executeSubmit = async () => {
         setSubmitting(true);
         setError(null);
         try {
             const res = await fetch(`/api/assets/${asset.id}/inspect`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ kondisiSaat: kondisi, checklist, notes: notes || null }),
+                body: JSON.stringify({ kondisiSaat: kondisi, checklist, notes: notes.trim() || null }),
             });
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Inspeksi gagal disimpan."));
-            onSuccess();
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Hasil inspeksi belum berhasil disimpan."));
+            toast("Hasil inspeksi fisik berhasil disimpan.", "success");
+            await onSuccess();
         } catch (err) {
             reportClientError("PublicAssetInspection", "Inspeksi aset gagal disimpan", err, { assetId: asset.id });
-            setError(err instanceof Error ? err.message : "Inspeksi gagal disimpan.");
+            setError(
+                getFriendlyClientErrorMessage(
+                    err,
+                    "Hasil inspeksi belum tersimpan. Periksa koneksi lalu coba lagi."
+                )
+            );
         } finally {
             setSubmitting(false);
         }
     };
 
+    const handleSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (submitting) return;
+        confirm({
+            title: "Simpan hasil inspeksi?",
+            message: `Hasil inspeksi fisik untuk "${asset.name}" (${asset.assetCode}) dengan kondisi ${getAssetKondisiLabel(kondisi)} akan dicatat.`,
+            confirmLabel: "Simpan Inspeksi",
+            cancelLabel: "Batal",
+            variant: "info",
+            onConfirm: executeSubmit,
+        });
+    };
+
     return (
         <div className="fixed inset-0 z-[100] flex items-end justify-center">
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-            <div className="relative w-full max-w-lg bg-[var(--card)] rounded-t-2xl shadow-xl flex flex-col max-h-[90vh] animate-in slide-in-from-bottom duration-200">
-                {/* Header */}
-                <div className="px-5 py-4 border-b flex items-center justify-between flex-shrink-0">
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !submitting && onClose()} />
+            <div className="relative w-full max-w-lg bg-[var(--card)] border border-[var(--border)] rounded-t-2xl shadow-xl flex flex-col max-h-[90vh] animate-in slide-in-from-bottom duration-200">
+                <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between flex-shrink-0">
                     <div>
-                        <h3 className="text-sm font-bold text-[var(--text-primary)]">Formulir Inspeksi</h3>
+                        <h3 className="text-sm font-bold text-[var(--text-primary)]">Formulir Inspeksi Fisik</h3>
                         <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                            {asset.assetCode} · {asset.name}
+                            {asset.assetCode} - {asset.name}
                         </p>
                     </div>
-                    <button onClick={onClose} className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        disabled={submitting}
+                        aria-label="Tutup formulir inspeksi"
+                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                    >
                         <X size={18} />
                     </button>
                 </div>
 
-                {/* Content */}
                 <form id="asset-inspection-form" onSubmit={handleSubmit} className="overflow-y-auto flex-1 p-5 space-y-5">
-                    {/* Checklist */}
                     <div>
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">Checklist Komponen</span>
+                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
+                            Daftar Periksa Komponen
+                        </span>
                         <div className="space-y-2">
                             {checklistItems.map(item => (
                                 <button
@@ -288,25 +285,27 @@ function InspectionSheet({ asset, onClose, onSuccess }: {
                                     className={`w-full flex items-center justify-between px-3.5 py-3 rounded-lg border text-sm font-medium transition-colors ${
                                         checklist[item.key]
                                             ? "bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success)]"
-                                            : "bg-[var(--destructive-bg)] border-[var(--destructive-border)] text-[var(--destructive)]"
+                                            : "bg-[var(--destructive-bg)] border-[var(--destructive-border)] text-[var(--destructive-text)]"
                                     }`}
                                 >
                                     <span>{item.label}</span>
-                                    {checklist[item.key]
-                                        ? <CheckCircle size={16} className="text-[var(--success)]" />
-                                        : <AlertCircle size={16} className="text-[var(--destructive)]" />
-                                    }
+                                    {checklist[item.key] ? (
+                                        <CheckCircle size={16} className="text-[var(--success)]" />
+                                    ) : (
+                                        <AlertCircle size={16} className="text-[var(--destructive-text)]" />
+                                    )}
                                 </button>
                             ))}
                         </div>
                     </div>
 
-                    {/* Kondisi */}
                     <div>
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">Penilaian Kondisi</span>
+                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
+                            Penilaian Kondisi
+                        </span>
                         <div className="flex gap-2">
                             {(["BAIK", "KURANG_BAIK", "RUSAK"] as AssetCondition[]).map(k => {
-                                const cfg = KONDISI_MAP[k];
+                                const cfg = ASSET_KONDISI_META[k];
                                 const selected = kondisi === k;
                                 return (
                                     <button
@@ -327,15 +326,16 @@ function InspectionSheet({ asset, onClose, onSuccess }: {
                         </div>
                     </div>
 
-                    {/* Notes */}
                     <div>
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">Catatan</span>
+                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
+                            Catatan Tambahan
+                        </span>
                         <textarea
                             value={notes}
                             onChange={e => setNotes(e.target.value)}
-                            placeholder="Opsional — temuan fisik, rekomendasi, dll."
+                            placeholder="Opsional. Tuliskan temuan fisik atau saran perawatan."
                             rows={3}
-                            className="w-full bg-[var(--card)] border border-[var(--border)] rounded-lg px-3.5 py-2.5 text-sm font-medium outline-none focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--ring)] placeholder:text-[var(--text-muted)] transition-all resize-none"
+                            className="form-textarea resize-none"
                         />
                     </div>
 
@@ -346,23 +346,24 @@ function InspectionSheet({ asset, onClose, onSuccess }: {
                     )}
                 </form>
 
-                {/* Submit */}
-                <div className="p-5 border-t flex-shrink-0 bg-[var(--secondary)]/50">
+                <div className="p-5 border-t border-[var(--border)] flex-shrink-0 bg-[var(--secondary)]">
                     <button
                         type="submit"
                         form="asset-inspection-form"
                         disabled={submitting}
-                        className="w-full py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                        {submitting ? <><Loader2 size={16} className="animate-spin" /> Menyimpan...</> : <><ClipboardCheck size={16} /> Simpan Inspeksi</>}
+                        {submitting ? (
+                            <><Loader2 size={16} className="animate-spin" /> Menyimpan...</>
+                        ) : (
+                            <><ClipboardCheck size={16} /> Simpan Inspeksi</>
+                        )}
                     </button>
                 </div>
             </div>
         </div>
     );
 }
-
-// ─── Main Page Content ──────────────────────────────────────────
 
 function ScanPageInner({ id }: { id: string }) {
     const searchParams = useSearchParams();
@@ -374,172 +375,188 @@ function ScanPageInner({ id }: { id: string }) {
     const [showSheet, setShowSheet] = useState(false);
     const [isSuccess, setIsSuccess] = useState(false);
 
-    useEffect(() => {
-        const loadAsset = async () => {
-            setLoading(true);
-            setLoadError(null);
-            try {
-                const res = await fetch(`/api/public/assets/${id}`);
-                if (!res.ok) throw new Error(await getResponseErrorMessage(res, "QR Code ini tidak terhubung ke aset aktif manapun."));
-                setAsset(await res.json());
-            } catch (error) {
-                reportClientError("PublicAssetScanPage", "Gagal memuat data aset publik", error, { assetId: id });
-                setAsset(null);
-                setLoadError(error instanceof Error ? error.message : "Gagal memuat data aset.");
-            } finally {
-                setLoading(false);
+    const loadAsset = useCallback(async () => {
+        setLoading(true);
+        setLoadError(null);
+        try {
+            const res = await fetch(`/api/public/assets/${id}`);
+            if (!res.ok) {
+                throw new Error(await getResponseErrorMessage(res, "Kode QR ini tidak terhubung ke aset aktif mana pun."));
             }
-        };
-
-        void loadAsset();
+            setAsset(await res.json());
+        } catch (error) {
+            reportClientError("PublicAssetScanPage", "Gagal memuat data aset publik", error, { assetId: id });
+            setAsset(null);
+            setLoadError(
+                getFriendlyClientErrorMessage(
+                    error,
+                    "Informasi aset belum dapat dimuat. Periksa koneksi lalu muat ulang halaman."
+                )
+            );
+        } finally {
+            setLoading(false);
+        }
     }, [id]);
 
     useEffect(() => {
-        if (searchParams.get("inspect") !== "true" || !asset) return;
-        const timer = setTimeout(() => setShowSheet(true), 0);
-        return () => clearTimeout(timer);
-    }, [searchParams, asset]);
+        void loadAsset();
+    }, [loadAsset]);
 
-    const handleInspect = async () => {
+    const handleInspect = useCallback(async () => {
         try {
             const res = await fetch("/api/auth/me");
             const data = res.ok ? await res.json() : null;
-            if (data?.permissions?.includes("ga.manage")) setShowSheet(true);
-            else setShowLogin(true);
+            if (data?.permissions?.includes("ga.manage")) {
+                setShowSheet(true);
+            } else {
+                setShowLogin(true);
+            }
         } catch (error) {
             reportClientError("PublicAssetScanPage", "Gagal memeriksa sesi GA sebelum inspeksi", error, { assetId: asset?.id ?? id });
             setShowLogin(true);
         }
-    };
+    }, [asset?.id, id]);
 
-    // ─ Loading
+    useEffect(() => {
+        if (searchParams.get("inspect") !== "true" || !asset) return;
+        const timer = setTimeout(() => {
+            void handleInspect();
+        }, 0);
+        return () => clearTimeout(timer);
+    }, [searchParams, asset, handleInspect]);
+
     if (loading) {
         return (
-            <div className="min-h-screen bg-[var(--card)] flex items-center justify-center">
+            <div className="min-h-screen bg-[var(--card)] flex items-center justify-center" role="status">
                 <div className="spinner" />
             </div>
         );
     }
 
-    // ─ Not Found
     if (!asset) {
         return (
             <div className="min-h-screen bg-[var(--card)] flex flex-col items-center justify-center p-6 text-center">
-                <Package size={40} className="text-slate-200 mb-4" />
-                <h1 className="text-lg font-bold text-[var(--text-primary)]">{loadError ? "Data Aset Tidak Dapat Dimuat" : "Aset Tidak Ditemukan"}</h1>
-                <p className="text-sm text-[var(--text-secondary)] mt-1 max-w-xs">{loadError || "QR Code ini tidak terhubung ke aset aktif manapun."}</p>
+                <Package size={40} className="text-[var(--text-muted)] opacity-40 mb-4" />
+                <h1 className="text-lg font-bold text-[var(--text-primary)]">
+                    {loadError ? "Data Aset Belum Dapat Dimuat" : "Aset Tidak Ditemukan"}
+                </h1>
+                <p className="text-sm text-[var(--text-secondary)] mt-1 max-w-xs">
+                    {loadError || "Kode QR ini tidak terhubung ke aset aktif mana pun."}
+                </p>
+                <button
+                    type="button"
+                    onClick={() => void loadAsset()}
+                    className="mt-4 px-4 py-2 rounded-lg bg-[var(--primary)] text-white text-xs font-semibold hover:bg-[var(--primary-light)] transition-colors"
+                >
+                    Coba Lagi
+                </button>
             </div>
         );
     }
 
-    const sts = STATUS_MAP[asset.status];
-    const knd = KONDISI_MAP[asset.kondisi];
+    const sts = getAssetStatusMeta(asset.status);
+    const knd = getAssetKondisiMeta(asset.kondisi);
 
     return (
         <div className="min-h-screen bg-[var(--secondary)] flex flex-col">
-            {/* ── Compact Header ── */}
-            <div className="bg-[var(--card)] border-b px-5 py-4 flex items-center gap-3">
+            <div className="bg-[var(--card)] border-b border-[var(--border)] px-5 py-4 flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/assets/wits.png" alt="WITS" className="h-6 w-auto object-contain rounded" />
-                <div className="h-4 w-px bg-slate-200" />
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">Asset Management</span>
+                <div className="h-4 w-px bg-[var(--border)]" />
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">Manajemen Aset</span>
             </div>
 
-            {/* ── Body ── */}
             <div className="flex-1 p-4 pb-28 max-w-lg mx-auto w-full space-y-3">
-
-                {/* Card 1: Identity */}
-                <div className="bg-[var(--card)] border rounded-xl shadow-sm overflow-hidden">
-                    <div className="px-5 py-4 border-b flex items-center justify-between">
-                        <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 bg-[var(--secondary)] rounded-lg flex items-center justify-center border border-[var(--border)]">
+                {/* Kartu Identitas */}
+                <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl shadow-sm overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 bg-[var(--secondary)] rounded-lg flex items-center justify-center border border-[var(--border)] shrink-0">
                                 <CategoryIcon name={asset.categoryName} size={16} />
                             </div>
-                            <div>
-                                <h1 className="text-sm font-bold text-[var(--text-primary)] leading-tight">{asset.name}</h1>
+                            <div className="min-w-0">
+                                <h1 className="text-sm font-bold text-[var(--text-primary)] leading-tight truncate">{asset.name}</h1>
                                 <span className="text-[11px] font-mono text-[var(--text-secondary)]">{asset.assetCode}</span>
                             </div>
                         </div>
                         {asset.categoryName && (
-                            <span className="text-[10px] font-semibold text-[var(--text-secondary)] bg-[var(--secondary)] px-2 py-0.5 rounded-full border border-[var(--border)] uppercase tracking-wider">
-                                {asset.categoryName.replace("_", " ")}
+                            <span className="text-[10px] font-semibold text-[var(--text-secondary)] bg-[var(--secondary)] px-2 py-0.5 rounded-full border border-[var(--border)] uppercase tracking-wider shrink-0">
+                                {formatCategoryBadgeName(asset.categoryName)}
                             </span>
                         )}
                     </div>
 
-                    {/* Status Row */}
-                    <div className="px-5 py-3 flex items-center gap-2 border-b border-slate-50 bg-[var(--secondary)]/30">
+                    <div className="px-5 py-3 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--secondary)]">
                         <Badge label={sts.label} color={sts.color} bg={sts.bg} />
                         <Badge label={knd.label} color={knd.color} bg={knd.bg} />
                     </div>
 
-                    {/* Detail Rows */}
                     <div className="px-5 py-2">
                         {asset.manufacturer && (
-                            <InfoRow icon={Cpu} label="Brand" value={asset.manufacturer} />
+                            <InfoRow icon={Cpu} label="Merek" value={asset.manufacturer} />
                         )}
                         {asset.modelName && (
                             <InfoRow icon={Tag} label="Model" value={asset.modelName} />
                         )}
-                        <InfoRow icon={User} label="Pemegang" value={holderLabel(asset.holderType, asset.assignedToName)} />
+                        <InfoRow
+                            icon={User}
+                            label="Pemegang"
+                            value={getHolderDisplayName(asset.holderType, null, asset.assignedToName)}
+                        />
                         <InfoRow
                             icon={Clock}
                             label="Inspeksi Terakhir"
-                            value={
-                                asset.lastInspection
-                                    ? new Date(asset.lastInspection.inspectedAt).toLocaleDateString("id-ID", {
-                                        day: "numeric", month: "short", year: "numeric"
-                                    })
-                                    : "Belum pernah"
-                            }
+                            value={asset.lastInspection ? formatDisplayDate(asset.lastInspection.inspectedAt) : "Belum pernah"}
                         />
                     </div>
                 </div>
 
-                {/* Card 2: Actions */}
-                <div className="bg-[var(--card)] border rounded-xl shadow-sm overflow-hidden">
+                {/* Kartu Aksi */}
+                <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl shadow-sm overflow-hidden">
                     <div className="px-5 py-3">
                         <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">Aksi</span>
                     </div>
 
                     {!isSuccess ? (
                         <button
-                            onClick={handleInspect}
-                            className="w-full px-5 py-3.5 border-t flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
+                            type="button"
+                            onClick={() => void handleInspect()}
+                            className="w-full px-5 py-3.5 border-t border-[var(--border)] flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
                         >
                             <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 bg-[var(--category-1-bg)] rounded-lg flex items-center justify-center border border-[var(--category-1)]/20">
+                                <div className="w-8 h-8 bg-[var(--category-1-bg)] rounded-lg flex items-center justify-center border border-[color-mix(in_srgb,var(--category-1)_25%,transparent)]">
                                     <ClipboardCheck size={15} className="text-[var(--category-1)]" />
                                 </div>
                                 <div className="text-left">
                                     <span className="text-sm font-semibold text-[var(--text-primary)] block">Inspeksi Fisik</span>
-                                    <span className="text-[11px] text-[var(--text-secondary)]">Login GA diperlukan</span>
+                                    <span className="text-[11px] text-[var(--text-secondary)]">Khusus akun Admin GA</span>
                                 </div>
                             </div>
                             <ChevronRight size={16} className="text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors" />
                         </button>
                     ) : (
-                        <div className="px-5 py-3.5 border-t flex items-center gap-3">
+                        <div className="px-5 py-3.5 border-t border-[var(--border)] flex items-center gap-3">
                             <div className="w-8 h-8 bg-[var(--success-bg)] rounded-lg flex items-center justify-center border border-[var(--success-border)]">
                                 <CheckCircle size={15} className="text-[var(--success)]" />
                             </div>
                             <div>
                                 <span className="text-sm font-semibold text-[var(--success)] block">Inspeksi Tersimpan</span>
-                                <span className="text-[11px] text-[var(--text-secondary)]">Data berhasil tercatat</span>
+                                <span className="text-[11px] text-[var(--text-secondary)]">Hasil pemeriksaan fisik sudah tercatat</span>
                             </div>
                         </div>
                     )}
 
                     <button
+                        type="button"
                         onClick={() => router.push(`/ga/assets/${asset.id}`)}
-                        className="w-full px-5 py-3.5 border-t flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
+                        className="w-full px-5 py-3.5 border-t border-[var(--border)] flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
                     >
                         <div className="flex items-center gap-3">
                             <div className="w-8 h-8 bg-[var(--secondary)] rounded-lg flex items-center justify-center border border-[var(--border)]">
                                 <Package size={15} className="text-[var(--text-secondary)]" />
                             </div>
                             <div className="text-left">
-                                <span className="text-sm font-semibold text-[var(--text-primary)] block">Buka Detail</span>
+                                <span className="text-sm font-semibold text-[var(--text-primary)] block">Buka Detail Aset</span>
                                 <span className="text-[11px] text-[var(--text-secondary)]">Portal GA internal</span>
                             </div>
                         </div>
@@ -548,14 +565,12 @@ function ScanPageInner({ id }: { id: string }) {
                 </div>
             </div>
 
-            {/* ── Footer ── */}
-            <div className="bg-[var(--card)] border-t px-5 py-3 text-center">
+            <div className="bg-[var(--card)] border-t border-[var(--border)] px-5 py-3 text-center">
                 <p className="text-[10px] text-[var(--text-muted)] font-medium">
-                    WITS - Wijaya Integrated Talent System · Asset Management System © 2026
+                    WITS - Wijaya Integrated Talent System · Sistem Manajemen Aset 2026
                 </p>
             </div>
 
-            {/* ── Overlays ── */}
             {showLogin && (
                 <LoginModal
                     onClose={() => setShowLogin(false)}
@@ -566,14 +581,16 @@ function ScanPageInner({ id }: { id: string }) {
                 <InspectionSheet
                     asset={asset}
                     onClose={() => setShowSheet(false)}
-                    onSuccess={() => { setShowSheet(false); setIsSuccess(true); }}
+                    onSuccess={async () => {
+                        setShowSheet(false);
+                        setIsSuccess(true);
+                        await loadAsset();
+                    }}
                 />
             )}
         </div>
     );
 }
-
-// ─── Page Entry ─────────────────────────────────────────────────
 
 export default function ScanPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);

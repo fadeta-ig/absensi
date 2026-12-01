@@ -1,19 +1,24 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
-import { Search, Plus, RefreshCw, QrCode, Package, TrendingUp, CheckCircle, Wrench, AlertCircle, Download, Pencil, Trash2 } from "lucide-react";
-import Pagination from "@/components/ui/Pagination";
+import { Suspense, useEffect, useState, useCallback } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+    Search, Plus, RefreshCw, QrCode, Package, TrendingUp, CheckCircle,
+    Wrench, AlertCircle, Download, Pencil, Trash2, Printer, Upload, Smartphone,
+} from "lucide-react";
+import DataTablePagination from "@/components/ui/DataTablePagination";
+import { useTablePagination } from "@/hooks/useTablePagination";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { AssetWithHistory } from "@/lib/types/asset";
 import { KondisiBadge, StatusBadge, HolderIcon, CategoryBadge } from "@/features/ga/components/badges/AssetBadges";
 import { StatCard, FilterPill } from "@/features/ga/components/AssetStatCards";
+import { getHolderDisplayName } from "@/features/ga/lib/assetLabels";
 import { formatRupiah } from "@/lib/utils/formatters";
-import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { toWIBDateString } from "@/lib/timezone";
+import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 
-// Define AssetStats from our new deduped API
 type AssetStats = {
     total: number;
     available: number;
@@ -23,10 +28,17 @@ type AssetStats = {
     totalNilai: number;
 };
 
-export default function AssetsPage() {
+const VALID_STATUS_FILTERS = new Set(["", "AVAILABLE", "IN_USE", "MAINTENANCE", "RETIRED", "COMPANY_OWNED"]);
+
+function AssetsPageContent() {
     const router = useRouter();
+    const searchParams = useSearchParams();
     const toast = useToast();
     const confirm = useConfirm();
+
+    const initialStatusParam = searchParams.get("status") ?? "";
+    const initialStatus = VALID_STATUS_FILTERS.has(initialStatusParam) ? initialStatusParam : "";
+
     const [assets, setAssets] = useState<AssetWithHistory[]>([]);
     const [stats, setStats] = useState<AssetStats | null>(null);
     const [loading, setLoading] = useState(true);
@@ -37,24 +49,37 @@ export default function AssetsPage() {
     const [searchQuery, setSearchQuery] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const [filterCategory, setFilterCategory] = useState("");
-    const [filterStatus, setFilterStatus] = useState("");
+    const [filterStatus, setFilterStatus] = useState(initialStatus);
     const [filterKondisi, setFilterKondisi] = useState("");
-    
-    // Pagination (Server-Side)
-    const [currentPage, setCurrentPage] = useState(1);
+
+    // Server-side pagination via shared hook
     const [totalItems, setTotalItems] = useState(0);
     const [categories, setCategories] = useState<{ id: string; name: string; prefix: string }[]>([]);
-    const PER_PAGE = 20;
+    const { currentPage, pageSize, setPage, setPageSize, resetPage } = useTablePagination({
+        storageKey: "ga_assets",
+        totalItems,
+        defaultPageSize: 20,
+    });
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+
+    // Sync filterStatus if navigated from dashboard with ?status=...
+    useEffect(() => {
+        const paramStatus = searchParams.get("status") ?? "";
+        if (paramStatus && VALID_STATUS_FILTERS.has(paramStatus) && paramStatus !== filterStatus) {
+            setFilterStatus(paramStatus);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [searchParams]);
 
     const fetchCategories = useCallback(async () => {
         try {
             const res = await fetch("/api/assets/categories");
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal memuat kategori aset."));
-            setCategories(await res.json());
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Daftar kategori aset belum dapat dimuat."));
+            const data = await res.json();
+            setCategories(Array.isArray(data) ? data : []);
         } catch (error) {
             reportClientError("AssetsPage", "Gagal mengambil kategori", error);
             setCategories([]);
-            setLoadError(error instanceof Error ? error.message : "Gagal memuat kategori aset.");
         }
     }, []);
 
@@ -68,92 +93,125 @@ export default function AssetsPage() {
             if (filterKondisi && filterKondisi !== "ALL") params.set("kondisi", filterKondisi);
             if (debouncedSearch) params.set("search", debouncedSearch);
             params.set("page", String(currentPage));
-            params.set("limit", String(PER_PAGE));
+            params.set("limit", String(pageSize));
             params.set("excludeCategory", "NUM");
 
             const res = await fetch(`/api/assets?${params.toString()}`);
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal memuat daftar aset."));
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Daftar aset belum dapat dimuat."));
             const data = await res.json();
             setAssets(data.data || []);
             setTotalItems(data.total || 0);
         } catch (error) {
-            reportClientError("AssetsPage", "Gagal mengambil data aset", error, { currentPage, filterCategory, filterStatus, filterKondisi, debouncedSearch });
+            reportClientError("AssetsPage", "Gagal mengambil data aset", error, {
+                currentPage,
+                pageSize,
+                filterCategory,
+                filterStatus,
+                filterKondisi,
+                debouncedSearch,
+            });
             setAssets([]);
             setTotalItems(0);
-            setLoadError(error instanceof Error ? error.message : "Gagal memuat daftar aset.");
+            setLoadError(
+                getFriendlyClientErrorMessage(
+                    error,
+                    "Daftar aset gagal dimuat. Periksa koneksi lalu coba lagi."
+                )
+            );
         } finally {
             setLoading(false);
         }
-    }, [filterCategory, filterStatus, filterKondisi, debouncedSearch, currentPage]);
+    }, [filterCategory, filterStatus, filterKondisi, debouncedSearch, currentPage, pageSize]);
 
     const fetchStats = useCallback(async () => {
         try {
             const res = await fetch("/api/assets/stats?excludeCategory=NUM");
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal memuat statistik aset."));
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Statistik aset belum dapat dimuat."));
             setStats(await res.json());
         } catch (error) {
             reportClientError("AssetsPage", "Gagal mengambil data statistik", error);
             setStats(null);
-            setLoadError(error instanceof Error ? error.message : "Gagal memuat statistik aset.");
         }
     }, []);
 
     useEffect(() => {
-        fetchAssets();
+        void fetchAssets();
     }, [fetchAssets]);
 
     useEffect(() => {
-        fetchStats();
-        fetchCategories();
+        void fetchStats();
+        void fetchCategories();
     }, [fetchStats, fetchCategories]);
 
-    // Handle search debounce
     useEffect(() => {
         const timeoutId = setTimeout(() => {
-            setDebouncedSearch(searchQuery);
-            if (searchQuery) setCurrentPage((page) => page === 1 ? page : 1);
+            setDebouncedSearch(searchQuery.trim());
+            if (searchQuery.trim()) resetPage();
         }, 300);
         return () => clearTimeout(timeoutId);
-    }, [searchQuery]);
+    }, [searchQuery, resetPage]);
 
-    const handleExportXlsx = async () => {
+    const executeExportXlsx = async () => {
         setExporting(true);
         try {
             const params = new URLSearchParams();
             if (filterCategory) params.set("category", filterCategory);
             if (filterStatus) params.set("status", filterStatus);
             if (filterKondisi) params.set("kondisi", filterKondisi);
-            if (searchQuery) params.set("search", searchQuery);
+            if (searchQuery.trim()) params.set("search", searchQuery.trim());
             params.set("excludeCategory", "NUM");
 
-            // Fetch as blob
             const res = await fetch(`/api/assets/export?${params.toString()}`);
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal mengexport data aset."));
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Berkas Excel belum berhasil dibuat."));
 
             const blob = await res.blob();
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
-            link.download = `Data_Aset_WITS_${new Date().toISOString().split("T")[0]}.xlsx`;
+            link.download = `Data_Aset_WITS_${toWIBDateString()}.xlsx`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
             URL.revokeObjectURL(url);
-            toast("Export aset berhasil dibuat.", "success");
+            toast("Berkas Excel data aset berhasil diunduh.", "success");
         } catch (err) {
-            reportClientError("AssetsPage", "Gagal mengexport data aset", err, { filterCategory, filterStatus, filterKondisi, searchQuery });
-            toast(err instanceof Error ? err.message : "Gagal mengexport file.", "error");
+            reportClientError("AssetsPage", "Gagal mengekspor data aset", err, {
+                filterCategory,
+                filterStatus,
+                filterKondisi,
+                searchQuery,
+            });
+            toast(
+                getFriendlyClientErrorMessage(
+                    err,
+                    "Ekspor data aset belum berhasil. Periksa koneksi lalu coba lagi."
+                ),
+                "error"
+            );
         } finally {
             setExporting(false);
         }
     };
 
-    const totalPages = Math.ceil(totalItems / PER_PAGE);
+    const handleExportXlsx = () => {
+        if (exporting) return;
+        const hasFilter = Boolean(filterCategory || filterStatus || filterKondisi || searchQuery.trim());
+        confirm({
+            title: "Ekspor data aset ke Excel?",
+            message: hasFilter
+                ? `Sistem akan mengunduh ${totalItems} data aset sesuai filter yang sedang aktif dalam format Excel (.xlsx).`
+                : `Sistem akan mengunduh seluruh ${totalItems} data aset dalam format Excel (.xlsx).`,
+            confirmLabel: "Unduh Excel",
+            cancelLabel: "Batal",
+            variant: "info",
+            onConfirm: executeExportXlsx,
+        });
+    };
 
     const handleDelete = (asset: AssetWithHistory) => {
         confirm({
-            title: "Hapus aset secara permanen?",
-            message: `Aset "${asset.name}" (${asset.assetCode}) akan dihapus beserta riwayat terkait. Tindakan ini tidak dapat dibatalkan.`,
+            title: `Hapus aset "${asset.name}"?`,
+            message: `Aset "${asset.name}" (${asset.assetCode}) beserta seluruh riwayat mutasi dan inspeksinya akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.`,
             confirmLabel: "Hapus Permanen",
             cancelLabel: "Batal",
             variant: "danger",
@@ -161,101 +219,133 @@ export default function AssetsPage() {
                 try {
                     const res = await fetch(`/api/assets/${asset.id}`, { method: "DELETE" });
                     if (!res.ok) {
-                        throw new Error(await getResponseErrorMessage(res, "Gagal menghapus aset."));
+                        throw new Error(await getResponseErrorMessage(res, "Aset belum berhasil dihapus."));
                     }
-                    await fetchAssets();
-                    await fetchStats();
+                    await Promise.all([fetchAssets(), fetchStats()]);
                     toast("Aset berhasil dihapus.", "success");
                 } catch (error) {
                     reportClientError("AssetsPage", "Gagal menghapus aset", error, { assetId: asset.id });
-                    toast(error instanceof Error ? error.message : "Aset belum terhapus karena koneksi bermasalah. Periksa internet lalu coba lagi.", "error");
+                    toast(
+                        getFriendlyClientErrorMessage(
+                            error,
+                            "Aset belum terhapus. Periksa koneksi lalu coba lagi."
+                        ),
+                        "error"
+                    );
                 }
             },
         });
     };
 
+    const hasActiveFilters = Boolean(searchQuery || filterCategory || filterStatus || filterKondisi);
+
     return (
-        <div className="p-6 max-w-7xl mx-auto flex flex-col gap-6 min-h-screen">
+        <div className="flex flex-col gap-6">
             {/* Header */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Manajemen Aset</h1>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1">Kelola data inventaris, alokasi karyawan, dan pemeliharaan WIG.</p>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">
+                        Kelola inventaris perangkat, penyerahan karyawan, dan perawatan aset perusahaan.
+                    </p>
                 </div>
                 <div className="flex gap-2 w-full md:w-auto flex-wrap">
-                    <button 
+                    <button
+                        type="button"
                         onClick={() => router.push("/ga/scan")}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--secondary)] transition-colors"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] px-3.5 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--secondary)] transition-colors"
                     >
-                        <QrCode size={16} /> Scan
+                        <QrCode size={16} /> Pindai QR
                     </button>
-                    <button 
+                    <button
+                        type="button"
+                        onClick={() => router.push("/ga/assets/print")}
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] px-3.5 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--secondary)] transition-colors"
+                    >
+                        <Printer size={16} /> Cetak Label
+                    </button>
+                    <button
+                        type="button"
                         onClick={() => router.push("/ga/assets/import")}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--category-1-bg)] border border-[var(--category-1)]/20 text-[var(--category-1)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-colors"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--category-1-bg)] border border-[color-mix(in_srgb,var(--category-1)_25%,transparent)] text-[var(--category-1)] px-3.5 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity"
                     >
-                        Import Massal
+                        <Upload size={15} /> Impor Massal
                     </button>
-                    <button 
+                    <button
+                        type="button"
                         disabled={exporting}
                         onClick={handleExportXlsx}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-colors disabled:opacity-50"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] px-3.5 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
-                        <Download size={16} /> {exporting ? "Mengekspor..." : "Export XLSX"}
+                        <Download size={16} /> {exporting ? "Mengekspor..." : "Ekspor Excel"}
                     </button>
-                    <button 
+                    <button
+                        type="button"
                         onClick={() => router.push("/ga/sim")}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--info-bg)] border border-[var(--info-border)] text-[var(--info)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-colors shadow-sm"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--info-bg)] border border-[var(--info-border)] text-[var(--info)] px-3.5 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity"
                     >
-                        Kelola Kartu SIM
+                        <Smartphone size={15} /> Kartu SIM
                     </button>
-                    <button 
+                    <button
+                        type="button"
                         onClick={() => router.push("/ga/assets/create")}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--foreground)] text-[var(--background)] px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors shadow-sm"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--primary)] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors shadow-sm"
                     >
                         <Plus size={16} /> Tambah Aset
                     </button>
                 </div>
             </div>
 
-            {/* Stats Overview */}
+            {/* Statistik Ringkas */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                 <StatCard icon={<Package />} label="Total Aset" value={stats?.total ?? 0} bg="var(--neutral-bg)" color="var(--neutral)" />
-                <StatCard icon={<TrendingUp />} label="Total Nilai (Rp)" value={stats?.totalNilai ? formatRupiah(stats.totalNilai) : "0"} bg="var(--info-bg)" color="var(--info)" />
-                <StatCard icon={<CheckCircle />} label="Tersedia (Pool)" value={stats?.available ?? 0} bg="var(--success-bg)" color="var(--success)" />
-                <StatCard icon={<Wrench />} label="Maintenance" value={stats?.maintenance ?? 0} bg="var(--warning-bg)" color="var(--warning)" />
-                <StatCard icon={<AlertCircle />} label="Kondisi Rusak" value={stats?.rusak ?? 0} bg="var(--destructive-bg)" color="var(--destructive)" />
+                <StatCard icon={<TrendingUp />} label="Total Nilai Aset" value={formatRupiah(stats?.totalNilai ?? 0)} bg="var(--info-bg)" color="var(--info)" />
+                <StatCard icon={<CheckCircle />} label="Tersedia (Stok GA)" value={stats?.available ?? 0} bg="var(--success-bg)" color="var(--success)" />
+                <StatCard icon={<Wrench />} label="Perbaikan" value={stats?.maintenance ?? 0} bg="var(--warning-bg)" color="var(--warning)" />
+                <StatCard icon={<AlertCircle />} label="Kondisi Rusak" value={stats?.rusak ?? 0} bg="var(--destructive-bg)" color="var(--destructive-text)" />
             </div>
 
             {loadError && (
-                <div className="rounded-xl border border-[var(--destructive)]/20 bg-[var(--destructive)]/10 px-4 py-3 flex items-start gap-2 text-sm text-[var(--destructive)]">
-                    <AlertCircle size={18} className="shrink-0 mt-0.5" />
-                    <span>{loadError}</span>
+                <div
+                    role="alert"
+                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
+                >
+                    <div className="flex items-start gap-2">
+                        <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                        <span>{loadError}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => { void fetchAssets(); void fetchStats(); }}
+                        className="shrink-0 px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--destructive-border)] text-xs font-semibold hover:opacity-90"
+                    >
+                        Coba Lagi
+                    </button>
                 </div>
             )}
 
-            {/* Table Area */}
-            <div className="bg-[var(--card)] border rounded-xl shadow-sm flex flex-col flex-1 overflow-hidden relative">
-                {/* Filters */}
-                <div className="p-4 border-b bg-[var(--secondary)]/30 space-y-4">
-                    <div className="flex flex-col md:flex-row gap-4">
-                        {/* Search */}
-                        <div className="relative flex-1 font-sans">
+            {/* Area Tabel */}
+            <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl shadow-sm flex flex-col flex-1 overflow-hidden">
+                {/* Filter */}
+                <div className="p-4 border-b border-[var(--border)] bg-[var(--secondary)] space-y-4">
+                    <div className="flex flex-col md:flex-row gap-3">
+                        <div className="relative flex-1">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" size={16} />
                             <input
                                 type="text"
-                                placeholder="Cari nama, kode aset, atau S/N..."
+                                placeholder="Cari nama, kode aset, pemegang, atau nomor seri..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full pl-9 pr-4 py-2 bg-[var(--card)] border border-[var(--border)] rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-all shadow-sm"
+                                className="w-full pl-9 pr-4 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-all shadow-sm"
                             />
                         </div>
-                        
-                        {/* Dropdowns */}
+
                         <div className="flex flex-wrap gap-2">
-                            <select 
-                                value={filterCategory} 
-                                onChange={(e) => { setFilterCategory(e.target.value); setCurrentPage(1); }}
-                                className="px-3 py-2 bg-[var(--card)] border border-[var(--border)] rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+                            <select
+                                value={filterCategory}
+                                onChange={(e) => { setFilterCategory(e.target.value); resetPage(); }}
+                                aria-label="Filter kategori aset"
+                                className="px-3 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--ring)] shadow-sm"
                             >
                                 <option value="">Semua Kategori</option>
                                 {categories.filter(c => c.prefix !== "NUM").map(cat => (
@@ -263,49 +353,61 @@ export default function AssetsPage() {
                                 ))}
                             </select>
 
-                            <select 
-                                value={filterKondisi} 
-                                onChange={(e) => { setFilterKondisi(e.target.value); setCurrentPage(1); }}
-                                className="px-3 py-2 bg-[var(--card)] border border-[var(--border)] rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+                            <select
+                                value={filterKondisi}
+                                onChange={(e) => { setFilterKondisi(e.target.value); resetPage(); }}
+                                aria-label="Filter kondisi aset"
+                                className="px-3 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--ring)] shadow-sm"
                             >
                                 <option value="">Semua Kondisi</option>
-                                <option value="BAIK">Kondisi Baik</option>
+                                <option value="BAIK">Baik</option>
                                 <option value="KURANG_BAIK">Kurang Baik</option>
                                 <option value="RUSAK">Rusak</option>
                             </select>
 
-                            <button 
-                                onClick={() => {
-                                    setSearchQuery("");
-                                    setFilterCategory("");
-                                    setFilterStatus("");
-                                    setFilterKondisi("");
-                                    setCurrentPage(1);
-                                }}
-                                className="px-3 py-2 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--destructive)] transition-colors"
-                            >
-                                Reset
-                            </button>
+                            {hasActiveFilters && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearchQuery("");
+                                        setDebouncedSearch("");
+                                        setFilterCategory("");
+                                        setFilterStatus("");
+                                        setFilterKondisi("");
+                                        resetPage();
+                                    }}
+                                    className="px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--destructive-text)] transition-colors"
+                                >
+                                    Atur Ulang Filter
+                                </button>
+                            )}
                         </div>
                     </div>
 
-                    {/* Status Pills */}
-                    <div className="flex justify-between items-center bg-[var(--card)]/50 p-1.5 rounded-xl border border-[var(--border)]">
+                    {/* Pil Status */}
+                    <div className="flex justify-between items-center gap-2 bg-[var(--card)] p-1.5 rounded-xl border border-[var(--border)]">
                         <div className="flex gap-1.5 overflow-x-auto hide-scrollbar">
-                            <FilterPill active={filterStatus === ""} label="Semua Status" onClick={() => { setFilterStatus(""); setCurrentPage(1); }} />
-                            <FilterPill active={filterStatus === "AVAILABLE"} label="Tersedia" onClick={() => { setFilterStatus("AVAILABLE"); setCurrentPage(1); }} />
-                            <FilterPill active={filterStatus === "IN_USE"} label="Digunakan" onClick={() => { setFilterStatus("IN_USE"); setCurrentPage(1); }} />
-                            <FilterPill active={filterStatus === "MAINTENANCE"} label="Perbaikan" onClick={() => { setFilterStatus("MAINTENANCE"); setCurrentPage(1); }} />
-                            <FilterPill active={filterStatus === "RETIRED"} label="Retired" onClick={() => { setFilterStatus("RETIRED"); setCurrentPage(1); }} />
+                            <FilterPill active={filterStatus === ""} label="Semua Status" onClick={() => { setFilterStatus(""); resetPage(); }} />
+                            <FilterPill active={filterStatus === "AVAILABLE"} label="Tersedia" onClick={() => { setFilterStatus("AVAILABLE"); resetPage(); }} />
+                            <FilterPill active={filterStatus === "IN_USE"} label="Digunakan" onClick={() => { setFilterStatus("IN_USE"); resetPage(); }} />
+                            <FilterPill active={filterStatus === "MAINTENANCE"} label="Perbaikan" onClick={() => { setFilterStatus("MAINTENANCE"); resetPage(); }} />
+                            <FilterPill active={filterStatus === "RETIRED"} label="Nonaktif" onClick={() => { setFilterStatus("RETIRED"); resetPage(); }} />
+                            <FilterPill active={filterStatus === "COMPANY_OWNED"} label="Milik Perusahaan" onClick={() => { setFilterStatus("COMPANY_OWNED"); resetPage(); }} />
                         </div>
-                        
-                        <button onClick={() => { fetchAssets(); fetchStats(); }} className="p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors">
+
+                        <button
+                            type="button"
+                            onClick={() => { void fetchAssets(); void fetchStats(); }}
+                            title="Muat ulang daftar aset"
+                            aria-label="Muat ulang daftar aset"
+                            className="p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors shrink-0"
+                        >
                             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
                         </button>
                     </div>
                 </div>
 
-                {/* Table */}
+                {/* Tabel */}
                 <div className="flex-1">
                     <Table className="whitespace-nowrap">
                         <TableHeader>
@@ -315,33 +417,45 @@ export default function AssetsPage() {
                                 <TableHead className="w-1">Kategori</TableHead>
                                 <TableHead className="w-1">Kondisi</TableHead>
                                 <TableHead className="w-1">Status</TableHead>
-                                <TableHead className="min-w-[200px]">Dipegang Oleh</TableHead>
+                                <TableHead className="min-w-[200px]">Pemegang</TableHead>
                                 <TableHead className="w-1 text-right">Aksi</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
                             {loading && assets.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--text-muted)]">Memuat data secara langsung (server-side)...</TableCell>
+                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        Memuat daftar aset...
+                                    </TableCell>
                                 </TableRow>
                             ) : loadError ? (
                                 <TableRow>
-                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--destructive)]">{loadError}</TableCell>
+                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--destructive-text)]">
+                                        {loadError}
+                                    </TableCell>
                                 </TableRow>
                             ) : assets.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--text-muted)]">Tidak ada aset ditemukan.</TableCell>
+                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        {hasActiveFilters
+                                            ? "Tidak ada aset yang cocok dengan filter saat ini. Coba ubah kata kunci atau atur ulang filter."
+                                            : "Belum ada data aset terdaftar. Tambahkan aset pertama lewat tombol Tambah Aset."}
+                                    </TableCell>
                                 </TableRow>
                             ) : (
                                 assets.map((asset) => (
-                                    <TableRow 
-                                        key={asset.id} 
+                                    <TableRow
+                                        key={asset.id}
                                         onClick={() => router.push(`/ga/assets/${asset.id}`)}
-                                        className="hover:bg-[var(--secondary)]/80 transition-colors cursor-pointer group"
+                                        className="hover:bg-[var(--secondary)] transition-colors cursor-pointer group"
                                     >
-                                        <TableCell className="font-mono text-xs font-semibold text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">{asset.assetCode}</TableCell>
+                                        <TableCell className="font-mono text-xs font-semibold text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">
+                                            {asset.assetCode}
+                                        </TableCell>
                                         <TableCell className="font-medium text-[var(--text-primary)]">{asset.name}</TableCell>
-                                        <TableCell><CategoryBadge prefix={asset.category?.prefix} name={asset.category?.name || "-"} /></TableCell>
+                                        <TableCell>
+                                            <CategoryBadge prefix={asset.category?.prefix} name={asset.category?.name || "Aset"} />
+                                        </TableCell>
                                         <TableCell><KondisiBadge kondisi={asset.kondisi} /></TableCell>
                                         <TableCell><StatusBadge status={asset.status} /></TableCell>
                                         <TableCell>
@@ -351,11 +465,14 @@ export default function AssetsPage() {
                                                 </div>
                                                 <div className="flex flex-col">
                                                     <span className="font-medium text-[var(--text-primary)] text-xs">
-                                                        {asset.holderType === "GA_POOL" ? "GA Pool (Tersedia)" :
-                                                         asset.holderType === "COMPANY_OWNED" ? "Milik Perusahaan (Disimpan)" :
-                                                         asset.assignedEmployee?.name || asset.assignedToName || "Tidak Diketahui"}
+                                                        {getHolderDisplayName(
+                                                            asset.holderType,
+                                                            asset.assignedEmployee?.name,
+                                                            asset.assignedToName,
+                                                            { detailedPool: true }
+                                                        )}
                                                     </span>
-                                                    {asset.assignedEmployee && (
+                                                    {asset.assignedEmployee?.department && asset.assignedEmployee.department !== "-" && (
                                                         <span className="text-[10px] text-[var(--text-secondary)] border-l-2 border-[var(--border)] pl-1.5 mt-0.5">
                                                             {asset.assignedEmployee.department}
                                                         </span>
@@ -363,20 +480,23 @@ export default function AssetsPage() {
                                                 </div>
                                             </div>
                                         </TableCell>
-                                        {/* Aksi */}
                                         <TableCell onClick={e => e.stopPropagation()}>
                                             <div className="flex items-center justify-end gap-1">
                                                 <button
+                                                    type="button"
                                                     onClick={() => router.push(`/ga/assets/${asset.id}/edit`)}
                                                     className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--category-1)] hover:bg-[var(--category-1-bg)] transition-colors"
-                                                    title="Edit Aset"
+                                                    title="Ubah aset"
+                                                    aria-label={`Ubah aset ${asset.name}`}
                                                 >
                                                     <Pencil size={14} />
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleDelete(asset)}
-                                                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--destructive)] hover:bg-[var(--destructive-bg)] transition-colors"
-                                                    title="Hapus Aset"
+                                                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--destructive-text)] hover:bg-[var(--destructive-bg)] transition-colors"
+                                                    title="Hapus aset"
+                                                    aria-label={`Hapus aset ${asset.name}`}
                                                 >
                                                     <Trash2 size={14} />
                                                 </button>
@@ -389,21 +509,26 @@ export default function AssetsPage() {
                     </Table>
                 </div>
 
-                {/* Footer Pagination */}
-                {totalPages > 1 && (
-                    <div className="p-4 border-t bg-[var(--secondary)]/50 flex justify-between items-center text-sm text-[var(--text-secondary)]">
-                        <span>Menampilkan {(currentPage - 1) * PER_PAGE + 1} - {Math.min(currentPage * PER_PAGE, totalItems)} dari {totalItems} aset</span>
-                        <Pagination 
-                            currentPage={currentPage}
-                            totalItems={totalItems}
-                            pageSize={PER_PAGE}
-                            onPageChange={setCurrentPage}
-                        />
-                    </div>
-                )}
+                {/* Pagination */}
+                <DataTablePagination
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    totalItems={totalItems}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    itemLabel="aset"
+                />
             </div>
-
         </div>
     );
 }
 
+export default function AssetsPage() {
+    return (
+        <Suspense fallback={<div className="py-12 text-center text-sm text-[var(--text-secondary)]">Memuat halaman manajemen aset...</div>}>
+            <AssetsPageContent />
+        </Suspense>
+    );
+}

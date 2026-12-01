@@ -6,7 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import AssetForm, { AssetFormData } from "@/features/ga/components/AssetForm";
 import { useToast } from "@/components/Toast";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
-import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
 export default function CreateAssetPage() {
     const router = useRouter();
@@ -14,24 +14,25 @@ export default function CreateAssetPage() {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const handleSubmit = async (data: AssetFormData) => {
+    const handleSubmit = async (data: AssetFormData): Promise<boolean> => {
         setError(null);
         setSaving(true);
 
+        const parsedPrice = data.purchasePrice.trim() !== "" ? parseFloat(data.purchasePrice) : null;
         const payload = {
-            name: data.name,
+            name: data.name.trim(),
             categoryId: data.categoryId,
             kondisi: data.kondisi,
             holderType: data.holderType,
             assignedToId: data.holderType === "EMPLOYEE" ? data.assignedToId : null,
-            assignedToName: data.holderType === "GA_POOL" ? null : data.assignedToName,
-            keterangan: data.keterangan || null,
-            serialNumber: data.serialNumber || null,
-            imei: data.imei || null,
-            manufacturer: data.manufacturer || null,
-            modelName: data.modelName || null,
+            assignedToName: data.holderType === "GA_POOL" || data.holderType === "COMPANY_OWNED" ? null : data.assignedToName.trim() || null,
+            keterangan: data.keterangan.trim() || null,
+            serialNumber: data.serialNumber.trim() || null,
+            imei: data.imei.trim() || null,
+            manufacturer: data.manufacturer.trim() || null,
+            modelName: data.modelName.trim() || null,
             purchaseDate: data.purchaseDate || null,
-            purchasePrice: data.purchasePrice ? parseFloat(data.purchasePrice) : null,
+            purchasePrice: parsedPrice !== null && !Number.isNaN(parsedPrice) ? parsedPrice : null,
             warrantyExpiry: data.warrantyExpiry || null,
         };
 
@@ -41,30 +42,39 @@ export default function CreateAssetPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal membuat aset"));
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Aset baru belum berhasil disimpan."));
 
             toast("Aset baru berhasil disimpan.", "success");
             router.push("/ga/assets");
+            return true;
         } catch (err: unknown) {
-            reportClientError("CreateAssetPage", "Gagal membuat asset GA", err, { name: data.name, categoryId: data.categoryId });
-            setError(err instanceof Error ? err.message : "Aset belum tersimpan. Periksa data lalu coba lagi.");
+            reportClientError("CreateAssetPage", "Gagal membuat aset GA", err, { name: data.name, categoryId: data.categoryId });
+            setError(
+                getFriendlyClientErrorMessage(
+                    err,
+                    "Aset belum tersimpan. Periksa kembali isian formulir lalu coba lagi."
+                )
+            );
+            return false;
         } finally {
             setSaving(false);
         }
     };
 
     return (
-        <div className="p-6 max-w-4xl mx-auto flex flex-col gap-6 min-h-screen">
+        <div className="max-w-4xl mx-auto flex flex-col gap-6">
             <div className="flex items-center gap-4">
-                <button 
+                <button
+                    type="button"
                     onClick={() => router.back()}
+                    aria-label="Kembali ke halaman sebelumnya"
                     className="p-2 border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] rounded-lg hover:bg-[var(--secondary)] transition-colors"
                 >
                     <ArrowLeft size={18} />
                 </button>
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Tambah Aset Baru</h1>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1">Registrasi aset ke dalam sistem informasi.</p>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">Daftarkan aset baru ke inventaris perusahaan.</p>
                 </div>
             </div>
 

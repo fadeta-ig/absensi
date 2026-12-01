@@ -4,7 +4,7 @@ export const modalOverlayStyle = {
     left: 0,
     right: 0,
     bottom: 0,
-    background: "rgba(15, 23, 42, 0.4)",
+    background: "rgba(15, 23, 42, 0.45)",
     backdropFilter: "blur(4px)",
     display: "flex" as const,
     alignItems: "center",
@@ -13,24 +13,26 @@ export const modalOverlayStyle = {
 };
 
 export const modalContentStyle = {
-    background: "#fff",
+    background: "var(--card)",
+    color: "var(--text-primary)",
     borderRadius: "16px",
     width: "100%",
     maxWidth: "500px",
     display: "flex",
     flexDirection: "column" as const,
-    boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)",
-    border: "1px solid #e2e8f0",
+    boxShadow: "var(--shadow-lg)",
+    border: "1px solid var(--border)",
 };
 
 export const glassCardStyle = {
-    background: "rgba(255, 255, 255, 0.9)",
+    background: "var(--card)",
+    color: "var(--text-primary)",
     backdropFilter: "blur(10px)",
-    border: "1px solid rgba(226, 232, 240, 0.8)",
-    boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03)",
-    borderRadius: "16px"
+    border: "1px solid var(--border)",
+    boxShadow: "var(--shadow-sm)",
+    borderRadius: "16px",
 };
 
 export const transitionStyle = {
-    transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)"
+    transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
 };

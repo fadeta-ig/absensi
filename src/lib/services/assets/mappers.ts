@@ -53,7 +53,7 @@ export function toAsset(row: AssetRowRaw): AssetWithHistory {
         manufacturer: row.manufacturer ?? null,
         modelName: row.modelName ?? null,
         purchaseDate: row.purchaseDate ? new Date(row.purchaseDate).toISOString() : null,
-        purchasePrice: row.purchasePrice ? Number(row.purchasePrice) : null,
+        purchasePrice: row.purchasePrice !== null && row.purchasePrice !== undefined ? Number(row.purchasePrice) : null,
         warrantyExpiry: row.warrantyExpiry ? new Date(row.warrantyExpiry).toISOString() : null,
         createdAt: new Date(row.createdAt).toISOString(),
         updatedAt: new Date(row.updatedAt).toISOString(),

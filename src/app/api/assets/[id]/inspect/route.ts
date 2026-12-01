@@ -1,19 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { createAssetInspection, InspectionChecklist, getAssetInspections } from "@/lib/services/assetService";
+import { canManageGa, canManageHr, canReadAssets } from "@/lib/permissions";
+import { AssetDomainError, createAssetInspection, InspectionChecklist, getAssetInspections } from "@/lib/services/assetService";
 import { z } from "zod";
 import { actorFromSession } from "@/lib/services/auditService";
 
 const inspectionSchema = z.object({
     kondisiSaat: z.enum(["BAIK", "KURANG_BAIK", "RUSAK"]),
     checklist: z.record(z.string(), z.boolean()),
-    notes: z.string().max(500).nullable().optional(),
+    notes: z.string().max(500, "Catatan inspeksi maksimal 500 karakter.").nullable().optional(),
 });
 
 /**
  * POST /api/assets/[id]/inspect
- * GA only — Submit hasil inspeksi fisik aset.
- * Secara otomatis memperbarui kondisi aset jika berbeda.
+ * Khusus pengelola GA: menyimpan hasil inspeksi fisik dan menyinkronkan kondisi aset.
  */
 export async function POST(
     request: NextRequest,
@@ -21,7 +21,7 @@ export async function POST(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "ga") return forbiddenResponse();
+    if (!canManageGa(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
@@ -41,8 +41,8 @@ export async function POST(
 
         return NextResponse.json(inspection, { status: 201 });
     } catch (err: unknown) {
-        if (err instanceof Error && err.message === "Aset tidak ditemukan") {
-            return NextResponse.json({ error: err.message }, { status: 404 });
+        if (err instanceof AssetDomainError) {
+            return NextResponse.json({ error: err.message }, { status: err.statusCode });
         }
         return serverErrorResponse("AssetInspect", err);
     }
@@ -54,8 +54,7 @@ export async function GET(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    // GA and HR can view
-    if (session.role !== "ga" && session.role !== "hr") return forbiddenResponse();
+    if (!canManageGa(session) && !canManageHr(session) && !canReadAssets(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;

@@ -5,7 +5,7 @@ import { Plus, RefreshCw, Layers, Archive, Trash2, Edit2, X, Check, AlertCircle,
 import { AssetCategory } from "@/lib/types/asset";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
-import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 
 export default function CategoriesPage() {
@@ -14,14 +14,14 @@ export default function CategoriesPage() {
     const [categories, setCategories] = useState<AssetCategory[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
-    
-    // Form state
+
+    // State tambah kategori
     const [name, setName] = useState("");
     const [prefix, setPrefix] = useState("");
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // Edit state
+    // State ubah inline
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editName, setEditName] = useState("");
     const [editPrefix, setEditPrefix] = useState("");
@@ -31,74 +31,108 @@ export default function CategoriesPage() {
         try {
             setLoading(true);
             setLoadError("");
-            const res = await fetch(`/api/assets/categories`);
+            const res = await fetch("/api/assets/categories");
             if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Gagal memuat kategori aset."));
+                throw new Error(await getResponseErrorMessage(res, "Daftar kategori aset belum dapat dimuat."));
             }
             const data = await res.json();
-            setCategories(data);
-        } catch (error) {
-            reportClientError("CategoriesPage", "Gagal mengambil data kategori", error);
+            setCategories(Array.isArray(data) ? data : []);
+        } catch (err) {
+            reportClientError("CategoriesPage", "Gagal mengambil data kategori", err);
             setCategories([]);
-            setLoadError(error instanceof Error ? error.message : "Gagal memuat kategori aset.");
+            setLoadError(
+                getFriendlyClientErrorMessage(
+                    err,
+                    "Daftar kategori aset gagal dimuat. Periksa koneksi lalu coba lagi."
+                )
+            );
         } finally {
             setLoading(false);
         }
     }, []);
 
     useEffect(() => {
-        fetchCategories();
+        void fetchCategories();
     }, [fetchCategories]);
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        setError(null);
-        setSaving(true);
-        try {
-            const res = await fetch("/api/assets/categories", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name, prefix: prefix.toUpperCase() })
-            });
-            const data = await res.json();
-            
-            if (!res.ok) throw new Error(data.error || "Gagal menyimpan kategori");
-            
-            // Berhasil
-            setName("");
-            setPrefix("");
-            await fetchCategories();
-            toast("Kategori berhasil ditambahkan.", "success");
-        } catch (err: unknown) {
-            reportClientError("CategoriesPage", "Gagal menyimpan kategori", err);
-            setError(err instanceof Error ? err.message : "Gagal menyimpan kategori");
-        } finally {
-            setSaving(false);
+        if (saving) return;
+
+        const trimmedName = name.trim();
+        const normalizedPrefix = prefix.trim().toUpperCase();
+        if (!trimmedName || !normalizedPrefix) {
+            setError("Nama kategori dan kode awalan wajib diisi.");
+            return;
         }
+
+        setError(null);
+        confirm({
+            title: "Simpan kategori baru?",
+            message: `Kategori "${trimmedName}" dengan kode awalan "${normalizedPrefix}" akan ditambahkan untuk penomoran aset (contoh: ${normalizedPrefix}-001).`,
+            confirmLabel: "Simpan Kategori",
+            cancelLabel: "Batal",
+            variant: "info",
+            onConfirm: async () => {
+                setSaving(true);
+                try {
+                    const res = await fetch("/api/assets/categories", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ name: trimmedName, prefix: normalizedPrefix }),
+                    });
+                    if (!res.ok) {
+                        throw new Error(await getResponseErrorMessage(res, "Kategori belum berhasil disimpan."));
+                    }
+
+                    setName("");
+                    setPrefix("");
+                    await fetchCategories();
+                    toast("Kategori berhasil ditambahkan.", "success");
+                } catch (err: unknown) {
+                    reportClientError("CategoriesPage", "Gagal menyimpan kategori", err);
+                    setError(
+                        getFriendlyClientErrorMessage(
+                            err,
+                            "Kategori belum tersimpan. Periksa koneksi atau data lalu coba lagi."
+                        )
+                    );
+                } finally {
+                    setSaving(false);
+                }
+            },
+        });
     };
 
     const handleDelete = (cat: AssetCategory) => {
-        const hasAssets = (cat._count?.assets ?? 0) > 0;
+        const assetCount = cat._count?.assets ?? 0;
+        const hasAssets = assetCount > 0;
 
         confirm({
-            title: hasAssets ? "Kategori masih digunakan" : "Hapus kategori?",
+            title: hasAssets ? "Kategori masih dipakai aset" : `Hapus kategori "${cat.name}"?`,
             message: hasAssets
-                ? `Kategori "${cat.name}" masih terhubung dengan ${cat._count?.assets} aset aktif. Sistem dapat menolak penghapusan jika relasi masih ada.`
-                : `Kategori "${cat.name}" akan dihapus secara permanen.`,
-            confirmLabel: hasAssets ? "Lanjutkan Validasi" : "Hapus",
+                ? `Kategori "${cat.name}" masih terhubung dengan ${assetCount} aset aktif. Pindahkan seluruh asetnya dulu jika ingin menghapus kategori ini.`
+                : `Kategori "${cat.name}" (${cat.prefix}) akan dihapus permanen dan tidak bisa dikembalikan.`,
+            confirmLabel: hasAssets ? "Coba Hapus" : "Hapus Kategori",
             cancelLabel: "Batal",
             variant: hasAssets ? "warning" : "danger",
             onConfirm: async () => {
                 try {
                     const res = await fetch(`/api/assets/categories/${cat.id}`, { method: "DELETE" });
                     if (!res.ok) {
-                        throw new Error(await getResponseErrorMessage(res, "Gagal menghapus kategori."));
+                        throw new Error(await getResponseErrorMessage(res, "Kategori belum berhasil dihapus."));
                     }
                     await fetchCategories();
                     toast("Kategori berhasil dihapus.", "success");
                 } catch (err: unknown) {
                     reportClientError("CategoriesPage", "Gagal menghapus kategori", err, { categoryId: cat.id });
-                    toast(err instanceof Error ? err.message : "Kategori belum terhapus karena jaringan bermasalah. Periksa koneksi lalu coba lagi.", "error");
+                    toast(
+                        getFriendlyClientErrorMessage(
+                            err,
+                            "Kategori belum terhapus. Periksa koneksi lalu coba lagi."
+                        ),
+                        "error"
+                    );
                 }
             },
         });
@@ -114,102 +148,148 @@ export default function CategoriesPage() {
         setEditingId(null);
     };
 
-    const handleSaveEdit = async (id: string) => {
-        setSavingEditId(id);
-        try {
-            const res = await fetch(`/api/assets/categories/${id}`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: editName, prefix: editPrefix.toUpperCase() })
-            });
-            if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Gagal memperbarui kategori."));
-            }
-            setEditingId(null);
-            await fetchCategories();
-            toast("Kategori berhasil diperbarui.", "success");
-        } catch (err: unknown) {
-            reportClientError("CategoriesPage", "Gagal memperbarui kategori", err, { categoryId: id });
-            toast(err instanceof Error ? err.message : "Kategori belum diperbarui karena jaringan bermasalah. Periksa koneksi lalu coba lagi.", "error");
-        } finally {
-            setSavingEditId(null);
+    const handleSaveEdit = (cat: AssetCategory) => {
+        const trimmedName = editName.trim();
+        const normalizedPrefix = editPrefix.trim().toUpperCase();
+        if (!trimmedName || !normalizedPrefix) {
+            toast("Nama kategori dan kode awalan tidak boleh kosong.", "warning");
+            return;
         }
+
+        confirm({
+            title: "Simpan perubahan kategori?",
+            message: `Kategori "${cat.name}" (${cat.prefix}) akan diperbarui menjadi "${trimmedName}" (${normalizedPrefix}).`,
+            confirmLabel: "Simpan Perubahan",
+            cancelLabel: "Batal",
+            variant: "info",
+            onConfirm: async () => {
+                setSavingEditId(cat.id);
+                try {
+                    const res = await fetch(`/api/assets/categories/${cat.id}`, {
+                        method: "PUT",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ name: trimmedName, prefix: normalizedPrefix }),
+                    });
+                    if (!res.ok) {
+                        throw new Error(await getResponseErrorMessage(res, "Perubahan kategori belum berhasil disimpan."));
+                    }
+                    setEditingId(null);
+                    await fetchCategories();
+                    toast("Kategori berhasil diperbarui.", "success");
+                } catch (err: unknown) {
+                    reportClientError("CategoriesPage", "Gagal memperbarui kategori", err, { categoryId: cat.id });
+                    toast(
+                        getFriendlyClientErrorMessage(
+                            err,
+                            "Perubahan kategori belum tersimpan. Periksa koneksi lalu coba lagi."
+                        ),
+                        "error"
+                    );
+                } finally {
+                    setSavingEditId(null);
+                }
+            },
+        });
     };
 
     return (
-        <div className="p-6 max-w-5xl mx-auto flex flex-col gap-6 min-h-screen">
+        <div className="max-w-5xl mx-auto flex flex-col gap-6">
             <div>
-                <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Master Data Kategori</h1>
-                <p className="text-sm text-[var(--text-secondary)] mt-1">Kelola jenis kategori aset dan prefix kode penomoran otomatis.</p>
+                <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Master Kategori Aset</h1>
+                <p className="text-sm text-[var(--text-secondary)] mt-1">
+                    Kelola jenis kategori aset dan kode awalan untuk penomoran otomatis.
+                </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
-                {/* Form Tambah Kategori */}
-                <div className="bg-[var(--card)] border rounded-xl p-5 shadow-sm md:col-span-1">
+                {/* Formulir Tambah Kategori */}
+                <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-sm md:col-span-1">
                     <div className="flex items-center gap-2 mb-4 text-[var(--text-primary)] font-semibold">
                         <Plus size={18} className="text-[var(--success)]" />
                         Tambah Kategori Baru
                     </div>
-                    
+
                     {error && (
-                        <div className="mb-4 p-3 bg-[var(--destructive-bg)] text-[var(--destructive)] rounded-lg text-sm border border-[var(--destructive-border)] flex items-start gap-2" role="alert">
-                            <span className="font-semibold shrink-0">!</span> {error}
+                        <div
+                            className="mb-4 p-3 bg-[var(--destructive-bg)] text-[var(--destructive-text)] rounded-lg text-sm border border-[var(--destructive-border)] flex items-start gap-2"
+                            role="alert"
+                        >
+                            <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                            <span>{error}</span>
                         </div>
                     )}
-                    
+
                     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
                         <div>
-                            <label className="block text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5 shrink-0">Nama Kategori</label>
+                            <label className="block text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5">
+                                Nama Kategori
+                            </label>
                             <input
                                 type="text"
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
-                                placeholder="Cth: Monitor, Tablet..."
+                                placeholder="Contoh: Monitor, Tablet"
                                 required
                                 className="form-input transition-shadow"
                             />
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5 shrink-0">Prefix Kode</label>
+                            <label className="block text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5">
+                                Kode Awalan
+                            </label>
                             <input
                                 type="text"
                                 value={prefix}
-                                onChange={(e) => setPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
-                                placeholder="Cth: MN, TAB..."
+                                onChange={(e) => setPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))}
+                                placeholder="Contoh: MN, TB"
                                 required
                                 maxLength={5}
-                                className="form-input uppercase focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-shadow"
+                                className="form-input uppercase font-mono transition-shadow"
                             />
-                            <p className="text-[10px] text-[var(--text-muted)] mt-1">Akan menghasilkan kode seperti: MN-001</p>
+                            <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                                Maksimal 5 huruf kapital. Contoh hasil kode: {prefix || "MN"}-001
+                            </p>
                         </div>
-                        
+
                         <button
                             type="submit"
                             disabled={saving}
-                            className="w-full py-2 bg-[var(--foreground)] text-[var(--background)] rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors disabled:opacity-50 mt-2"
+                            className="w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors disabled:opacity-50 mt-2"
                         >
-                            {saving ? <span className="inline-flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Menyimpan...</span> : "Simpan Kategori"}
+                            {saving ? (
+                                <span className="inline-flex items-center justify-center gap-2">
+                                    <Loader2 className="w-4 h-4 animate-spin" /> Menyimpan...
+                                </span>
+                            ) : (
+                                "Simpan Kategori"
+                            )}
                         </button>
                     </form>
                 </div>
 
-                {/* List Kategori */}
-                <div className="bg-[var(--card)] border rounded-xl overflow-hidden shadow-sm md:col-span-2">
-                    <div className="px-5 py-4 border-b flex justify-between items-center bg-[var(--secondary)]/50">
+                {/* Daftar Kategori */}
+                <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden shadow-sm md:col-span-2">
+                    <div className="px-5 py-4 border-b border-[var(--border)] flex justify-between items-center bg-[var(--secondary)]">
                         <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                             <Layers size={18} className="text-[var(--info)]" />
-                            Daftar Kategori
+                            Daftar Kategori ({categories.length})
                         </div>
-                        <button onClick={fetchCategories} className="p-1.5 hover:bg-[var(--secondary)] rounded text-[var(--text-secondary)] transition-colors">
+                        <button
+                            type="button"
+                            onClick={() => void fetchCategories()}
+                            className="p-1.5 hover:bg-[var(--muted)] rounded-lg text-[var(--text-secondary)] transition-colors"
+                            title="Muat ulang daftar kategori"
+                            aria-label="Muat ulang daftar kategori"
+                        >
                             <RefreshCw size={16} className={loading && categories.length > 0 ? "animate-spin" : ""} />
                         </button>
                     </div>
-                    
+
                     <Table className="whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>Kategori</TableHead>
-                                <TableHead>Prefix</TableHead>
+                                <TableHead>Kode Awalan</TableHead>
                                 <TableHead className="text-center">Total Aset</TableHead>
                                 <TableHead className="text-right">Aksi</TableHead>
                             </TableRow>
@@ -217,54 +297,110 @@ export default function CategoriesPage() {
                         <TableBody>
                             {loading && categories.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={4} className="px-5 py-10 text-center text-[var(--text-muted)]">Memuat kategori...</TableCell>
+                                    <TableCell colSpan={4} className="px-5 py-10 text-center text-[var(--text-muted)]">
+                                        Memuat daftar kategori...
+                                    </TableCell>
                                 </TableRow>
                             ) : loadError ? (
                                 <TableRow>
-                                    <TableCell colSpan={4} className="px-5 py-10 text-center text-[var(--destructive)]">
+                                    <TableCell colSpan={4} className="px-5 py-10 text-center text-[var(--destructive-text)]">
                                         <AlertCircle className="w-8 h-8 mx-auto mb-2 opacity-70" />
-                                        <span className="font-semibold">{loadError}</span>
+                                        <p className="font-semibold mb-3">{loadError}</p>
+                                        <button
+                                            type="button"
+                                            onClick={() => void fetchCategories()}
+                                            className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--secondary)]"
+                                        >
+                                            Coba Lagi
+                                        </button>
                                     </TableCell>
                                 </TableRow>
                             ) : categories.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={4} className="px-5 py-10 text-center text-[var(--text-muted)]">Tidak ada kategori data.</TableCell>
+                                    <TableCell colSpan={4} className="px-5 py-10 text-center text-[var(--text-muted)]">
+                                        Belum ada kategori aset. Tambahkan kategori pertama melalui formulir di samping.
+                                    </TableCell>
                                 </TableRow>
                             ) : (
                                 categories.map((cat) => (
-                                    <TableRow key={cat.id} className="hover:bg-[var(--secondary)]/80 transition-colors">
+                                    <TableRow key={cat.id} className="hover:bg-[var(--secondary)] transition-colors">
                                         <TableCell className="font-medium text-[var(--text-primary)] flex items-center gap-2">
-                                            <Archive size={14} className="text-[var(--text-muted)]" />
+                                            <Archive size={14} className="text-[var(--text-muted)] shrink-0" />
                                             {editingId === cat.id ? (
-                                                <input type="text" value={editName} onChange={e => setEditName(e.target.value)} className="px-2 py-1 border rounded focus:ring-2 focus:outline-none focus:ring-[var(--ring)] text-sm w-32" />
-                                            ) : cat.name}
+                                                <input
+                                                    type="text"
+                                                    value={editName}
+                                                    onChange={e => setEditName(e.target.value)}
+                                                    aria-label="Ubah nama kategori"
+                                                    className="px-2.5 py-1 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg focus:ring-2 focus:outline-none focus:ring-[var(--ring)] text-sm w-36"
+                                                />
+                                            ) : (
+                                                cat.name
+                                            )}
                                         </TableCell>
                                         <TableCell>
                                             {editingId === cat.id ? (
-                                                <input type="text" value={editPrefix} maxLength={5} onChange={e => setEditPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} className="px-2 py-1 border rounded focus:ring-2 focus:outline-none focus:ring-[var(--ring)] text-sm font-mono w-20 uppercase" />
+                                                <input
+                                                    type="text"
+                                                    value={editPrefix}
+                                                    maxLength={5}
+                                                    onChange={e => setEditPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))}
+                                                    aria-label="Ubah kode awalan kategori"
+                                                    className="px-2.5 py-1 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg focus:ring-2 focus:outline-none focus:ring-[var(--ring)] text-sm font-mono w-20 uppercase"
+                                                />
                                             ) : (
-                                                <span className="font-mono text-xs font-semibold text-[var(--category-1)] bg-[var(--category-1-bg)] px-2 rounded py-0.5">{cat.prefix}</span>
+                                                <span className="font-mono text-xs font-semibold text-[var(--category-1)] bg-[var(--category-1-bg)] px-2 rounded py-0.5">
+                                                    {cat.prefix}
+                                                </span>
                                             )}
                                         </TableCell>
                                         <TableCell className="text-[var(--text-secondary)] text-center">
-                                            <span className="bg-[var(--secondary)] text-[var(--text-secondary)] font-semibold px-2 py-0.5 rounded-full text-xs">
+                                            <span className="bg-[var(--secondary)] text-[var(--text-secondary)] font-semibold px-2.5 py-0.5 rounded-full text-xs">
                                                 {cat._count?.assets ?? 0} Aset
                                             </span>
                                         </TableCell>
                                         <TableCell className="text-right">
                                             {editingId === cat.id ? (
                                                 <div className="flex justify-end gap-2">
-                                                    <button disabled={savingEditId === cat.id} onClick={cancelEdit} className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--secondary)] rounded-lg transition-colors disabled:opacity-50"><X size={16} /></button>
-                                                    <button disabled={savingEditId === cat.id} onClick={() => handleSaveEdit(cat.id)} className="p-1.5 text-[var(--success)] hover:bg-[var(--success-bg)] rounded-lg transition-colors disabled:opacity-50">
+                                                    <button
+                                                        type="button"
+                                                        disabled={savingEditId === cat.id}
+                                                        onClick={cancelEdit}
+                                                        title="Batal ubah"
+                                                        aria-label="Batal ubah kategori"
+                                                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--secondary)] rounded-lg transition-colors disabled:opacity-50"
+                                                    >
+                                                        <X size={16} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={savingEditId === cat.id}
+                                                        onClick={() => handleSaveEdit(cat)}
+                                                        title="Simpan perubahan"
+                                                        aria-label="Simpan perubahan kategori"
+                                                        className="p-1.5 text-[var(--success)] hover:bg-[var(--success-bg)] rounded-lg transition-colors disabled:opacity-50"
+                                                    >
                                                         {savingEditId === cat.id ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
                                                     </button>
                                                 </div>
                                             ) : (
                                                 <div className="flex justify-end gap-2">
-                                                    <button onClick={() => startEdit(cat)} className="p-1.5 text-[var(--text-muted)] hover:text-[var(--info)] hover:bg-[var(--info-bg)] rounded-lg transition-colors" title="Edit">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => startEdit(cat)}
+                                                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--info)] hover:bg-[var(--info-bg)] rounded-lg transition-colors"
+                                                        title="Ubah kategori"
+                                                        aria-label={`Ubah kategori ${cat.name}`}
+                                                    >
                                                         <Edit2 size={16} />
                                                     </button>
-                                                    <button onClick={() => handleDelete(cat)} className="p-1.5 text-[var(--text-muted)] hover:text-[var(--destructive)] hover:bg-[var(--destructive-bg)] rounded-lg transition-colors" title="Hapus">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDelete(cat)}
+                                                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--destructive-text)] hover:bg-[var(--destructive-bg)] rounded-lg transition-colors"
+                                                        title="Hapus kategori"
+                                                        aria-label={`Hapus kategori ${cat.name}`}
+                                                    >
                                                         <Trash2 size={16} />
                                                     </button>
                                                 </div>
@@ -280,4 +416,3 @@ export default function CategoriesPage() {
         </div>
     );
 }
-

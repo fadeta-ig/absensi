@@ -4,10 +4,26 @@ import logger from "@/lib/logger";
 import { AssetWithHistory } from "@/lib/types/asset";
 import { toAsset, AssetRowRaw } from "./mappers";
 import { ASSIGNED_TO_INCLUDE } from "./constants";
+import { AssetDomainError } from "./types";
 import { logAction, type AuditActor } from "../auditService";
+import { getAssetStatusLabel } from "@/features/ga/lib/assetLabels";
+
+function extractMaxAssetNumber(codes: { assetCode: string }[], prefix: string): number {
+    const normalizedPrefix = `${prefix.toUpperCase()}-`;
+    let maxNum = 0;
+    for (const row of codes) {
+        if (!row.assetCode.toUpperCase().startsWith(normalizedPrefix)) continue;
+        const suffix = row.assetCode.slice(normalizedPrefix.length);
+        const parsed = parseInt(suffix, 10);
+        if (!Number.isNaN(parsed) && parsed > maxNum) {
+            maxNum = parsed;
+        }
+    }
+    return maxNum;
+}
 
 /**
- * Menciptakan entitas aset baru dengan logika pembuatan kode otomatis.
+ * Menciptakan entitas aset baru dengan penomoran otomatis yang aman dari bentrokan.
  */
 export async function createAsset(data: {
     name: string;
@@ -30,30 +46,28 @@ export async function createAsset(data: {
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
         try {
             const categoryObj = await prisma.assetCategory.findUnique({ where: { id: data.categoryId } });
-            if (!categoryObj) throw new Error("Kategori aset tidak valid");
-            const prefix = categoryObj.prefix;
-            
-            const lastAsset = await prisma.asset.findFirst({
-                where: { categoryId: data.categoryId },
-                orderBy: { assetCode: "desc" },
+            if (!categoryObj) {
+                throw new AssetDomainError("Kategori aset tidak ditemukan. Pilih kategori yang tersedia.", 400);
+            }
+            const prefix = categoryObj.prefix.toUpperCase();
+
+            const existingCodes = await prisma.asset.findMany({
+                where: { assetCode: { startsWith: `${prefix}-` } },
                 select: { assetCode: true },
             });
-            
-            const lastNum = lastAsset ? parseInt(lastAsset.assetCode.split("-")[1] ?? "0", 10) : 0;
-            if (isNaN(lastNum)) throw new Error("Format kode aset terakhir tidak valid");
-            
+            const lastNum = extractMaxAssetNumber(existingCodes, prefix);
             const assetCode = `${prefix}-${String(lastNum + 1 + attempt).padStart(3, "0")}`;
 
             const holderType = (data.holderType ?? "GA_POOL") as never;
             const status: string =
-                holderType === "GA_POOL"       ? "AVAILABLE"      :
-                holderType === "COMPANY_OWNED" ? "COMPANY_OWNED"  :
-                "IN_USE"; 
+                holderType === "GA_POOL" ? "AVAILABLE" :
+                holderType === "COMPANY_OWNED" ? "COMPANY_OWNED" :
+                "IN_USE";
 
             const row = (await prisma.asset.create({
                 data: {
                     assetCode,
-                    name: data.name,
+                    name: data.name.trim(),
                     categoryId: data.categoryId,
                     kondisi: (data.kondisi ?? "BAIK") as never,
                     status: status as never,
@@ -83,14 +97,13 @@ export async function createAsset(data: {
                         toName: data.assignedToName,
                         action: "assigned",
                         kondisiSaat: (data.kondisi ?? "BAIK") as never,
-                        notes: "Initial assignment saat pencatatan aset",
+                        notes: "Penyerahan awal saat pencatatan aset",
                         performedBy: performedBy.identifier,
                         performedByUserId: performedBy.userId ?? null,
                     },
                 });
             }
 
-            // Audit Trail Injection
             await logAction(
                 "CREATE_ASSET",
                 "ASSET",
@@ -116,7 +129,7 @@ export async function createAsset(data: {
         }
     }
 
-    throw new Error("Gagal membuat aset setelah beberapa percobaan.");
+    throw new AssetDomainError("Kode aset bentrok berulang kali. Coba simpan ulang beberapa saat lagi.", 409);
 }
 
 /**
@@ -138,14 +151,21 @@ export async function updateAsset(id: string, data: {
     holderType?: string;
     assignedToId?: string | null;
     assignedToName?: string | null;
-}): Promise<AssetWithHistory | null> {
-    const existing = await prisma.asset.findUnique({ where: { id }, select: { id: true } });
+}, performedBy?: AuditActor): Promise<AssetWithHistory | null> {
+    const existing = await prisma.asset.findUnique({ where: { id }, select: { id: true, assetCode: true } });
     if (!existing) return null;
+
+    if (data.categoryId) {
+        const category = await prisma.assetCategory.findUnique({ where: { id: data.categoryId }, select: { id: true } });
+        if (!category) {
+            throw new AssetDomainError("Kategori aset tidak ditemukan. Pilih kategori yang tersedia.", 400);
+        }
+    }
 
     const row = (await prisma.asset.update({
         where: { id },
         data: {
-            ...(data.name !== undefined && { name: data.name }),
+            ...(data.name !== undefined && { name: data.name.trim() }),
             ...(data.categoryId !== undefined && { categoryId: data.categoryId }),
             ...(data.kondisi !== undefined && { kondisi: data.kondisi as never }),
             ...(data.keterangan !== undefined && { keterangan: data.keterangan }),
@@ -168,43 +188,68 @@ export async function updateAsset(id: string, data: {
         },
         include: ASSIGNED_TO_INCLUDE,
     })) as AssetRowRaw;
+
+    if (performedBy) {
+        await logAction(
+            "UPDATE_ASSET",
+            "ASSET",
+            performedBy,
+            existing.assetCode,
+            { assetId: id, name: row.name, status: row.status, kondisi: row.kondisi }
+        ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+    }
+
     return toAsset(row);
 }
 
 /**
- * Menghentikan penggunaan aset (Retired).
+ * Menonaktifkan aset secara atomik (riwayat + pembaruan status).
  */
 export async function retireAsset(id: string, performedBy: AuditActor): Promise<AssetWithHistory | null> {
     const existing = await prisma.asset.findUnique({ where: { id } });
     if (!existing) return null;
 
-    await prisma.assetHistory.create({
-        data: {
-            assetId: id,
-            fromHolderType: existing.holderType,
-            fromName: existing.assignedToName,
-            toHolderType: "GA_POOL",
-            toName: null,
-            action: "retired",
-            kondisiSaat: existing.kondisi,
-            notes: "Aset di-retire oleh GA",
-            performedBy: performedBy.identifier,
-            performedByUserId: performedBy.userId ?? null,
-        },
-    });
+    if (existing.status === "RETIRED") {
+        throw new AssetDomainError("Aset ini sudah berstatus Nonaktif.", 400);
+    }
 
-    const row = (await prisma.asset.update({
-        where: { id },
-        data: { status: "RETIRED", holderType: "GA_POOL", assignedToName: null, assignedToId: null, assignedAt: null },
-        include: ASSIGNED_TO_INCLUDE,
+    const row = (await prisma.$transaction(async (tx) => {
+        await tx.assetHistory.create({
+            data: {
+                assetId: id,
+                fromHolderType: existing.holderType,
+                fromName: existing.assignedToName,
+                toHolderType: "GA_POOL",
+                toName: null,
+                action: "retired",
+                kondisiSaat: existing.kondisi,
+                notes: "Aset dinonaktifkan oleh GA",
+                performedBy: performedBy.identifier,
+                performedByUserId: performedBy.userId ?? null,
+            },
+        });
+
+        return tx.asset.update({
+            where: { id },
+            data: { status: "RETIRED", holderType: "GA_POOL", assignedToName: null, assignedToId: null, assignedAt: null },
+            include: ASSIGNED_TO_INCLUDE,
+        });
     })) as AssetRowRaw;
 
-    logger.info("Aset di-retire", { assetCode: existing.assetCode, performedBy: performedBy.identifier });
+    await logAction(
+        "RETIRE_ASSET",
+        "ASSET",
+        performedBy,
+        existing.assetCode,
+        { assetId: id }
+    ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+
+    logger.info("Aset dinonaktifkan", { assetCode: existing.assetCode, performedBy: performedBy.identifier });
     return toAsset(row);
 }
 
 /**
- * Melakukan mutasi atau serah terima aset.
+ * Melakukan mutasi atau serah terima aset secara atomik.
  */
 export async function assignAsset(id: string, payload: {
     toHolderType: string;
@@ -217,51 +262,67 @@ export async function assignAsset(id: string, payload: {
     if (!existing) return null;
 
     if (existing.status === "RETIRED" || existing.status === "MAINTENANCE") {
-        throw new Error(`Aset tidak dapat ditugaskan karena berstatus ${existing.status}`);
+        throw new AssetDomainError(
+            `Aset tidak dapat diserahkan karena sedang berstatus ${getAssetStatusLabel(existing.status)}.`,
+            400
+        );
     }
 
     if (existing.status === "IN_USE" && payload.toHolderType !== "GA_POOL") {
-        throw new Error("Aset masih digunakan karyawan lain. Kembalikan ke GA Pool terlebih dahulu.");
+        throw new AssetDomainError(
+            "Aset masih digunakan pihak lain. Kembalikan ke Stok GA terlebih dahulu sebelum diserahkan lagi.",
+            400
+        );
     }
 
     const isReturning = payload.toHolderType === "GA_POOL";
     const newStatus = isReturning ? "AVAILABLE" : "IN_USE";
 
-    await prisma.assetHistory.create({
-        data: {
-            assetId: id,
-            fromHolderType: existing.holderType,
-            fromName: existing.assignedToName,
-            toHolderType: payload.toHolderType as never,
-            toName: payload.toName,
-            action: isReturning ? "returned" : "assigned",
-            kondisiSaat: (payload.kondisi ?? existing.kondisi) as never,
-            notes: payload.notes ?? null,
-            performedBy: performedBy.identifier,
-            performedByUserId: performedBy.userId ?? null,
-        },
-    });
+    const row = (await prisma.$transaction(async (tx) => {
+        await tx.assetHistory.create({
+            data: {
+                assetId: id,
+                fromHolderType: existing.holderType,
+                fromName: existing.assignedToName,
+                toHolderType: payload.toHolderType as never,
+                toName: isReturning ? null : payload.toName,
+                action: isReturning ? "returned" : "assigned",
+                kondisiSaat: (payload.kondisi ?? existing.kondisi) as never,
+                notes: payload.notes?.trim() || null,
+                performedBy: performedBy.identifier,
+                performedByUserId: performedBy.userId ?? null,
+            },
+        });
 
-    const row = (await prisma.asset.update({
-        where: { id },
-        data: {
-            holderType: payload.toHolderType as never,
-            assignedToName: payload.toName,
-            assignedToId: (!isReturning && payload.toHolderType === "EMPLOYEE" && payload.toEmployeeId)
-                ? payload.toEmployeeId : null,
-            assignedAt: isReturning ? null : new Date(),
-            status: newStatus as never,
-            ...(payload.kondisi && { kondisi: payload.kondisi as never }),
-        },
-        include: ASSIGNED_TO_INCLUDE,
+        return tx.asset.update({
+            where: { id },
+            data: {
+                holderType: payload.toHolderType as never,
+                assignedToName: isReturning ? null : payload.toName,
+                assignedToId: (!isReturning && payload.toHolderType === "EMPLOYEE" && payload.toEmployeeId)
+                    ? payload.toEmployeeId : null,
+                assignedAt: isReturning ? null : new Date(),
+                status: newStatus as never,
+                ...(payload.kondisi && { kondisi: payload.kondisi as never }),
+            },
+            include: ASSIGNED_TO_INCLUDE,
+        });
     })) as AssetRowRaw;
 
-    logger.info("Aset di-assign", { assetCode: existing.assetCode, to: payload.toName, performedBy: performedBy.identifier });
+    await logAction(
+        isReturning ? "RETURN_ASSET" : "ASSIGN_ASSET",
+        "ASSET",
+        performedBy,
+        existing.assetCode,
+        { assetId: id, toHolderType: payload.toHolderType, toName: isReturning ? null : payload.toName }
+    ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+
+    logger.info("Mutasi aset disimpan", { assetCode: existing.assetCode, to: payload.toName, performedBy: performedBy.identifier });
     return toAsset(row);
 }
 
 /**
- * Menghapus aset secara permanen beserta seluruh relasi (history, inspeksi).
+ * Menghapus aset secara permanen beserta seluruh relasi (riwayat, inspeksi).
  */
 export async function deleteAsset(id: string, performedBy: AuditActor): Promise<boolean> {
     const existing = await prisma.asset.findUnique({ where: { id }, select: { assetCode: true } });
@@ -273,7 +334,6 @@ export async function deleteAsset(id: string, performedBy: AuditActor): Promise<
         prisma.asset.delete({ where: { id } }),
     ]);
 
-    // Audit Trail Injection
     await logAction(
         "DELETE_ASSET",
         "ASSET",
@@ -282,12 +342,12 @@ export async function deleteAsset(id: string, performedBy: AuditActor): Promise<
         { assetId: id }
     ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
 
-    logger.warn("Aset DIHAPUS PERMANEN", { assetCode: existing.assetCode, performedBy: performedBy.identifier });
+    logger.warn("Aset dihapus permanen", { assetCode: existing.assetCode, performedBy: performedBy.identifier });
     return true;
 }
 
 /**
- * Bulk insert massal registrasi aset langsung ke GA Pool.
+ * Impor massal registrasi aset langsung ke Stok GA.
  */
 export async function createBulkAssets(payloads: Array<{
     categoryPrefix: string;
@@ -300,19 +360,17 @@ export async function createBulkAssets(payloads: Array<{
 }>, performedBy: AuditActor): Promise<number> {
     if (payloads.length === 0) return 0;
 
-    // Resolve prefixes to Category IDs
-    const prefixes = Array.from(new Set(payloads.map(p => p.categoryPrefix.toUpperCase())));
+    const prefixes = Array.from(new Set(payloads.map(p => p.categoryPrefix.trim().toUpperCase())));
     const categories = await prisma.assetCategory.findMany({
         where: { prefix: { in: prefixes } }
     });
     const prefixMap = new Map<string, string>();
     for (const c of categories) {
-        prefixMap.set(c.prefix, c.id);
+        prefixMap.set(c.prefix.toUpperCase(), c.id);
     }
 
-    // Group items by category to batch generate assetCodes securely
     const grouped = payloads.reduce((acc, curr) => {
-        const pfx = curr.categoryPrefix.toUpperCase();
+        const pfx = curr.categoryPrefix.trim().toUpperCase();
         if (!acc[pfx]) acc[pfx] = [];
         acc[pfx].push(curr);
         return acc;
@@ -327,18 +385,17 @@ export async function createBulkAssets(payloads: Array<{
         for (const [prefix, items] of Object.entries(grouped)) {
             const categoryId = prefixMap.get(prefix);
             if (!categoryId) {
-                throw new Error(`Kategori dengan prefix ${prefix} tidak ditemukan di sistem.`);
+                throw new AssetDomainError(
+                    `Kategori dengan kode awalan "${prefix}" tidak ditemukan. Periksa daftar kategori sebelum mengimpor.`,
+                    400
+                );
             }
 
-            // Get latest asset code for this category
-            const lastAsset = await tx.asset.findFirst({
-                where: { categoryId },
-                orderBy: { assetCode: "desc" },
+            const existingCodes = await tx.asset.findMany({
+                where: { assetCode: { startsWith: `${prefix}-` } },
                 select: { assetCode: true },
             });
-
-            let lastNum = lastAsset ? parseInt(lastAsset.assetCode.split("-")[1] ?? "0", 10) : 0;
-            if (isNaN(lastNum)) lastNum = 0;
+            let lastNum = extractMaxAssetNumber(existingCodes, prefix);
 
             for (const item of items) {
                 lastNum++;
@@ -346,15 +403,15 @@ export async function createBulkAssets(payloads: Array<{
 
                 assetsToCreate.push({
                     assetCode,
-                    name: item.name,
+                    name: item.name.trim(),
                     categoryId,
                     kondisi: item.kondisi as never,
                     status: "AVAILABLE",
                     holderType: "GA_POOL",
-                    manufacturer: item.manufacturer || null,
-                    modelName: item.modelName || null,
-                    serialNumber: item.serialNumber || null,
-                    keterangan: item.keterangan || null,
+                    manufacturer: item.manufacturer?.trim() || null,
+                    modelName: item.modelName?.trim() || null,
+                    serialNumber: item.serialNumber?.trim() || null,
+                    keterangan: item.keterangan?.trim() || null,
                     assignedToName: null,
                     assignedToId: null,
                     assignedAt: null,
@@ -364,8 +421,7 @@ export async function createBulkAssets(payloads: Array<{
 
         if (assetsToCreate.length > 0) {
             await tx.asset.createMany({ data: assetsToCreate });
-            
-            // Retrieve created assets to get their IDs for history creation
+
             const assetCodes = assetsToCreate.map(a => a.assetCode);
             const createdAssets = await tx.asset.findMany({
                 where: { assetCode: { in: assetCodes } },
@@ -379,7 +435,7 @@ export async function createBulkAssets(payloads: Array<{
                     toHolderType: "GA_POOL",
                     action: "assigned",
                     kondisiSaat: asset.kondisi as never,
-                    notes: "Initial assignment via bulk import",
+                    notes: "Pendaftaran awal melalui impor massal",
                     performedBy: performedBy.identifier,
                     performedByUserId: performedBy.userId ?? null,
                 });
@@ -388,13 +444,13 @@ export async function createBulkAssets(payloads: Array<{
             if (historyToCreate.length > 0) {
                 await tx.assetHistory.createMany({ data: historyToCreate });
             }
-            
+
             totalInserted = createdAssets.length;
         }
     }, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     });
 
-    logger.info(`Bulk import sukses: ${totalInserted} aset didaftarkan ke GA Pool`, { performedBy: performedBy.identifier });
+    logger.info(`Impor massal selesai: ${totalInserted} aset didaftarkan ke Stok GA`, { performedBy: performedBy.identifier });
     return totalInserted;
 }

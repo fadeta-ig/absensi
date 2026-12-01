@@ -46,6 +46,13 @@ export type AssetStats = {
  * Mengambil aset dengan filter server-side, search, dan pagination.
  */
 export async function getAssets(options?: GetAssetsOptions): Promise<PaginatedAssets> {
+    const page = Math.max(1, options?.page ?? 1);
+    const limit = Math.min(5000, Math.max(1, options?.limit ?? 50));
+
+    if (!options?.includeCompanyOwned && options?.status === "COMPANY_OWNED") {
+        return { data: [], total: 0, page, limit, totalPages: 0 };
+    }
+
     const where: Prisma.AssetWhereInput = {};
 
     if (!options?.includeCompanyOwned) {
@@ -67,17 +74,17 @@ export async function getAssets(options?: GetAssetsOptions): Promise<PaginatedAs
     }
 
     if (options?.search) {
-        const q = options.search;
-        where.OR = [
-            { name: { contains: q } },
-            { assetCode: { contains: q } },
-            { assignedToName: { contains: q } },
-            { serialNumber: { contains: q } },
-        ];
+        const q = options.search.trim();
+        if (q) {
+            where.OR = [
+                { name: { contains: q } },
+                { assetCode: { contains: q } },
+                { assignedToName: { contains: q } },
+                { serialNumber: { contains: q } },
+            ];
+        }
     }
 
-    const page = Math.max(1, options?.page ?? 1);
-    const limit = Math.min(5000, Math.max(1, options?.limit ?? 50));
     const skip = (page - 1) * limit;
 
     const [rows, total] = await Promise.all([
@@ -219,11 +226,13 @@ export async function getAssetStats(includeCompanyOwned = false, excludeCategory
         retired,
         rusak,
         totalNilai: nilaiResult._sum.purchasePrice ?? 0,
-        byCategory: categoryGroups.map(g => ({
-            name: catMap.get(g.categoryId)?.name ?? "Unknown",
-            prefix: catMap.get(g.categoryId)?.prefix ?? "?",
-            count: g._count.id,
-        })),
+        byCategory: categoryGroups
+            .map(g => ({
+                name: catMap.get(g.categoryId)?.name ?? "Tanpa Kategori",
+                prefix: catMap.get(g.categoryId)?.prefix ?? "-",
+                count: g._count.id,
+            }))
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "id")),
         expiringNomor,
         expiringWarranty,
     };
