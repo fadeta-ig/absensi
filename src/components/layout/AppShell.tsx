@@ -20,15 +20,11 @@ export interface AppShellUser {
     hasSubordinates?: boolean;
 }
 
-export type NavSubGroupTone = "emerald" | "amber" | "indigo" | "neutral";
-
 export interface NavSubItem {
     href: string;
     label: string;
-    /** Label sub-grup visual opsional di dalam dropdown sidebar. */
+    /** Label sub-grup teks kecil opsional di dalam dropdown sidebar. */
     group?: string;
-    /** Warna dot penanda domain untuk label sub-grup. */
-    groupTone?: NavSubGroupTone;
     /** Path tambahan yang ikut menandai item ini aktif (contoh: /ga/cleaning/holidays). */
     alsoMatchPaths?: string[];
 }
@@ -402,24 +398,15 @@ export default function AppShell({
                                             const isSubActive = matchesHref(sub.href, sub.alsoMatchPaths);
                                             const prevGroup = idx > 0 ? item.subItems![idx - 1]?.group : undefined;
                                             const showGroupHeader = Boolean(sub.group && sub.group !== prevGroup);
-                                            const dotClass =
-                                                sub.groupTone === "emerald"
-                                                    ? "bg-emerald-500"
-                                                    : sub.groupTone === "amber"
-                                                        ? "bg-amber-500"
-                                                        : sub.groupTone === "indigo"
-                                                            ? "bg-indigo-500"
-                                                            : "bg-[var(--text-muted)]";
                                             return (
                                                 <div key={sub.href} className="flex flex-col gap-1">
                                                     {showGroupHeader && (
                                                         <div
-                                                            className={`flex items-center gap-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] select-none ${
-                                                                idx === 0 ? "pt-1 pb-0.5" : "pt-2.5 pb-0.5 mt-1 border-t border-[var(--border)]/60"
+                                                            className={`px-3 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] select-none truncate ${
+                                                                idx === 0 ? "pt-1 pb-0.5" : "pt-2.5 pb-0.5 mt-1 border-t border-[var(--border)]"
                                                             }`}
                                                         >
-                                                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
-                                                            <span className="truncate">{sub.group}</span>
+                                                            {sub.group}
                                                         </div>
                                                     )}
                                                     <button

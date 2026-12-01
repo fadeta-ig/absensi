@@ -89,7 +89,11 @@ export default function SettingsTabs({
                 </div>
             )}
 
-            <div className="sticky top-0 z-10 bg-background/95 backdrop-blur -mx-4 px-4 border-b border-border">
+            <div
+                className={`sticky top-0 z-10 bg-[var(--background)]/95 backdrop-blur border-b border-[var(--border)] ${
+                    hideTitle ? "" : "-mx-4 px-4"
+                }`}
+            >
                 <div
                     role="tablist"
                     aria-label="Bagian Pengaturan Peralatan"

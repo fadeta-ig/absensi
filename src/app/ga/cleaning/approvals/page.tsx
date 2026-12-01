@@ -458,7 +458,7 @@ export default function GaCleaningApprovalsPage() {
     };
 
     return (
-        <div className="max-w-6xl mx-auto">
+        <div className="space-y-6">
             <InspectionPageHeader
                 domain="cleaning"
                 title="Tanda Tangan Bulanan Ruangan"

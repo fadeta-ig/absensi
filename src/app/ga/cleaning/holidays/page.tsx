@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, AlertTriangle, Plus, Trash2, X } from "lucide-react";
+import { Loader2, Plus, Trash2, X, CalendarOff } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { reportClientError, getResponseErrorMessage } from "@/lib/clientErrors";
 import AccessibleModal from "@/components/ui/AccessibleModal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import StateCard from "@/components/ui/StateCard";
+import EmptyState from "@/components/ui/EmptyState";
 import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 
 interface CleaningHoliday {
@@ -165,28 +167,45 @@ export default function CleaningHolidaysPage() {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center min-h-[60vh]">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            <div className="space-y-6">
+                <InspectionPageHeader
+                    domain="cleaning"
+                    title="Hari Libur Inspeksi Ruangan"
+                    description="Atur tanggal libur khusus dan pola libur mingguan yang bebas paraf harian untuk seluruh ruangan kebersihan."
+                />
+                <StateCard variant="loading" title="Memuat daftar hari libur..." />
             </div>
         );
     }
 
     if (error) {
         return (
-            <div className="max-w-4xl mx-auto px-4 py-6">
-                <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-6 text-center">
-                    <AlertTriangle className="h-6 w-6 text-destructive mx-auto mb-2" />
-                    <p className="text-destructive">{error}</p>
-                    <button onClick={() => void fetchHolidays()} className="mt-3 text-sm text-primary hover:underline">
-                        Coba lagi
-                    </button>
-                </div>
+            <div className="space-y-6">
+                <InspectionPageHeader
+                    domain="cleaning"
+                    title="Hari Libur Inspeksi Ruangan"
+                    description="Atur tanggal libur khusus dan pola libur mingguan yang bebas paraf harian untuk seluruh ruangan kebersihan."
+                />
+                <StateCard
+                    variant="error"
+                    title="Gagal memuat hari libur"
+                    description={error}
+                    action={
+                        <button
+                            type="button"
+                            onClick={() => void fetchHolidays()}
+                            className="btn btn-secondary btn-sm"
+                        >
+                            Coba Lagi
+                        </button>
+                    }
+                />
             </div>
         );
     }
 
     return (
-        <div className="max-w-6xl mx-auto">
+        <div className="space-y-6">
             <InspectionPageHeader
                 domain="cleaning"
                 title="Hari Libur Inspeksi Ruangan"
@@ -207,19 +226,23 @@ export default function CleaningHolidaysPage() {
                 }
             />
 
-            <div className="bg-card border border-border rounded-lg p-4 mb-6">
-                <h2 className="text-sm font-semibold text-foreground mb-1">Pola libur mingguan</h2>
-                <p className="text-xs text-muted-foreground mb-3">
+            <div className="card p-4">
+                <h2 className="text-sm font-semibold text-[var(--text-primary)] mb-1">Pola Libur Mingguan</h2>
+                <p className="text-xs text-[var(--text-muted)] mb-3">
                     Centang hari yang bebas paraf setiap pekan. Contoh Rabu–Minggu: centang Rabu,
                     Kamis, Jumat, Sabtu, Minggu.
                 </p>
-                <div className="flex flex-wrap gap-2 mb-3">
+                <div className="flex flex-wrap gap-2 mb-4">
                     {WEEKDAY_OPTIONS.map((day) => {
                         const checked = weeklyOffDays.includes(day.value);
                         return (
                             <label
                                 key={day.value}
-                                className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md border border-border cursor-pointer hover:bg-accent"
+                                className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                                    checked
+                                        ? "border-[var(--primary)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                                        : "border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] hover:bg-[var(--secondary)]"
+                                }`}
                             >
                                 <input
                                     type="checkbox"
@@ -242,18 +265,20 @@ export default function CleaningHolidaysPage() {
                     type="button"
                     onClick={() => void handleWeeklySave()}
                     disabled={weeklySaving}
-                    className="px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 disabled:opacity-50"
+                    className="btn btn-primary btn-sm"
                 >
                     {weeklySaving ? "Menyimpan pola..." : "Simpan Pola Mingguan"}
                 </button>
             </div>
 
             {holidays.length === 0 ? (
-                <p className="text-center text-muted-foreground py-8 text-sm border border-dashed border-border rounded-lg">
-                    Belum ada hari libur khusus. Tambahkan tanggal atau rentang beserta alasannya.
-                </p>
+                <EmptyState
+                    icon={CalendarOff}
+                    title="Belum ada hari libur khusus"
+                    description="Tambahkan tanggal atau rentang libur khusus beserta alasannya agar bebas paraf harian."
+                />
             ) : (
-                <div className="bg-card border border-border rounded-lg overflow-hidden">
+                <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
                     <Table>
                         <TableHeader>
                             <TableRow>

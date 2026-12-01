@@ -826,7 +826,7 @@ export default function CleaningSettingsPage() {
     const inactiveRoomCount = rooms.length - activeRoomCount;
 
     return (
-        <div className="max-w-6xl mx-auto">
+        <div className="space-y-6">
             <InspectionPageHeader
                 domain="cleaning"
                 title="Pengaturan Inspeksi Ruangan"
@@ -834,7 +834,7 @@ export default function CleaningSettingsPage() {
             />
 
             {/* Sticky Tab Bar */}
-            <div className="sticky top-0 z-10 bg-background/95 backdrop-blur -mx-4 px-4 border-b border-border">
+            <div className="sticky top-0 z-10 bg-[var(--background)]/95 backdrop-blur border-b border-[var(--border)]">
                 <div className="flex gap-1 overflow-x-auto no-scrollbar -mb-px">
                     {TAB_ITEMS.map(({ key, label, icon: Icon }) => {
                         const active = activeTab === key;

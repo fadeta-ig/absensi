@@ -340,7 +340,7 @@ export default function CleaningRecapPage() {
     const canGoNext = month < getCurrentMonth();
 
     return (
-        <div className="max-w-full mx-auto">
+        <div className="space-y-6">
             <InspectionPageHeader
                 domain="cleaning"
                 title="Rekap Inspeksi Ruangan"

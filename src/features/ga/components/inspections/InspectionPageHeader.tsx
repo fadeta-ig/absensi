@@ -5,76 +5,61 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
     ArrowLeft,
-    Building2,
     CalendarDays,
     CalendarOff,
     ClipboardCheck,
     ClipboardList,
+    DoorOpen,
     FileCheck2,
     SlidersHorizontal,
     Users,
     Wrench,
+    type LucideIcon,
 } from "lucide-react";
 
 export type InspectionDomain = "hub" | "cleaning" | "equipment" | "outsource";
 
 interface DomainMeta {
-    badgeLabel: string;
-    icon: typeof ClipboardCheck;
-    badgeClass: string;
-    activeTabClass: string;
+    contextLabel: string;
+    icon: LucideIcon;
 }
 
 const DOMAIN_META: Record<InspectionDomain, DomainMeta> = {
     hub: {
-        badgeLabel: "Pusat Inspeksi · Ruangan & Peralatan",
+        contextLabel: "Inspeksi · Ruangan & Peralatan",
         icon: ClipboardCheck,
-        badgeClass:
-            "bg-[var(--secondary)] text-[var(--primary)] border-[var(--border)]",
-        activeTabClass: "border-[var(--primary)] text-[var(--primary)]",
     },
     cleaning: {
-        badgeLabel: "Inspeksi Ruangan · Kebersihan",
-        icon: Building2,
-        badgeClass:
-            "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60",
-        activeTabClass:
-            "border-emerald-600 text-emerald-700 dark:border-emerald-400 dark:text-emerald-300",
+        contextLabel: "Inspeksi Ruangan",
+        icon: DoorOpen,
     },
     equipment: {
-        badgeLabel: "Inspeksi Peralatan · Alat Produksi",
+        contextLabel: "Inspeksi Peralatan",
         icon: Wrench,
-        badgeClass:
-            "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60",
-        activeTabClass:
-            "border-amber-600 text-amber-800 dark:border-amber-400 dark:text-amber-300",
     },
     outsource: {
-        badgeLabel: "Lintas Inspeksi · Ruangan & Peralatan",
+        contextLabel: "Lintas Inspeksi · Outsource",
         icon: Users,
-        badgeClass:
-            "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60",
-        activeTabClass:
-            "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300",
     },
 };
 
 interface DomainNavItem {
     href: string;
     label: string;
-    icon: typeof ClipboardList;
+    shortLabel: string;
+    icon: LucideIcon;
 }
 
 const CLEANING_NAV_TABS: DomainNavItem[] = [
-    { href: "/ga/cleaning/recap", label: "Rekap Ruangan", icon: CalendarDays },
-    { href: "/ga/cleaning/approvals", label: "Tanda Tangan Bulanan", icon: FileCheck2 },
-    { href: "/ga/cleaning/holidays", label: "Hari Libur", icon: CalendarOff },
-    { href: "/ga/cleaning/settings", label: "Pengaturan Ruangan", icon: SlidersHorizontal },
+    { href: "/ga/cleaning/recap", label: "Rekap Ruangan", shortLabel: "Rekap", icon: CalendarDays },
+    { href: "/ga/cleaning/approvals", label: "Tanda Tangan Bulanan", shortLabel: "TTD Bulanan", icon: FileCheck2 },
+    { href: "/ga/cleaning/holidays", label: "Hari Libur", shortLabel: "Libur", icon: CalendarOff },
+    { href: "/ga/cleaning/settings", label: "Pengaturan Ruangan", shortLabel: "Pengaturan", icon: SlidersHorizontal },
 ];
 
 const EQUIPMENT_NAV_TABS: DomainNavItem[] = [
-    { href: "/ga/equipment/recap", label: "Rekap Peralatan", icon: ClipboardList },
-    { href: "/ga/equipment/settings", label: "Pengaturan Peralatan", icon: Wrench },
+    { href: "/ga/equipment/recap", label: "Rekap Peralatan", shortLabel: "Rekap", icon: ClipboardList },
+    { href: "/ga/equipment/settings", label: "Pengaturan Peralatan", shortLabel: "Pengaturan", icon: SlidersHorizontal },
 ];
 
 export interface InspectionPageHeaderProps {
@@ -88,6 +73,11 @@ export interface InspectionPageHeaderProps {
     hideEquipmentSettingsTab?: boolean;
 }
 
+/**
+ * Header & sub-navigasi seragam seluruh halaman modul Inspeksi GA.
+ * Memakai token warna kanonik WITS (--primary, --accent, --card, --secondary, --border)
+ * dan pola segmented tab yang identik dengan modul Green Meeting.
+ */
 export default function InspectionPageHeader({
     domain,
     title,
@@ -98,7 +88,7 @@ export default function InspectionPageHeader({
 }: InspectionPageHeaderProps) {
     const pathname = usePathname();
     const meta = DOMAIN_META[domain];
-    const BadgeIcon = meta.icon;
+    const DomainIcon = meta.icon;
 
     const tabs: DomainNavItem[] =
         domain === "cleaning"
@@ -109,35 +99,40 @@ export default function InspectionPageHeader({
                   )
                 : [];
 
+    const hasDomainTabs = showDomainNav && tabs.length > 0;
+
     return (
         <header className="mb-6 space-y-4">
-            {/* Baris penanda domain + pintasan kembali ke Ringkasan Inspeksi */}
+            {/* Baris konteks domain + pintasan kembali ke Ringkasan Inspeksi */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${meta.badgeClass}`}
-                >
-                    <BadgeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    {meta.badgeLabel}
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--accent)] text-[var(--accent-foreground)] border border-[var(--border)]">
+                    <DomainIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {meta.contextLabel}
                 </span>
 
                 {domain !== "hub" && (
                     <Link
                         href="/ga/inspections"
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--primary)] transition-colors"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
                     >
-                        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                         Ringkasan Inspeksi
                     </Link>
                 )}
             </div>
 
-            {/* Judul halaman & aksi kanan */}
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            {/* Judul halaman & aksi kanan — seragam dengan /ga dan /ga/tickets */}
+            <div
+                className={`flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 ${
+                    hasDomainTabs ? "" : "border-b border-[var(--border)] pb-5"
+                }`}
+            >
                 <div className="min-w-0">
-                    <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-                        {title}
+                    <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] flex items-center gap-2">
+                        <DomainIcon className="w-6 h-6 shrink-0 text-[var(--accent-foreground)]" aria-hidden="true" />
+                        <span className="truncate">{title}</span>
                     </h1>
-                    <p className="text-sm text-[var(--text-muted)] mt-1 max-w-3xl">
+                    <p className="text-sm text-[var(--text-secondary)] mt-1 max-w-3xl">
                         {description}
                     </p>
                 </div>
@@ -148,38 +143,42 @@ export default function InspectionPageHeader({
                 )}
             </div>
 
-            {/* Sub-navigasi antar halaman dalam satu domain */}
-            {showDomainNav && tabs.length > 0 && (
+            {/* Segmented Tab Bar per domain — identik dengan GreenMeetingNavTabs */}
+            {hasDomainTabs && (
                 <nav
                     aria-label={
                         domain === "cleaning"
                             ? "Navigasi Inspeksi Ruangan"
                             : "Navigasi Inspeksi Peralatan"
                     }
-                    className="border-b border-[var(--border)] -mx-1 px-1 overflow-x-auto no-scrollbar"
+                    className="bg-[var(--secondary)] p-1.5 rounded-xl border border-[var(--border)] flex items-center gap-1 overflow-x-auto no-scrollbar"
                 >
-                    <div className="flex items-center gap-1 -mb-px min-w-max">
-                        {tabs.map((tab) => {
-                            const Icon = tab.icon;
-                            const isActive =
-                                pathname === tab.href || pathname.startsWith(`${tab.href}/`);
-                            return (
-                                <Link
-                                    key={tab.href}
-                                    href={tab.href}
-                                    aria-current={isActive ? "page" : undefined}
-                                    className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap min-h-[42px] ${
-                                        isActive
-                                            ? meta.activeTabClass
-                                            : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border)]"
+                    {tabs.map((tab) => {
+                        const Icon = tab.icon;
+                        const isActive =
+                            pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+                        return (
+                            <Link
+                                key={tab.href}
+                                href={tab.href}
+                                aria-current={isActive ? "page" : undefined}
+                                className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap min-w-0 ${
+                                    isActive
+                                        ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm border border-[var(--border)]"
+                                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--card)]/60"
+                                }`}
+                            >
+                                <Icon
+                                    className={`w-4 h-4 shrink-0 ${
+                                        isActive ? "text-[var(--primary)]" : ""
                                     }`}
-                                >
-                                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                                    <span>{tab.label}</span>
-                                </Link>
-                            );
-                        })}
-                    </div>
+                                    aria-hidden="true"
+                                />
+                                <span className="sm:hidden">{tab.shortLabel}</span>
+                                <span className="hidden sm:inline">{tab.label}</span>
+                            </Link>
+                        );
+                    })}
                 </nav>
             )}
         </header>

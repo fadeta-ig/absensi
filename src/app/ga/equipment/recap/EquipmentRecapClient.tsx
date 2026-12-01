@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import { Loader2, Wrench, X } from "lucide-react";
 import {
     getFriendlyClientErrorMessage,
     getResponseErrorMessage,
@@ -10,6 +10,9 @@ import {
 } from "@/lib/clientErrors";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import AccessibleModal from "@/components/ui/AccessibleModal";
+import StatusBadge, { type StatusTone } from "@/components/ui/StatusBadge";
+import StateCard from "@/components/ui/StateCard";
+import EmptyState from "@/components/ui/EmptyState";
 import { EquipmentEvidencePanel } from "@/components/equipment/EquipmentEvidencePanel";
 import { EquipmentCompanyBadge } from "@/components/equipment/EquipmentStatusBadge";
 import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
@@ -80,11 +83,11 @@ interface RecapDetail {
 const STATUS_OPTIONS = ["", "OPEN", "SUBMITTED", "DONE", "APPROVED"] as const;
 const VALID_STATUS_SET = new Set<string>(STATUS_OPTIONS);
 
-const STATUS_LABEL: Record<string, string> = {
-    OPEN: "Berjalan",
-    SUBMITTED: "Menunggu Verifikasi",
-    DONE: "Menunggu Approval",
-    APPROVED: "Selesai",
+const STATUS_META: Record<string, { label: string; tone: StatusTone }> = {
+    OPEN: { label: "Berjalan", tone: "warning" },
+    SUBMITTED: { label: "Menunggu Verifikasi", tone: "info" },
+    DONE: { label: "Menunggu Approval", tone: "warning" },
+    APPROVED: { label: "Selesai", tone: "success" },
 };
 
 function formatDateTime(value: string): string {
@@ -96,24 +99,6 @@ function formatDateTime(value: string): string {
         minute: "2-digit",
     });
 }
-
-function statusBadgeClass(status: string): string {
-    switch (status) {
-        case "OPEN":
-            return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400";
-        case "SUBMITTED":
-            return "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400";
-        case "DONE":
-            return "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400";
-        case "APPROVED":
-            return "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400";
-        default:
-            return "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400";
-    }
-}
-
-const inputClass =
-    "w-full px-3 py-2 border border-border rounded-md bg-background text-foreground text-sm";
 
 export default function EquipmentRecapClient({
     canManageEquipment,
@@ -315,7 +300,7 @@ export default function EquipmentRecapClient({
     }, [fetchRecap, unitId, status, company, productId]);
 
     return (
-        <div className="max-w-6xl mx-auto">
+        <div className="space-y-6">
             <InspectionPageHeader
                 domain="equipment"
                 title="Rekap Inspeksi Peralatan"
@@ -324,21 +309,25 @@ export default function EquipmentRecapClient({
             />
 
             {forbidden && !loading && (
-                <div className="bg-card border border-border rounded-lg p-6 text-center">
-                    <p className="text-foreground font-medium">Rekap tidak tersedia untuk akun Anda.</p>
-                    <p className="text-sm text-muted-foreground mt-1">
-                        Halaman ini hanya untuk atasan yang ditunjuk. Hubungi admin GA bila Anda seharusnya memiliki akses.
-                    </p>
-                </div>
+                <EmptyState
+                    icon={Wrench}
+                    title="Rekap tidak tersedia untuk akun Anda"
+                    description="Halaman ini hanya untuk Admin GA atau atasan yang ditunjuk."
+                />
             )}
 
             {!forbidden && (
                 <>
-                    <div className="bg-card border border-border rounded-xl p-4 mb-4">
+                    {/* Bar Filter — memakai .card, .form-select, .form-input, .btn bawaan globals.css */}
+                    <div className="card p-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                             <div>
-                                <label className="text-xs font-medium">Unit alat</label>
-                                <select value={unitId} onChange={(e) => setUnitId(e.target.value)} className={`${inputClass} mt-1`}>
+                                <label className="form-label block mb-1">Unit Alat</label>
+                                <select
+                                    value={unitId}
+                                    onChange={(e) => setUnitId(e.target.value)}
+                                    className="form-select"
+                                >
                                     <option value="">Semua unit</option>
                                     {unitOptions.map((u) => (
                                         <option key={u.id} value={u.id}>
@@ -348,24 +337,28 @@ export default function EquipmentRecapClient({
                                 </select>
                             </div>
                             <div>
-                                <label className="text-xs font-medium">Status</label>
-                                <select value={status} onChange={(e) => setStatus(e.target.value)} className={`${inputClass} mt-1`}>
+                                <label className="form-label block mb-1">Status</label>
+                                <select
+                                    value={status}
+                                    onChange={(e) => setStatus(e.target.value)}
+                                    className="form-select"
+                                >
                                     {STATUS_OPTIONS.map((s) => (
                                         <option key={s} value={s}>
-                                            {s === "" ? "Semua status" : (STATUS_LABEL[s] ?? s)}
+                                            {s === "" ? "Semua status" : (STATUS_META[s]?.label ?? s)}
                                         </option>
                                     ))}
                                 </select>
                             </div>
                             <div>
-                                <label className="text-xs font-medium">Perusahaan</label>
+                                <label className="form-label block mb-1">Perusahaan</label>
                                 <select
                                     value={company}
                                     onChange={(e) => {
                                         setCompany(e.target.value);
                                         setProductId("");
                                     }}
-                                    className={`${inputClass} mt-1`}
+                                    className="form-select"
                                 >
                                     <option value="">Semua perusahaan</option>
                                     <option value="WIG">WIG</option>
@@ -373,8 +366,12 @@ export default function EquipmentRecapClient({
                                 </select>
                             </div>
                             <div>
-                                <label className="text-xs font-medium">Produk</label>
-                                <select value={productId} onChange={(e) => setProductId(e.target.value)} className={`${inputClass} mt-1`}>
+                                <label className="form-label block mb-1">Produk</label>
+                                <select
+                                    value={productId}
+                                    onChange={(e) => setProductId(e.target.value)}
+                                    className="form-select"
+                                >
                                     <option value="">Semua produk</option>
                                     {products
                                         .filter((p) => !company || p.company === company)
@@ -387,25 +384,25 @@ export default function EquipmentRecapClient({
                                 </select>
                             </div>
                             <div>
-                                <label className="text-xs font-medium">Dari tanggal</label>
+                                <label className="form-label block mb-1">Dari Tanggal</label>
                                 <input
                                     type="date"
                                     value={from}
                                     onChange={(e) => setFrom(e.target.value)}
-                                    className={`${inputClass} mt-1`}
+                                    className="form-input"
                                 />
                             </div>
                             <div>
-                                <label className="text-xs font-medium">Sampai tanggal</label>
+                                <label className="form-label block mb-1">Sampai Tanggal</label>
                                 <input
                                     type="date"
                                     value={to}
                                     onChange={(e) => setTo(e.target.value)}
-                                    className={`${inputClass} mt-1`}
+                                    className="form-input"
                                 />
                             </div>
                         </div>
-                        <div className="flex flex-wrap gap-2 mt-3">
+                        <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-[var(--border)]">
                             <button
                                 type="button"
                                 onClick={applyFilters}
@@ -434,46 +431,59 @@ export default function EquipmentRecapClient({
                     </div>
 
                     {loading && (
-                        <div className="flex items-center justify-center py-12">
-                            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                        </div>
+                        <StateCard
+                            variant="loading"
+                            title="Memuat rekap inspeksi peralatan..."
+                        />
                     )}
 
                     {error && !loading && (
-                        <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-4 text-center">
-                            <AlertTriangle className="h-5 w-5 text-destructive mx-auto mb-2" />
-                            <p className="text-sm text-destructive">{error}</p>
-                            <button type="button" onClick={applyFilters} className="mt-3 text-sm text-primary hover:underline">
-                                Coba lagi
-                            </button>
-                        </div>
+                        <StateCard
+                            variant="error"
+                            title="Gagal memuat rekap peralatan"
+                            description={error}
+                            action={
+                                <button
+                                    type="button"
+                                    onClick={applyFilters}
+                                    className="btn btn-secondary btn-sm"
+                                >
+                                    Coba Lagi
+                                </button>
+                            }
+                        />
                     )}
 
                     {!loading && !error && summary && (
-                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                             {(
                                 [
-                                    ["Berjalan", summary.open, "OPEN"],
-                                    ["Verifikasi QC", summary.submitted, "SUBMITTED"],
-                                    ["Approval", summary.done, "DONE"],
-                                    ["Selesai", summary.approved, "APPROVED"],
-                                    ["Total", summary.total, ""],
-                                ] as [string, number, string][]
-                            ).map(([label, value, statusKey]) => {
+                                    ["Berjalan", summary.open, "OPEN", "text-[var(--warning)]"],
+                                    ["Verifikasi QC", summary.submitted, "SUBMITTED", "text-[var(--info)]"],
+                                    ["Approval", summary.done, "DONE", "text-[var(--warning)]"],
+                                    ["Selesai", summary.approved, "APPROVED", "text-[var(--success)]"],
+                                    ["Total", summary.total, "", "text-[var(--text-primary)]"],
+                                ] as [string, number, string, string][]
+                            ).map(([label, value, statusKey, valueClass]) => {
                                 const isActiveCard = status === statusKey;
                                 return (
                                     <button
                                         key={label}
                                         type="button"
+                                        aria-pressed={isActiveCard}
                                         onClick={() => applyStatusFilter(statusKey)}
-                                        className={`bg-card border rounded-lg p-3 text-center transition-colors ${
+                                        className={`card p-3.5 text-left transition-all ${
                                             isActiveCard
-                                                ? "border-amber-500 ring-1 ring-amber-500/40"
-                                                : "border-border hover:border-amber-400/70"
+                                                ? "!border-[var(--primary)] !bg-[var(--accent)]/50"
+                                                : "hover:!border-[var(--primary)]/40"
                                         }`}
                                     >
-                                        <p className="text-2xl font-semibold text-foreground">{value}</p>
-                                        <p className="text-xs text-muted-foreground mt-0.5">{label}</p>
+                                        <p className="text-[11px] font-semibold uppercase text-[var(--text-muted)]">
+                                            {label}
+                                        </p>
+                                        <p className={`text-xl font-extrabold mt-1 tabular-nums ${valueClass}`}>
+                                            {value.toLocaleString("id-ID")}
+                                        </p>
                                     </button>
                                 );
                             })}
@@ -481,7 +491,7 @@ export default function EquipmentRecapClient({
                     )}
 
                     {!loading && !error && (
-                        <div className="bg-card border border-border rounded-xl overflow-hidden">
+                        <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
                             <Table>
                                 <TableHeader>
                                     <TableRow>
@@ -493,65 +503,71 @@ export default function EquipmentRecapClient({
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {inspections.map((item) => (
-                                        <TableRow key={item.id}>
-                                            <TableCell>
-                                                <p className="font-medium text-foreground">
-                                                    {item.unit.name}{" "}
-                                                    <EquipmentCompanyBadge
-                                                        company={item.unit.company}
-                                                        isSharedBoth={item.unit.isSharedBoth}
-                                                        companies={item.unit.companies}
-                                                    />
-                                                </p>
-                                                {item.unit.brand && (
-                                                    <p className="text-xs text-muted-foreground">{item.unit.brand}</p>
-                                                )}
-                                            </TableCell>
-                                            <TableCell>
-                                                <p className="text-sm text-foreground inline-flex items-center gap-1.5">
-                                                    <span>{item.startedBy.name}</span>
-                                                    {item.startedBy.isOutsource && (
-                                                        <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">
-                                                            OS
-                                                        </span>
+                                    {inspections.map((item) => {
+                                        const st = STATUS_META[item.status] ?? {
+                                            label: item.status,
+                                            tone: "neutral" as StatusTone,
+                                        };
+                                        return (
+                                            <TableRow key={item.id}>
+                                                <TableCell>
+                                                    <p className="font-medium text-[var(--text-primary)]">
+                                                        {item.unit.name}{" "}
+                                                        <EquipmentCompanyBadge
+                                                            company={item.unit.company}
+                                                            isSharedBoth={item.unit.isSharedBoth}
+                                                            companies={item.unit.companies}
+                                                        />
+                                                    </p>
+                                                    {item.unit.brand && (
+                                                        <p className="text-xs text-[var(--text-muted)]">{item.unit.brand}</p>
                                                     )}
-                                                </p>
-                                                <p className="text-xs text-muted-foreground">
-                                                    {item.startedBy.isOutsource
-                                                        ? item.startedBy.employeeId && item.startedBy.employeeId !== "Outsource"
-                                                            ? `@${item.startedBy.employeeId}`
-                                                            : "Outsource"
-                                                        : item.startedBy.employeeId}
-                                                </p>
-                                            </TableCell>
-                                            <TableCell>
-                                                <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusBadgeClass(item.status)}`}>
-                                                    {STATUS_LABEL[item.status] ?? item.status}
-                                                </span>
-                                            </TableCell>
-                                            <TableCell>
-                                                <span className="text-xs text-muted-foreground">
-                                                    {formatDateTime(item.createdAt)}
-                                                </span>
-                                            </TableCell>
-                                            <TableCell>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => void openDetail(item.id)}
-                                                    className="text-xs font-medium text-primary hover:underline min-h-9 px-2"
-                                                >
-                                                    Lihat
-                                                </button>
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
+                                                </TableCell>
+                                                <TableCell>
+                                                    <p className="text-sm text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                                                        <span>{item.startedBy.name}</span>
+                                                        {item.startedBy.isOutsource && (
+                                                            <StatusBadge tone="neutral">OS</StatusBadge>
+                                                        )}
+                                                    </p>
+                                                    <p className="text-xs text-[var(--text-muted)]">
+                                                        {item.startedBy.isOutsource
+                                                            ? item.startedBy.employeeId && item.startedBy.employeeId !== "Outsource"
+                                                                ? `@${item.startedBy.employeeId}`
+                                                                : "Outsource"
+                                                            : item.startedBy.employeeId}
+                                                    </p>
+                                                </TableCell>
+                                                <TableCell>
+                                                    <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+                                                </TableCell>
+                                                <TableCell>
+                                                    <span className="text-xs text-[var(--text-muted)]">
+                                                        {formatDateTime(item.createdAt)}
+                                                    </span>
+                                                </TableCell>
+                                                <TableCell>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void openDetail(item.id)}
+                                                        className="text-xs font-semibold text-[var(--accent-foreground)] hover:underline min-h-9 px-2"
+                                                    >
+                                                        Lihat
+                                                    </button>
+                                                </TableCell>
+                                            </TableRow>
+                                        );
+                                    })}
                                 </TableBody>
                             </Table>
                             {inspections.length === 0 && (
-                                <p className="text-center text-muted-foreground py-8 text-sm">
-                                    Tidak ada inspeksi yang cocok dengan filter.
-                                </p>
+                                <div className="p-6">
+                                    <EmptyState
+                                        icon={Wrench}
+                                        title="Tidak ada inspeksi yang cocok dengan filter"
+                                        description="Ubah kriteria filter atau tekan Atur Ulang untuk melihat seluruh riwayat inspeksi peralatan."
+                                    />
+                                </div>
                             )}
                         </div>
                     )}
@@ -599,7 +615,7 @@ export default function EquipmentRecapClient({
                     )}
 
                     {!detailLoading && detailError && (
-                        <p className="text-sm text-[var(--destructive)] text-center py-8">{detailError}</p>
+                        <p className="text-sm text-[var(--destructive-text)] text-center py-8">{detailError}</p>
                     )}
 
                     {!detailLoading && !detailError && detail && (
@@ -629,15 +645,21 @@ export default function EquipmentRecapClient({
                             </div>
 
                             {(detail.checkedByNameSnapshot || detail.checkedBy) && (
-                                <div className="rounded-lg border border-green-200 bg-green-50 dark:bg-green-900/10 dark:border-green-800 px-3 py-2">
-                                    <p className="text-sm font-medium text-green-800 dark:text-green-300">
-                                        Diperiksa QC - {stripGelar(detail.checkedByNameSnapshot ?? detail.checkedBy?.name ?? "")}
+                                <div className="rounded-lg border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2.5">
+                                    <p className="text-sm font-semibold text-[var(--success)]">
+                                        Diperiksa QC — {stripGelar(detail.checkedByNameSnapshot ?? detail.checkedBy?.name ?? "")}
                                     </p>
-                                    <p className="text-xs text-[var(--text-muted)] mt-0.5">{detail.checkedAt ? formatDateTime(detail.checkedAt) : ""}</p>
-                                    {detail.qcNote && <p className="text-xs text-[var(--text-muted)] mt-1">Catatan QC: {detail.qcNote}</p>}
+                                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                                        {detail.checkedAt ? formatDateTime(detail.checkedAt) : ""}
+                                    </p>
+                                    {detail.qcNote && (
+                                        <p className="text-xs text-[var(--text-secondary)] mt-1">
+                                            Catatan QC: {detail.qcNote}
+                                        </p>
+                                    )}
                                     {(detail.approvedByNameSnapshot || detail.approvedBy) && (
-                                        <p className="text-xs font-medium text-green-800 dark:text-green-300 mt-1">
-                                            Disetujui Final - {stripGelar(detail.approvedByNameSnapshot ?? detail.approvedBy?.name ?? "")}
+                                        <p className="text-xs font-semibold text-[var(--success)] mt-1">
+                                            Disetujui Final — {stripGelar(detail.approvedByNameSnapshot ?? detail.approvedBy?.name ?? "")}
                                             {detail.approvedAt ? ` · ${formatDateTime(detail.approvedAt)}` : ""}
                                         </p>
                                     )}

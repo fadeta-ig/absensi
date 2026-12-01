@@ -87,7 +87,7 @@ export default function EquipmentSettingsPanel({
     const isGaMode = mode === "ga";
 
     return (
-        <div className={isGaMode ? "max-w-6xl mx-auto" : "max-w-5xl mx-auto px-4 py-6"}>
+        <div className={isGaMode ? "space-y-6" : "max-w-5xl mx-auto px-4 py-6"}>
             {isGaMode && (
                 <InspectionPageHeader
                     domain="equipment"
