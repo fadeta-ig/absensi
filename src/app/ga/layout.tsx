@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LayoutDashboard, Phone, Package, QrCode, Ticket, CalendarCheck, ClipboardCheck, CalendarClock, MessageSquareText } from "lucide-react";
 import AppShell, { AppShellLoading, NavItem } from "@/components/layout/AppShell";
 import PushNotificationManager from "@/components/PushNotificationManager";
@@ -68,10 +68,12 @@ const GA_NAV_ITEMS: NavItem[] = [
 
 export default function GaLayout({ children }: { children: React.ReactNode }) {
     const router = useRouter();
+    const pathname = usePathname();
     const toast = useToast();
     const confirm = useConfirm();
     const [user, setUser] = useState<{ name: string; employeeId: string | null; username: string; permissions: string[] } | null>(null);
     const [canTopViewEquipment, setCanTopViewEquipment] = useState(false);
+    const [pendingTicketsCount, setPendingTicketsCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const [loggingOut, setLoggingOut] = useState(false);
     const fetchedRef = useRef(false);
@@ -187,12 +189,43 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         });
     }, [confirm, executeLogout, loggingOut]);
 
+    useEffect(() => {
+        if (!user) return;
+        const controller = new AbortController();
+        const loadPendingCount = () => {
+            fetch("/api/ga/tickets?countPendingOnly=1", { signal: controller.signal })
+                .then((res) => (res.ok ? res.json() : null))
+                .then((json: { pendingCount?: number } | null) => {
+                    if (!controller.signal.aborted && typeof json?.pendingCount === "number") {
+                        setPendingTicketsCount(json.pendingCount);
+                    }
+                })
+                .catch(() => undefined);
+        };
+        loadPendingCount();
+        const onVisible = () => {
+            if (document.visibilityState === "visible") loadPendingCount();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+            controller.abort();
+            document.removeEventListener("visibilitychange", onVisible);
+        };
+    }, [user, pathname]);
+
     const isWig002User = user?.username === "WIG002";
 
     const navItems = useMemo<NavItem[]>(() => {
+        const withBadge = (items: NavItem[]): NavItem[] =>
+            items.map((item) =>
+                item.href === "/ga/tickets" && pendingTicketsCount > 0
+                    ? { ...item, badge: pendingTicketsCount }
+                    : item
+            );
+
         const filteredNavItems: NavItem[] = isWig002User
-            ? GA_NAV_ITEMS
-            : GA_NAV_ITEMS.map((item) => {
+            ? withBadge(GA_NAV_ITEMS)
+            : withBadge(GA_NAV_ITEMS).map((item) => {
                   if (!item.subItems) return item;
                   const subItems = item.subItems.filter((sub) => {
                       if (sub.href === "/ga/outsource-users") return false;
@@ -216,7 +249,7 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
                   },
               ]
             : filteredNavItems;
-    }, [isWig002User, canTopViewEquipment]);
+    }, [isWig002User, canTopViewEquipment, pendingTicketsCount]);
 
     if (loading || !user) return <AppShellLoading message="Memuat portal GA..." />;
 

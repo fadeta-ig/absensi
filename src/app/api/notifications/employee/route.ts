@@ -6,12 +6,13 @@ import { toWIBDateString, wibDateTimeToDate } from "@/lib/timezone";
 import { stripGelar } from "@/lib/utils/formatters";
 import { getReadKeys, markNotificationsRead } from "@/lib/services/notificationReadService";
 import { isNewsVisibleToEmployee } from "@/lib/services/newsService";
+import { getTicketStatusLabelDomain } from "@/lib/services/assets/labels";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface EmployeeNotification {
     id: string;
-    type: "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task";
+    type: "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task" | "asset_ticket";
     title: string;
     message: string;
     href: string;
@@ -412,6 +413,82 @@ export async function GET(request: Request) {
                 href:    `/employee/my-tasks/${row.task.id}`,
                 time:    row.task.createdAt.toISOString(),
                 isRead:  false,
+            });
+        }
+
+        // Delegasi tiket aset GA aktif untuk karyawan penerima (menghindari duplikat dengan dueSoon)
+        const dueSoonTaskIds = new Set(dueSoonRows.map((r) => r.task.id));
+        const [delegatedAssetTasks, updatedOwnTickets] = await Promise.all([
+            prisma.meetingTaskAssignee.findMany({
+                where: {
+                    employeeId,
+                    status: { in: ["OPEN", "BELUM_DIKERJAKAN"] },
+                    task: {
+                        sourceType: "ASSET_TICKET",
+                        isCancelled: false,
+                    },
+                },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+                select: {
+                    task: {
+                        select: {
+                            id: true,
+                            sourceId: true,
+                            title: true,
+                            createdAt: true,
+                            deadlineHistory: { orderBy: { sequence: "desc" }, take: 1, select: { deadlineDate: true } },
+                        },
+                    },
+                },
+            }),
+            prisma.assetTicket.findMany({
+                where: {
+                    employeeId,
+                    status: { in: ["IN_PROGRESS", "APPROVED", "REJECTED", "RESOLVED"] },
+                    updatedAt: { gte: thirtyDaysAgo },
+                },
+                orderBy: { updatedAt: "desc" },
+                take: 5,
+                select: {
+                    id: true,
+                    ticketCode: true,
+                    title: true,
+                    status: true,
+                    updatedAt: true,
+                },
+            }),
+        ]);
+
+        for (const row of delegatedAssetTasks) {
+            if (dueSoonTaskIds.has(row.task.id)) continue;
+            const due = row.task.deadlineHistory[0]?.deadlineDate;
+            const dueText = due
+                ? ` — tenggat ${new Date(due).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" })}`
+                : "";
+            notifications.push({
+                id: `asset-task-delegated-${row.task.id}`,
+                type: "asset_ticket",
+                title: "Delegasi Tiket Aset GA",
+                message: `${row.task.title}${dueText}`,
+                href: row.task.sourceId
+                    ? `/employee/asset-tasks?ticketId=${encodeURIComponent(row.task.sourceId)}`
+                    : `/employee/my-tasks/${row.task.id}`,
+                time: row.task.createdAt.toISOString(),
+                isRead: false,
+            });
+        }
+
+        for (const ticket of updatedOwnTickets) {
+            const statusLabel = getTicketStatusLabelDomain(ticket.status);
+            notifications.push({
+                id: `asset-ticket-status-${ticket.id}-${ticket.status}`,
+                type: "asset_ticket",
+                title: `Tiket Aset ${statusLabel}`,
+                message: `${ticket.ticketCode}: ${ticket.title}`,
+                href: "/employee/assets",
+                time: ticket.updatedAt.toISOString(),
+                isRead: false,
             });
         }
 

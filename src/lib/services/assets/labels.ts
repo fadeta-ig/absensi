@@ -134,3 +134,27 @@ export function formatCategoryBadgeName(name?: string | null): string {
     if (!name) return "Tanpa Kategori";
     return name.replace(/_/g, " ").trim();
 }
+
+export const TICKET_STATUS_LABELS: Record<string, string> = {
+    PENDING: "Menunggu",
+    IN_PROGRESS: "Diproses",
+    APPROVED: "Disetujui",
+    RESOLVED: "Selesai",
+    REJECTED: "Ditolak",
+};
+
+export function getTicketStatusLabelDomain(status: string | null | undefined): string {
+    if (!status) return "Tidak Diketahui";
+    return TICKET_STATUS_LABELS[status] ?? "Tidak Diketahui";
+}
+
+export const TICKET_TYPE_LABELS: Record<string, string> = {
+    NEW_REQUEST: "Permintaan Baru",
+    DAMAGE_REPORT: "Laporan Kerusakan",
+    GA_TASK: "Tugas Internal GA",
+};
+
+export function getTicketTypeLabelDomain(type: string | null | undefined): string {
+    if (!type) return "Lainnya";
+    return TICKET_TYPE_LABELS[type] ?? "Lainnya";
+}

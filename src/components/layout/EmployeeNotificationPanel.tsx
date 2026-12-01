@@ -1,13 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { AlertCircle, Bell, X, CalendarOff, Clock4, FileEdit, Newspaper, FileText, Loader2, CalendarClock, ListChecks } from "lucide-react";
+import { AlertCircle, Bell, X, CalendarOff, Clock4, FileEdit, Newspaper, FileText, Loader2, CalendarClock, ListChecks, Ticket } from "lucide-react";
 import Link from "next/link";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-type NotifType = "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task";
+type NotifType = "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task" | "asset_ticket";
 
 interface EmployeeNotification {
     id: string;
@@ -40,6 +40,7 @@ const TYPE_ICON: Record<NotifType, { icon: typeof Bell; color: string; bg: strin
     letter:     { icon: FileText,    color: "text-pink-500",   bg: "bg-pink-50" },
     appointment:{ icon: CalendarClock, color: "text-teal-600", bg: "bg-teal-50" },
     task:       { icon: ListChecks,  color: "text-amber-600", bg: "bg-amber-50" },
+    asset_ticket: { icon: Ticket, color: "text-indigo-600", bg: "bg-indigo-50" },
 };
 
 type Tab = "unread" | "history";

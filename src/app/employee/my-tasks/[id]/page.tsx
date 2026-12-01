@@ -43,12 +43,23 @@ interface WorkTask {
     id: string;
     appointmentId: string | null;
     sourceType: string;
+    sourceId?: string | null;
     title: string;
     detail: string | null;
     isCancelled: boolean;
     cancelReason: string | null;
     assigner: { employeeId: string; name: string | null };
     appointment: { id: string; title: string; startAt: string; endAt: string; status: string; room: { name: string } | null } | null;
+    assetTicket?: {
+        ticketId: string;
+        ticketCode: string;
+        type: string;
+        ticketStatus: string;
+        delegationNote: string | null;
+        requester: { employeeId: string; name: string; department: string | null } | null;
+        asset: { id: string; assetCode: string; name: string; serialNumber: string | null; kondisi: string; status: string; categoryName: string } | null;
+        simCard: { id: string; phoneNumber: string; provider: string; expiredDate: string | null } | null;
+    } | null;
     activeDeadline: { date: string; deadlineAt: string; sequence: number } | null;
     extensionsCount: number;
     assignees: Assignee[];
@@ -138,8 +149,10 @@ export default function MyTaskDetailPage() {
     useEffect(() => { void load(); }, [load]);
 
     const mine = task && myEmployeeId ? task.assignees.find((a) => a.employeeId === myEmployeeId) ?? null : null;
-    const iAmAssigner = Boolean(task && myEmployeeId && task.assigner.employeeId === myEmployeeId);
+    const isAssetTicket = task?.sourceType === "ASSET_TICKET";
+    const iAmAssigner = Boolean(task && myEmployeeId && task.assigner.employeeId && task.assigner.employeeId === myEmployeeId);
     // Kelola task: pemberi ATAU salah satu dari tiga peran meeting (penyelenggara/pimpinan/PIC).
+    // Tugas Tiket Aset GA dikelola oleh Admin GA melalui /ga/tickets.
     const isMeetingManager = Boolean(myEmployeeId && meetingManagerIds.includes(myEmployeeId));
     const isOperational = task?.sourceType === "OPERASIONAL";
     // Tugas terkunci permanen bila seluruh penerima sudah final
@@ -147,10 +160,10 @@ export default function MyTaskDetailPage() {
     const isFullyFinal = task
         ? task.allDone || (task.assignees.length > 0 && task.assignees.every((a) => a.status === "SELESAI" || a.status === "DIBATALKAN" || a.status === "DITOLAK"))
         : false;
-    const meetingFinished = task ? isOperational || !task.appointment || task.appointment.status === "COMPLETED" || new Date(task.appointment.endAt).getTime() <= Date.now() : false;
+    const meetingFinished = task ? isOperational || isAssetTicket || !task.appointment || task.appointment.status === "COMPLETED" || new Date(task.appointment.endAt).getTime() <= Date.now() : false;
     const canSubmit = Boolean(task && !task.isCancelled && meetingFinished && mine && (mine.status === "OPEN" || mine.status === "BELUM_DIKERJAKAN"));
     const canRespond = Boolean(task && !task.isCancelled && mine?.status === "MENUNGGU_PERSETUJUAN");
-    const canManageTask = Boolean(task && (iAmAssigner || isMeetingManager) && !task.isCancelled && !isFullyFinal);
+    const canManageTask = Boolean(task && !isAssetTicket && (iAmAssigner || isMeetingManager) && !task.isCancelled && !isFullyFinal);
     const pendingSubmissionIds = useMemo(
         () => (task ? task.submissions.filter((s) => s.verdict === "PENDING").map((s) => s.id) : []),
         [task]
@@ -343,23 +356,51 @@ export default function MyTaskDetailPage() {
         } finally { setBusy(false); }
     }
 
-    async function handleSubmit() {
+    async function executeSubmit() {
         if (!task) return;
-        if (files.length < 1 || files.length > 5) { setError("Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF)."); return; }
         setBusy(true); setError(""); setSuccess("");
         try {
             const form = new FormData();
             if (note.trim()) form.set("note", note.trim());
             for (const f of files.slice(0, 5)) form.append("files", f);
             const res = await fetch(`/api/my-tasks/${task.id}/submissions`, { method: "POST", credentials: "same-origin", body: form });
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal mengirim hasil. Periksa lampiran Anda, lalu coba lagi."));
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal mengirim hasil. Periksa isian atau lampiran Anda, lalu coba lagi."));
             clearSubmitDraft();
             setNote(""); setFiles([]); setPendingFileNames([]);
-            setSuccess("Hasil terkirim. Menunggu verifikasi dari pemberi tugas.");
+            setSuccess(
+                isAssetTicket
+                    ? "Tugas dan tiket aset berhasil diselesaikan. Admin GA telah menerima pemberitahuan."
+                    : "Hasil terkirim. Menunggu verifikasi dari pemberi tugas."
+            );
             await load();
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Gagal mengirim hasil. Periksa lampiran Anda, lalu coba lagi.");
+            setError(err instanceof Error ? err.message : "Gagal mengirim hasil. Periksa isian atau lampiran Anda, lalu coba lagi.");
         } finally { setBusy(false); }
+    }
+
+    async function handleSubmit() {
+        if (!task) return;
+        if (isAssetTicket) {
+            if (note.trim().length < 5) {
+                setError("Catatan penyelesaian wajib diisi minimal 5 karakter.");
+                return;
+            }
+            if (files.length > 5) {
+                setError("Lampiran maksimal 5 file (JPG, PNG, WEBP, atau PDF).");
+                return;
+            }
+            confirm({
+                title: "Selesaikan tugas tiket aset ini?",
+                message: "Tugas ini dan tiket aset terkait akan langsung berstatus Selesai setelah dikirim.",
+                confirmLabel: "Ya, Selesaikan",
+                cancelLabel: "Batal",
+                variant: "info",
+                onConfirm: () => { void executeSubmit(); },
+            });
+            return;
+        }
+        if (files.length < 1 || files.length > 5) { setError("Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF)."); return; }
+        await executeSubmit();
     }
 
     function confirmTerima(submissionId: string) {
@@ -467,7 +508,13 @@ export default function MyTaskDetailPage() {
                 <PageHeader
                     className="min-w-0 flex-1"
                     title={task.title}
-                    subtitle={isOperational ? "Sumber: Operasional · Tugas di luar meeting" : `Sumber: E-Meeting · ${task.appointment?.title ?? ""}`}
+                    subtitle={
+                        isOperational
+                            ? "Sumber: Operasional · Tugas di luar meeting"
+                            : isAssetTicket
+                              ? `Sumber: Tiket Aset GA${task.assetTicket ? ` · ${task.assetTicket.ticketCode}` : ""}`
+                              : `Sumber: E-Meeting · ${task.appointment?.title ?? ""}`
+                    }
                     icon={ListChecks}
                 />
             </div>
@@ -480,9 +527,54 @@ export default function MyTaskDetailPage() {
                 <dl className="space-y-1.5 text-xs">
                     {isOperational ? (
                         <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Sumber</dt><dd className="text-[var(--text-secondary)]">Operasional — tugas di luar meeting</dd></div>
+                    ) : isAssetTicket ? (
+                        <div className="flex gap-2">
+                            <dt className="text-[var(--text-muted)] w-24 shrink-0">Sumber</dt>
+                            <dd className="text-[var(--text-secondary)]">
+                                Tiket Aset GA{" "}
+                                <Link
+                                    className="text-[var(--primary)] font-semibold hover:underline"
+                                    href={
+                                        task.assetTicket?.ticketId
+                                            ? `/employee/asset-tasks?ticketId=${encodeURIComponent(task.assetTicket.ticketId)}`
+                                            : "/employee/asset-tasks"
+                                    }
+                                >
+                                    {task.assetTicket ? `(${task.assetTicket.ticketCode} — Lihat di Penanganan Aset)` : "(Lihat di Penanganan Aset)"}
+                                </Link>
+                            </dd>
+                        </div>
                     ) : task.appointment && task.appointmentId ? (
                         <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Meeting asal</dt><dd><Link className="text-[var(--primary)] font-semibold hover:underline" href={`/employee/appointments/detail/${task.appointmentId}`}>{task.appointment.title}</Link> · {formatWIBDateTime(new Date(task.appointment.startAt), { day: "numeric", month: "short", year: "numeric" })}{task.appointment.room ? ` · ${task.appointment.room.name}` : ""}</dd></div>
                     ) : null}
+                    {isAssetTicket && task.assetTicket?.requester && (
+                        <div className="flex gap-2">
+                            <dt className="text-[var(--text-muted)] w-24 shrink-0">Pelapor</dt>
+                            <dd className="text-[var(--text-secondary)]">
+                                {stripGelar(task.assetTicket.requester.name)} ({task.assetTicket.requester.employeeId}
+                                {task.assetTicket.requester.department ? ` · ${task.assetTicket.requester.department}` : ""})
+                            </dd>
+                        </div>
+                    )}
+                    {isAssetTicket && task.assetTicket?.asset && (
+                        <div className="flex gap-2">
+                            <dt className="text-[var(--text-muted)] w-24 shrink-0">Aset terkait</dt>
+                            <dd className="text-[var(--text-secondary)]">
+                                <span className="font-semibold text-[var(--text-primary)]">{task.assetTicket.asset.name}</span>{" "}
+                                <span className="font-mono">({task.assetTicket.asset.assetCode})</span>
+                                {task.assetTicket.asset.serialNumber ? ` · S/N ${task.assetTicket.asset.serialNumber}` : ""}
+                            </dd>
+                        </div>
+                    )}
+                    {isAssetTicket && task.assetTicket?.simCard && (
+                        <div className="flex gap-2">
+                            <dt className="text-[var(--text-muted)] w-24 shrink-0">Kartu SIM</dt>
+                            <dd className="text-[var(--text-secondary)]">
+                                <span className="font-mono font-semibold text-[var(--text-primary)]">{task.assetTicket.simCard.phoneNumber}</span>{" "}
+                                ({task.assetTicket.simCard.provider})
+                            </dd>
+                        </div>
+                    )}
                     <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Pemberi tugas</dt><dd className="text-[var(--text-secondary)]">{task.assigner.name ? stripGelar(task.assigner.name) : task.assigner.employeeId}</dd></div>
                     <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Deadline</dt><dd className={`font-semibold ${mine?.isOverdue ? "text-[var(--destructive-text)]" : "text-[var(--text-secondary)]"}`}>{task.activeDeadline ? formatWIBDateTime(new Date(task.activeDeadline.deadlineAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-"}{task.extensionsCount > 0 ? ` (diperpanjang ${task.extensionsCount}x)` : ""}</dd></div>
                     {mine && <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Status Anda</dt><dd className="text-[var(--text-secondary)]">{meetingTaskStatusLabel(mine.status)}{mine.stickyOverdue && mine.status === "SELESAI" ? " · Overdue (Done)" : ""}</dd></div>}
@@ -528,11 +620,15 @@ export default function MyTaskDetailPage() {
                                     setPendingFileNames([]);
                                 }}
                             />
-                            <p className="text-xs text-[var(--text-muted)]">Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF), lalu kumpulkan untuk diverifikasi pemberi tugas.</p>
-                            <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} placeholder="Catatan hasil pekerjaan (opsional)" className="form-textarea" aria-label="Catatan hasil pekerjaan" />
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {isAssetTicket
+                                    ? "Tuliskan catatan hasil penanganan (wajib, min. 5 karakter) dan lampirkan bukti foto atau PDF bila ada (opsional, maks. 5 file). Mengirim laporan akan langsung menyelesaikan tugas dan tiket aset."
+                                    : "Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF), lalu kumpulkan untuk diverifikasi pemberi tugas."}
+                            </p>
+                            <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} placeholder={isAssetTicket ? "Catatan hasil penanganan (wajib, min. 5 karakter)" : "Catatan hasil pekerjaan (opsional)"} className="form-textarea" aria-label="Catatan hasil pekerjaan" />
                             <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(e) => { setPendingFileNames([]); setFiles(Array.from(e.target.files ?? []).slice(0, 5)); }} className="form-input" aria-label="Pilih lampiran hasil pekerjaan" />
                             {files.length > 0 && <p className="text-xs text-[var(--text-muted)]">{files.length} file dipilih: {files.map((f) => f.name).join(", ")}</p>}
-                            <button type="button" disabled={busy} onClick={() => void handleSubmit()} className="btn btn-primary w-full min-h-11 text-sm">{busy ? "Mengirim…" : "Kumpulkan Hasil"}</button>
+                            <button type="button" disabled={busy} onClick={() => void handleSubmit()} className="btn btn-primary w-full min-h-11 text-sm">{busy ? "Mengirim…" : isAssetTicket ? "Selesaikan Tugas" : "Kumpulkan Hasil"}</button>
                         </>
                     ) : mine.status === "MENUNGGU_PERSETUJUAN" ? (
                         <p className="text-xs text-[var(--text-secondary)]">Terima dulu tugas ini di bagian Persetujuan Tugas, lalu kumpulkan hasilnya di sini.</p>
@@ -541,7 +637,12 @@ export default function MyTaskDetailPage() {
                     ) : mine.status === "ON_PROGRESS" ? (
                         <p className="text-xs text-[var(--text-secondary)]">Hasil terkirim. Menunggu verifikasi dari pemberi tugas.</p>
                     ) : mine.status === "SELESAI" ? (
-                        <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4 text-[var(--success)]" /> Tugas Anda sudah selesai dan terverifikasi.</p>
+                        <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 text-[var(--success)]" />{" "}
+                            {isAssetTicket
+                                ? "Tugas dan tiket aset terkait sudah selesai."
+                                : "Tugas Anda sudah selesai dan terverifikasi."}
+                        </p>
                     ) : !meetingFinished ? (
                         <p className="text-xs text-[var(--text-secondary)]">Anda bisa mengumpulkan hasil setelah meeting selesai.</p>
                     ) : (
@@ -604,7 +705,7 @@ export default function MyTaskDetailPage() {
                 <FeedbackMessage variant="success">Tugas selesai. Semua penerima sudah tuntas, sehingga pengelolaan tugas ditutup.</FeedbackMessage>
             )}
 
-            {(iAmAssigner || isMeetingManager) && !task.isCancelled && !isFullyFinal && (
+            {canManageTask && (
                 <section className="emp-surface p-4 space-y-4" aria-label="Kelola tugas">
                     <h2 className="text-sm font-bold text-[var(--text-primary)]">Kelola Tugas</h2>
                     <DraftNotice

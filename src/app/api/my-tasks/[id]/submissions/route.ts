@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, parseFormData, serverErrorResponse } from "@/lib/middleware/apiGuard";
 import { MeetingTaskError, submitTaskWork, getTaskPushInfo, TASK_SUBMISSION_MAX_FILES, TASK_SUBMISSION_ALLOWED_MIME } from "@/lib/services/meetingTaskService";
 import { isWig002 } from "@/lib/services/appointmentService";
 import { sendAppointmentPush, collectUserIdsForEmployees } from "@/lib/services/appointmentNotify";
 import { getUploadLimit, DEFAULT_UPLOAD_LIMITS_MB } from "@/lib/services/appSettingsService";
+import { ASSET_TICKET_TASK_SOURCE, notifyTicketCompleted } from "@/lib/services/assetTicketService";
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const session = await requireAuth();
@@ -38,13 +40,32 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const task = await submitTaskWork(session, taskId, { note, files }, { userId: session.userId, username: session.username });
         const info = await getTaskPushInfo(taskId);
         if (info) {
-            const userIds = await collectUserIdsForEmployees([info.assignerEmployeeId]).catch(() => [] as string[]);
-            await sendAppointmentPush(userIds, {
-                title: "Hasil Task Perlu Verifikasi",
-                body: `${info.title} — menunggu verifikasi Anda`,
-                tag: `meeting-task-${taskId}-verify`,
-                url: `/employee/my-tasks/${taskId}`,
-            });
+            if (info.sourceType === ASSET_TICKET_TASK_SOURCE && info.sourceId) {
+                const ticket = await prisma.assetTicket
+                    .findUnique({
+                        where: { id: info.sourceId },
+                        select: { id: true, ticketCode: true, title: true, employeeId: true },
+                    })
+                    .catch(() => null);
+                if (ticket) {
+                    void notifyTicketCompleted({
+                        ticketId: ticket.id,
+                        ticketCode: ticket.ticketCode,
+                        title: ticket.title,
+                        requesterEmployeeId: ticket.employeeId,
+                        completerEmployeeId: session.employeeId,
+                        completerName: session.name || session.username,
+                    });
+                }
+            } else if (info.assignerEmployeeId) {
+                const userIds = await collectUserIdsForEmployees([info.assignerEmployeeId]).catch(() => [] as string[]);
+                await sendAppointmentPush(userIds, {
+                    title: "Hasil Task Perlu Verifikasi",
+                    body: `${info.title} — menunggu verifikasi Anda`,
+                    tag: `meeting-task-${taskId}-verify`,
+                    url: `/employee/my-tasks/${taskId}`,
+                });
+            }
         }
         return NextResponse.json({ success: true, data: task }, { status: 201 });
     } catch (err) {

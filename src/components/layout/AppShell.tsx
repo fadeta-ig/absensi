@@ -29,6 +29,7 @@ export interface NavItem {
     href?: string;
     icon: LucideIcon;
     label: string;
+    badge?: number;
     subItems?: NavSubItem[];
 }
 
@@ -336,8 +337,27 @@ export default function AppShell({
                                                 : "text-[var(--text-secondary)] hover:bg-[var(--secondary)] hover:text-[var(--text-primary)]"
                                         }`}
                                 >
-                                    <Icon className="w-[18px] h-[18px] shrink-0" />
-                                    <span className={`flex-1 ${sidebarCollapsed ? "lg:hidden" : ""}`}>{item.label}</span>
+                                    <span className="relative shrink-0">
+                                        <Icon className="w-[18px] h-[18px]" />
+                                        {sidebarCollapsed && typeof item.badge === "number" && item.badge > 0 && (
+                                            <span
+                                                className="hidden lg:block absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[var(--destructive-text)]"
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                    </span>
+                                    <span className={`flex-1 truncate ${sidebarCollapsed ? "lg:hidden" : ""}`}>{item.label}</span>
+                                    {!sidebarCollapsed && typeof item.badge === "number" && item.badge > 0 && (
+                                        <span
+                                            className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                                isActive && !hasSubItems
+                                                    ? "bg-white/25 text-white"
+                                                    : "bg-[var(--warning-bg)] text-[var(--warning)] border border-[var(--warning-border)]"
+                                            }`}
+                                        >
+                                            {item.badge > 99 ? "99+" : item.badge}
+                                        </span>
+                                    )}
                                     {hasSubItems && !sidebarCollapsed ? (
                                         <ChevronRight className={`w-4 h-4 transition-transform duration-200 ${isMenuOpen ? "rotate-90" : ""}`} />
                                     ) : (

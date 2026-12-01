@@ -27,6 +27,7 @@ import {
     MessageSquareText,
     MessageSquareHeart,
     SlidersHorizontal,
+    Ticket,
 } from "lucide-react";
 import { useEmployeeLogout } from "@/hooks/useEmployeeLogout";
 import ResponsiveSheet from "@/components/ui/ResponsiveSheet";
@@ -66,6 +67,8 @@ interface AllMenusSheetProps {
     canMonitorMeeting?: boolean | null;
     /** Karyawan yang ditunjuk WIG002 sebagai editor aturan sapaan beranda. */
     canEditGreeting?: boolean;
+    /** Karyawan yang pernah/sedang menerima delegasi tiket aset GA dari WIG002. */
+    canAccessAssetTasks?: boolean | null;
 }
 
 export default function AllMenusSheet({
@@ -82,6 +85,7 @@ export default function AllMenusSheet({
     canManageEquipmentSettings,
     canMonitorMeeting,
     canEditGreeting = false,
+    canAccessAssetTasks = null,
 }: AllMenusSheetProps) {
     const router = useRouter();
     const { logout } = useEmployeeLogout();
@@ -208,6 +212,18 @@ export default function AllMenusSheet({
                     bg: "bg-purple-50 dark:bg-purple-950/40",
                     color: "text-purple-600 dark:text-purple-400",
                 },
+                ...(canAccessAssetTasks === true
+                    ? [
+                          {
+                              href: "/employee/asset-tasks",
+                              label: "Penanganan Aset",
+                              description: "Cek dan selesaikan tiket aset atau kartu SIM yang didelegasikan GA",
+                              icon: Ticket,
+                              bg: "bg-violet-50 dark:bg-violet-950/40",
+                              color: "text-violet-600 dark:text-violet-400",
+                          },
+                      ]
+                    : []),
                 ...(showExecuteEquipment
                     ? [
                           {

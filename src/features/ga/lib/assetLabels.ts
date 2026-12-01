@@ -169,7 +169,7 @@ export function getMaintenanceStatusLabel(status: string): string {
 // ─── GA Tickets ─────────────────────────────────────────────────
 
 export type TicketStatus = "PENDING" | "IN_PROGRESS" | "APPROVED" | "REJECTED" | "RESOLVED";
-export type TicketType = "NEW_REQUEST" | "DAMAGE_REPORT";
+export type TicketType = "NEW_REQUEST" | "DAMAGE_REPORT" | "GA_TASK";
 
 export const TICKET_STATUS_META: Record<TicketStatus, SemanticToneStyle & { optionDescription: string }> = {
     PENDING: {
@@ -246,6 +246,12 @@ export const TICKET_TYPE_META: Record<TicketType, SemanticToneStyle> = {
         color: "var(--warning)",
         bg: "var(--warning-bg)",
         border: "var(--warning-border)",
+    },
+    GA_TASK: {
+        label: "Tugas Internal GA",
+        color: "var(--accent-foreground)",
+        bg: "color-mix(in srgb, var(--accent) 18%, transparent)",
+        border: "var(--border)",
     },
 };
 

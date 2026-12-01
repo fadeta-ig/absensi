@@ -1,62 +1,60 @@
 "use client";
 
-import { Suspense, useEffect, useState, useMemo, useCallback, useRef } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    Ticket, Search, MessageSquare, CheckCircle, XCircle, X, Clock,
-    Package, Monitor, Loader2, ArrowRight, AlertCircle, RotateCcw,
+    AlertCircle,
+    Loader2,
+    Plus,
+    RotateCcw,
+    Search,
+    Ticket,
+    UserCheck,
 } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
-import AccessibleModal from "@/components/ui/AccessibleModal";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import { useTablePagination } from "@/hooks/useTablePagination";
-import { formatDisplayDateTime } from "@/lib/utils";
 import {
     TICKET_FILTER_ORDER,
-    TICKET_STATUS_META,
-    TicketStatus,
-    TicketType,
     getTicketStatusLabel,
-    getTicketStatusMeta,
-    getTicketTypeMeta,
+    type TicketStatus,
 } from "@/features/ga/lib/assetLabels";
+import type {
+    GaTicketItem,
+    TicketRecipientOption,
+} from "@/features/ga/lib/assetTicketTypes";
+import GaTicketCard from "@/features/ga/components/tickets/GaTicketCard";
+import CreateGaTicketModal from "@/features/ga/components/tickets/CreateGaTicketModal";
+import DelegateTicketModal from "@/features/ga/components/tickets/DelegateTicketModal";
+import TicketActionModal from "@/features/ga/components/tickets/TicketActionModal";
+import ExtendDeadlineModal from "@/features/ga/components/tickets/ExtendDeadlineModal";
 
-interface TicketData {
-    id: string;
-    ticketCode: string;
-    employeeId: string;
-    employee: { name: string; employeeId: string };
-    type: TicketType;
-    assetId: string | null;
-    asset: { name: string; assetCode: string; serialNumber: string | null } | null;
-    title: string;
-    description: string;
-    status: TicketStatus;
-    gaResponse: string | null;
-    createdAt: string;
-}
-
-const TICKET_STATUS_LIST: TicketStatus[] = ["PENDING", "IN_PROGRESS", "APPROVED", "RESOLVED", "REJECTED"];
+type DelegationFilter = "ALL" | "DELEGATED" | "UNDELEGATED";
 
 function GATicketsContent() {
-    const [tickets, setTickets] = useState<TicketData[]>([]);
+    const [tickets, setTickets] = useState<GaTicketItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
+    const [canMutate, setCanMutate] = useState(false);
+
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState<"ALL" | TicketStatus>("ALL");
+    const [delegationFilter, setDelegationFilter] = useState<DelegationFilter>("ALL");
+
+    // Recipients lazy-loaded once when GA opens Create/Delegate modal
+    const [recipients, setRecipients] = useState<TicketRecipientOption[]>([]);
+    const [loadingRecipients, setLoadingRecipients] = useState(false);
+    const recipientsLoadedRef = useRef(false);
+
+    // Active Modals
+    const [showCreateModal, setShowCreateModal] = useState(false);
+    const [actionTicket, setActionTicket] = useState<GaTicketItem | null>(null);
+    const [delegateTicket, setDelegateTicket] = useState<GaTicketItem | null>(null);
+    const [extendTicket, setExtendTicket] = useState<GaTicketItem | null>(null);
+
     const toast = useToast();
     const confirm = useConfirm();
-
-    // Modal Tindak Lanjut
-    const [selectedTicket, setSelectedTicket] = useState<TicketData | null>(null);
-    const [newStatus, setNewStatus] = useState<TicketStatus>("IN_PROGRESS");
-    const [gaResponse, setGaResponse] = useState("");
-    const [submitting, setSubmitting] = useState(false);
-    const hasTopDialogOpen = () =>
-        typeof document !== "undefined" &&
-        document.querySelectorAll('[role="dialog"][aria-modal="true"]').length > 1;
-
     const abortRef = useRef<AbortController | null>(null);
 
     const fetchTickets = useCallback(async () => {
@@ -67,14 +65,24 @@ function GATicketsContent() {
         setLoading(true);
         setLoadError("");
         try {
-            const res = await fetch("/api/ga/tickets", { signal: controller.signal });
+            const [meRes, res] = await Promise.all([
+                fetch("/api/auth/me", { signal: controller.signal }).catch(() => null),
+                fetch("/api/ga/tickets", { signal: controller.signal }),
+            ]);
+
+            if (meRes && meRes.ok) {
+                const me = (await meRes.json()) as { permissions?: string[] };
+                const perms = Array.isArray(me.permissions) ? me.permissions : [];
+                setCanMutate(perms.includes("ga.manage") && !perms.includes("hr.manage"));
+            }
+
             if (!res.ok) {
                 throw new Error(await getResponseErrorMessage(res, "Daftar tiket belum dapat dimuat."));
             }
 
             const data = await res.json();
             if (controller.signal.aborted) return;
-            setTickets(Array.isArray(data) ? data : []);
+            setTickets(Array.isArray(data) ? (data as GaTicketItem[]) : []);
         } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") return;
             reportClientError("GATicketsPage", "Gagal memuat data tiket GA", err);
@@ -96,21 +104,125 @@ function GATicketsContent() {
         return () => abortRef.current?.abort();
     }, [fetchTickets]);
 
+    const ensureRecipientsLoaded = useCallback(async () => {
+        if (recipientsLoadedRef.current || loadingRecipients) return;
+        setLoadingRecipients(true);
+        try {
+            const res = await fetch("/api/ga/tickets/recipients");
+            if (res.ok) {
+                const json = await res.json();
+                setRecipients(Array.isArray(json.data) ? (json.data as TicketRecipientOption[]) : []);
+                recipientsLoadedRef.current = true;
+            }
+        } catch (err) {
+            reportClientError("GATicketsPage", "Gagal memuat daftar karyawan penerima delegasi", err);
+            toast("Daftar karyawan belum berhasil dimuat.", "error");
+        } finally {
+            setLoadingRecipients(false);
+        }
+    }, [loadingRecipients, toast]);
+
+    const handleOpenCreate = useCallback(() => {
+        void ensureRecipientsLoaded();
+        setShowCreateModal(true);
+    }, [ensureRecipientsLoaded]);
+
+    const handleOpenDelegate = useCallback(
+        (ticket: GaTicketItem) => {
+            void ensureRecipientsLoaded();
+            setDelegateTicket(ticket);
+        },
+        [ensureRecipientsLoaded]
+    );
+
+    const handleDeleteTicket = useCallback(
+        (ticket: GaTicketItem) => {
+            const hasOpenTask = Boolean(
+                ticket.activeTask &&
+                    !ticket.activeTask.isCancelled &&
+                    ticket.activeTask.assigneeStatus !== "SELESAI" &&
+                    ticket.activeTask.assigneeStatus !== "DIBATALKAN"
+            );
+            confirm({
+                title: `Hapus tiket ${ticket.ticketCode}?`,
+                message: hasOpenTask
+                    ? `Tiket "${ticket.title}" akan dihapus permanen dan tugas delegasi aktif milik ${ticket.delegatedTo?.name ?? "penerima"} di Tugas Saya akan otomatis dibatalkan.`
+                    : `Tiket "${ticket.title}" akan dihapus secara permanen dari sistem.`,
+                confirmLabel: "Ya, Hapus Tiket",
+                cancelLabel: "Batal",
+                variant: "danger",
+                onConfirm: async () => {
+                    try {
+                        const res = await fetch(`/api/ga/tickets/${encodeURIComponent(ticket.id)}`, {
+                            method: "DELETE",
+                        });
+                        if (!res.ok) {
+                            throw new Error(await getResponseErrorMessage(res, "Tiket gagal dihapus."));
+                        }
+                        toast(`Tiket ${ticket.ticketCode} berhasil dihapus.`, "success");
+                        await fetchTickets();
+                    } catch (err) {
+                        reportClientError("GATicketsPage", "Gagal menghapus tiket GA", err, {
+                            ticketId: ticket.id,
+                        });
+                        toast(
+                            getFriendlyClientErrorMessage(
+                                err,
+                                "Tiket belum terhapus. Periksa koneksi lalu coba lagi."
+                            ),
+                            "error"
+                        );
+                    }
+                },
+            });
+        },
+        [confirm, fetchTickets, toast]
+    );
+
+    const summary = useMemo(() => {
+        let pending = 0;
+        let delegatedActive = 0;
+        let resolved = 0;
+        for (const t of tickets) {
+            if (t.status === "PENDING") pending++;
+            if (t.status === "RESOLVED") resolved++;
+            if (
+                t.activeTask &&
+                !t.activeTask.isCancelled &&
+                t.activeTask.assigneeStatus !== "SELESAI" &&
+                t.activeTask.assigneeStatus !== "DIBATALKAN"
+            ) {
+                delegatedActive++;
+            }
+        }
+        return { total: tickets.length, pending, delegatedActive, resolved };
+    }, [tickets]);
+
     const filteredTickets = useMemo(() => {
         const q = search.trim().toLowerCase();
-        return tickets.filter(t => {
+        return tickets.filter((t) => {
             const matchSearch =
                 !q ||
                 t.title.toLowerCase().includes(q) ||
                 t.ticketCode.toLowerCase().includes(q) ||
-                t.employee.name.toLowerCase().includes(q) ||
-                t.employee.employeeId.toLowerCase().includes(q) ||
+                (t.employee?.name.toLowerCase().includes(q) ?? false) ||
+                (t.employee?.employeeId.toLowerCase().includes(q) ?? false) ||
+                (t.delegatedTo?.name.toLowerCase().includes(q) ?? false) ||
                 (t.asset?.name.toLowerCase().includes(q) ?? false) ||
-                (t.asset?.assetCode.toLowerCase().includes(q) ?? false);
+                (t.asset?.assetCode.toLowerCase().includes(q) ?? false) ||
+                (t.simCard?.phoneNumber.toLowerCase().includes(q) ?? false);
+
             const matchStatus = statusFilter === "ALL" || t.status === statusFilter;
-            return matchSearch && matchStatus;
+
+            const isDelegated = Boolean(t.delegatedToEmployeeId);
+            const matchDelegation =
+                delegationFilter === "ALL" ||
+                (delegationFilter === "DELEGATED" && isDelegated) ||
+                (delegationFilter === "UNDELEGATED" && !isDelegated);
+
+            return matchSearch && matchStatus && matchDelegation;
         });
-    }, [tickets, search, statusFilter]);
+    }, [tickets, search, statusFilter, delegationFilter]);
 
     const { currentPage, pageSize, setPage, setPageSize, resetPage, getSliceIndices } = useTablePagination({
         storageKey: "ga_tickets",
@@ -132,112 +244,74 @@ function GATicketsContent() {
         return filteredTickets.slice(start, end);
     }, [filteredTickets, getSliceIndices]);
 
-    const executeActionSubmit = async () => {
-        if (!selectedTicket) return;
-        setSubmitting(true);
-        try {
-            const res = await fetch("/api/ga/tickets", {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    id: selectedTicket.id,
-                    status: newStatus,
-                    gaResponse: gaResponse.trim(),
-                }),
-            });
-
-            if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Status tiket belum berhasil diperbarui."));
-            }
-
-            toast("Tindak lanjut tiket berhasil disimpan.", "success");
-            setSelectedTicket(null);
-            await fetchTickets();
-        } catch (error) {
-            reportClientError("GATicketsPage", "Gagal memperbarui status tiket GA", error, {
-                ticketId: selectedTicket.id,
-                status: newStatus,
-            });
-            toast(
-                getFriendlyClientErrorMessage(
-                    error,
-                    "Status tiket belum tersimpan. Periksa koneksi lalu coba lagi."
-                ),
-                "error"
-            );
-        } finally {
-            setSubmitting(false);
-        }
-    };
-
-    const handleActionSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!selectedTicket || submitting) return;
-        if (!gaResponse.trim()) {
-            toast("Isi tanggapan atau catatan GA terlebih dahulu.", "warning");
-            return;
-        }
-
-        const targetStatusLabel = getTicketStatusLabel(newStatus);
-        confirm({
-            title: newStatus === "REJECTED" ? "Tolak tiket ini?" : "Simpan tindak lanjut tiket?",
-            message: `Status tiket ${selectedTicket.ticketCode} ("${selectedTicket.title}") akan diubah menjadi ${targetStatusLabel} beserta tanggapan yang Anda tulis.`,
-            confirmLabel: newStatus === "REJECTED" ? "Tolak Tiket" : "Simpan Tindak Lanjut",
-            cancelLabel: "Batal",
-            variant: newStatus === "REJECTED" ? "danger" : "info",
-            onConfirm: executeActionSubmit,
-        });
-    };
-
-    const renderStatusBadge = (status: TicketStatus) => {
-        const meta = getTicketStatusMeta(status);
-        const icon =
-            status === "PENDING" ? <Clock className="w-3 h-3" /> :
-            status === "IN_PROGRESS" ? <Loader2 className="w-3 h-3 animate-spin" /> :
-            status === "REJECTED" ? <XCircle className="w-3 h-3" /> :
-            <CheckCircle className="w-3 h-3" />;
-
-        return (
-            <span
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 whitespace-nowrap"
-                style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
-            >
-                {icon}
-                {meta.label}
-            </span>
-        );
-    };
-
     const resetFilters = () => {
         setSearch("");
         setStatusFilter("ALL");
+        setDelegationFilter("ALL");
         resetToFirstPage();
     };
 
-    const hasActiveFilters = Boolean(search.trim() || statusFilter !== "ALL");
-
-    const getResponseBoxStyle = (status: TicketStatus) => {
-        if (status === "REJECTED") {
-            return "bg-[var(--destructive-bg)] text-[var(--destructive-text)] border-[var(--destructive-border)]";
-        }
-        if (status === "IN_PROGRESS" || status === "PENDING") {
-            return "bg-[var(--info-bg)] text-[var(--info)] border-[var(--info-border)]";
-        }
-        return "bg-[var(--success-bg)] text-[var(--success)] border-[var(--success-border)]";
-    };
+    const hasActiveFilters = Boolean(
+        search.trim() || statusFilter !== "ALL" || delegationFilter !== "ALL"
+    );
 
     return (
         <div className="space-y-6 animate-[fadeIn_0.5s_ease]">
             {/* Header */}
-            <div>
-                <h1 className="text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                    <Ticket className="w-6 h-6 text-[var(--accent-foreground)]" />
-                    Tiket & Permintaan Aset
-                </h1>
-                <p className="text-sm text-[var(--text-secondary)] mt-1">
-                    Tinjau permintaan perangkat baru dan laporan kerusakan aset dari karyawan.
-                </p>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <h1 className="text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
+                        <Ticket className="w-6 h-6 text-[var(--accent-foreground)]" />
+                        Tiket & Delegasi Aset GA
+                    </h1>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">
+                        Tinjau tiket karyawan, buat tugas internal aset/SIM, selesaikan langsung, atau delegasikan ke karyawan yang tepat.
+                    </p>
+                </div>
+
+                {canMutate && (
+                    <button
+                        type="button"
+                        onClick={handleOpenCreate}
+                        className="btn btn-primary shrink-0 inline-flex items-center gap-2"
+                    >
+                        <Plus className="w-4 h-4" />
+                        Buat Tiket / Tugas
+                    </button>
+                )}
             </div>
+
+            {/* Ringkasan Cepat */}
+            {!loading && !loadError && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="card p-3.5">
+                        <p className="text-[11px] font-semibold text-[var(--text-muted)] uppercase">Total Tiket</p>
+                        <p className="text-xl font-extrabold text-[var(--text-primary)] mt-1">
+                            {summary.total.toLocaleString("id-ID")}
+                        </p>
+                    </div>
+                    <div className="card p-3.5">
+                        <p className="text-[11px] font-semibold text-[var(--warning)] uppercase">Menunggu Tinjauan</p>
+                        <p className="text-xl font-extrabold text-[var(--warning)] mt-1">
+                            {summary.pending.toLocaleString("id-ID")}
+                        </p>
+                    </div>
+                    <div className="card p-3.5">
+                        <p className="text-[11px] font-semibold text-[var(--info)] uppercase flex items-center gap-1">
+                            <UserCheck className="w-3.5 h-3.5" /> Delegasi Berjalan
+                        </p>
+                        <p className="text-xl font-extrabold text-[var(--info)] mt-1">
+                            {summary.delegatedActive.toLocaleString("id-ID")}
+                        </p>
+                    </div>
+                    <div className="card p-3.5">
+                        <p className="text-[11px] font-semibold text-[var(--success)] uppercase">Selesai</p>
+                        <p className="text-xl font-extrabold text-[var(--success)] mt-1">
+                            {summary.resolved.toLocaleString("id-ID")}
+                        </p>
+                    </div>
+                </div>
+            )}
 
             {loadError && (
                 <div
@@ -260,24 +334,30 @@ function GATicketsContent() {
 
             {/* Bar Filter */}
             <div className="card p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row gap-3">
+                <div className="flex flex-col lg:flex-row gap-3">
                     <div className="relative flex-1">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
                         <input
                             type="text"
-                            placeholder="Cari kode tiket, judul, aset, atau nama pelapor..."
+                            placeholder="Cari kode tiket, judul, aset, nomor SIM, pelapor, atau penerima delegasi..."
                             className="form-input pl-10 w-full"
                             value={search}
-                            onChange={(e) => { setSearch(e.target.value); resetToFirstPage(); }}
+                            onChange={(e) => {
+                                setSearch(e.target.value);
+                                resetToFirstPage();
+                            }}
                         />
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
-                        {TICKET_FILTER_ORDER.map(status => (
+                        {TICKET_FILTER_ORDER.map((status) => (
                             <button
                                 key={status}
                                 type="button"
                                 aria-pressed={statusFilter === status}
-                                onClick={() => { setStatusFilter(status); resetToFirstPage(); }}
+                                onClick={() => {
+                                    setStatusFilter(status);
+                                    resetToFirstPage();
+                                }}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                                     statusFilter === status
                                         ? "bg-[var(--primary)] text-white shadow-sm"
@@ -290,8 +370,36 @@ function GATicketsContent() {
                     </div>
                 </div>
 
-                {hasActiveFilters && (
-                    <div className="flex justify-end pt-2 border-t border-[var(--border)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-medium text-[var(--text-muted)] mr-1">Penugasan:</span>
+                        {(
+                            [
+                                { key: "ALL", label: "Semua" },
+                                { key: "DELEGATED", label: "Sudah Didelegasikan" },
+                                { key: "UNDELEGATED", label: "Belum Didelegasikan" },
+                            ] as const
+                        ).map((item) => (
+                            <button
+                                key={item.key}
+                                type="button"
+                                aria-pressed={delegationFilter === item.key}
+                                onClick={() => {
+                                    setDelegationFilter(item.key);
+                                    resetToFirstPage();
+                                }}
+                                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                                    delegationFilter === item.key
+                                        ? "bg-[color-mix(in_srgb,var(--primary)_14%,transparent)] text-[var(--primary)] border border-[var(--primary)]"
+                                        : "bg-[var(--secondary)] text-[var(--text-secondary)] hover:bg-[var(--muted)] border border-transparent"
+                                }`}
+                            >
+                                {item.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {hasActiveFilters && (
                         <button
                             type="button"
                             onClick={resetFilters}
@@ -300,8 +408,8 @@ function GATicketsContent() {
                             <RotateCcw className="w-3.5 h-3.5" />
                             Atur Ulang Filter
                         </button>
-                    </div>
-                )}
+                    )}
+                </div>
             </div>
 
             {/* Daftar Tiket */}
@@ -323,92 +431,24 @@ function GATicketsContent() {
                     </p>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
                         {hasActiveFilters
-                            ? "Ubah kata kunci pencarian atau pilih status lain untuk melihat tiket lainnya."
-                            : "Permintaan aset baru atau laporan kerusakan dari karyawan akan muncul di sini."}
+                            ? "Ubah kata kunci pencarian atau pilih filter lain untuk melihat tiket lainnya."
+                            : "Permintaan aset baru, laporan kerusakan karyawan, atau tiket internal GA akan muncul di sini."}
                     </p>
                 </div>
             ) : (
                 <div className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {paginatedTickets.map(ticket => {
-                            const typeMeta = getTicketTypeMeta(ticket.type);
-                            return (
-                                <div key={ticket.id} className="card p-5 space-y-4 hover:shadow-md transition-shadow group flex flex-col">
-                                    {/* Header Kartu */}
-                                    <div className="flex justify-between items-start gap-2">
-                                        <div className="space-y-1 min-w-0">
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-xs font-mono text-[var(--text-muted)] bg-[var(--secondary)] px-1.5 py-0.5 rounded">
-                                                    {ticket.ticketCode}
-                                                </span>
-                                            </div>
-                                            <h3 className="font-bold text-[var(--text-primary)] text-sm">{ticket.title}</h3>
-                                        </div>
-                                        {renderStatusBadge(ticket.status)}
-                                    </div>
-
-                                    {/* Info Pelapor & Jenis Tiket */}
-                                    <div className="flex items-center gap-3 py-2 border-y border-[var(--border)]">
-                                        <div className="w-8 h-8 rounded-full bg-[var(--primary)] flex items-center justify-center text-white text-xs font-bold shrink-0">
-                                            {ticket.employee.name.charAt(0)}
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-xs font-bold text-[var(--text-primary)] truncate">{ticket.employee.name}</p>
-                                            <p className="text-[11px] text-[var(--text-muted)]">{ticket.employee.employeeId}</p>
-                                        </div>
-                                        <div className="shrink-0 text-right">
-                                            <span
-                                                className="text-[10px] font-semibold px-2 py-1 rounded-full inline-flex items-center gap-1 border whitespace-nowrap"
-                                                style={{ color: typeMeta.color, backgroundColor: typeMeta.bg, borderColor: typeMeta.border }}
-                                            >
-                                                {ticket.type === "NEW_REQUEST" ? <Package className="w-3 h-3" /> : <Monitor className="w-3 h-3" />}
-                                                {typeMeta.label}
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {/* Aset Terkait */}
-                                    {ticket.asset && (
-                                        <div className="p-2.5 bg-[var(--secondary)] rounded-lg text-xs border border-[var(--border)]">
-                                            <span className="font-semibold text-[var(--text-primary)]">Aset:</span> {ticket.asset.name}{" "}
-                                            <span className="text-[var(--text-muted)] font-mono">({ticket.asset.assetCode})</span>
-                                        </div>
-                                    )}
-
-                                    {/* Deskripsi */}
-                                    <p className="text-xs text-[var(--text-secondary)] line-clamp-3 flex-1">
-                                        {ticket.description}
-                                    </p>
-
-                                    {/* Tanggapan GA */}
-                                    {ticket.gaResponse && (
-                                        <div className={`text-[11px] border p-2.5 rounded-lg mt-auto ${getResponseBoxStyle(ticket.status)}`}>
-                                            <p className="line-clamp-2">
-                                                <span className="font-bold">Tanggapan GA:</span> {ticket.gaResponse}
-                                            </p>
-                                        </div>
-                                    )}
-
-                                    {/* Tombol Tindak Lanjut */}
-                                    <div className="pt-3 border-t border-[var(--border)] mt-auto flex justify-between items-center gap-2">
-                                        <span className="text-[11px] text-[var(--text-muted)]">
-                                            {formatDisplayDateTime(ticket.createdAt)}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setSelectedTicket(ticket);
-                                                setNewStatus(ticket.status === "PENDING" ? "IN_PROGRESS" : ticket.status);
-                                                setGaResponse(ticket.gaResponse || "");
-                                            }}
-                                            className="btn btn-primary btn-sm text-xs px-3"
-                                        >
-                                            Tindak Lanjut <ArrowRight className="w-3 h-3 ml-1" />
-                                        </button>
-                                    </div>
-                                </div>
-                            );
-                        })}
+                        {paginatedTickets.map((ticket) => (
+                            <GaTicketCard
+                                key={ticket.id}
+                                ticket={ticket}
+                                canMutate={canMutate}
+                                onOpenAction={setActionTicket}
+                                onOpenDelegate={handleOpenDelegate}
+                                onOpenExtend={setExtendTicket}
+                                onDelete={handleDeleteTicket}
+                            />
+                        ))}
                     </div>
 
                     <div className="card overflow-hidden">
@@ -426,98 +466,40 @@ function GATicketsContent() {
                 </div>
             )}
 
-            {/* Modal Tindak Lanjut */}
-            {selectedTicket && (
-                <AccessibleModal
-                    ariaLabel={`Tindak lanjut tiket ${selectedTicket.title}`}
-                    onClose={() => {
-                        if (!submitting && !hasTopDialogOpen()) setSelectedTicket(null);
-                    }}
-                    className="max-w-lg"
-                    disableClose={submitting}
-                >
-                    <div className="modal-header">
-                        <h2 className="modal-title flex items-center gap-2">
-                            <MessageSquare className="w-5 h-5 text-[var(--accent-foreground)]" /> Tindak Lanjut Tiket
-                        </h2>
-                        <button
-                            type="button"
-                            className="modal-close"
-                            onClick={() => !submitting && !hasTopDialogOpen() && setSelectedTicket(null)}
-                            disabled={submitting}
-                            aria-label="Tutup jendela tindak lanjut tiket"
-                        >
-                            <X className="w-5 h-5" />
-                        </button>
-                    </div>
-                    <div className="p-4 bg-[var(--secondary)] border-b border-[var(--border)] mb-4 space-y-1.5 rounded-lg">
-                        <p className="text-sm font-bold text-[var(--text-primary)]">
-                            {selectedTicket.ticketCode} - {selectedTicket.title}
-                        </p>
-                        <p className="text-xs text-[var(--text-muted)]">
-                            Pelapor: <strong className="text-[var(--text-primary)]">{selectedTicket.employee.name}</strong> ({selectedTicket.employee.employeeId})
-                        </p>
-                        <p className="text-xs text-[var(--text-secondary)] italic">{selectedTicket.description}</p>
-                    </div>
+            {/* Modals */}
+            {showCreateModal && (
+                <CreateGaTicketModal
+                    recipients={recipients}
+                    loadingRecipients={loadingRecipients}
+                    onClose={() => setShowCreateModal(false)}
+                    onSuccess={fetchTickets}
+                />
+            )}
 
-                    <form onSubmit={handleActionSubmit} className="space-y-4">
-                        <div className="form-group">
-                            <label htmlFor="ticket-status-select" className="form-label">Ubah Status Tiket</label>
-                            <select
-                                id="ticket-status-select"
-                                className="form-select"
-                                value={newStatus}
-                                onChange={(e) => setNewStatus(e.target.value as TicketStatus)}
-                                required
-                            >
-                                {TICKET_STATUS_LIST.map(st => (
-                                    <option key={st} value={st}>
-                                        {TICKET_STATUS_META[st].label} ({TICKET_STATUS_META[st].optionDescription})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
+            {delegateTicket && (
+                <DelegateTicketModal
+                    ticket={delegateTicket}
+                    recipients={recipients}
+                    loadingRecipients={loadingRecipients}
+                    onClose={() => setDelegateTicket(null)}
+                    onSuccess={fetchTickets}
+                />
+            )}
 
-                        <div className="form-group">
-                            <label htmlFor="ticket-ga-response" className="form-label">Tanggapan / Catatan GA</label>
-                            <textarea
-                                id="ticket-ga-response"
-                                className="form-textarea"
-                                rows={4}
-                                maxLength={2000}
-                                placeholder="Tuliskan informasi tindak lanjut atau arahan untuk pelapor..."
-                                value={gaResponse}
-                                onChange={(e) => setGaResponse(e.target.value)}
-                                required
-                            />
-                        </div>
+            {actionTicket && (
+                <TicketActionModal
+                    ticket={actionTicket}
+                    onClose={() => setActionTicket(null)}
+                    onSuccess={fetchTickets}
+                />
+            )}
 
-                        <div className="modal-footer">
-                            <button
-                                type="button"
-                                className="btn btn-secondary"
-                                onClick={() => setSelectedTicket(null)}
-                                disabled={submitting}
-                            >
-                                Batal
-                            </button>
-                            <button
-                                type="submit"
-                                className="btn btn-primary inline-flex items-center gap-2"
-                                disabled={submitting}
-                            >
-                                {submitting ? (
-                                    <>
-                                        <Loader2 className="w-4 h-4 animate-spin" />
-                                        Menyimpan...
-                                    </>
-                                ) : (
-                                    "Simpan Tindak Lanjut"
-                                )}
-                            </button>
-                        </div>
-                    </form>
-                </AccessibleModal>
+            {extendTicket && (
+                <ExtendDeadlineModal
+                    ticket={extendTicket}
+                    onClose={() => setExtendTicket(null)}
+                    onSuccess={fetchTickets}
+                />
             )}
         </div>
     );
@@ -525,7 +507,13 @@ function GATicketsContent() {
 
 export default function GATicketsPage() {
     return (
-        <Suspense fallback={<div className="py-12 text-center text-sm text-[var(--text-secondary)]">Memuat halaman tiket aset...</div>}>
+        <Suspense
+            fallback={
+                <div className="py-12 text-center text-sm text-[var(--text-secondary)]">
+                    Memuat halaman tiket aset...
+                </div>
+            }
+        >
             <GATicketsContent />
         </Suspense>
     );

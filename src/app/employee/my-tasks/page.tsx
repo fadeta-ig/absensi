@@ -37,6 +37,7 @@ interface MyTask {
     id: string;
     appointmentId: string | null;
     sourceType?: string;
+    sourceId?: string | null;
     title: string;
     detail: string | null;
     isCancelled: boolean;
@@ -204,9 +205,10 @@ export default function EmployeeMyTasksPage() {
                     {tasks.map((task) => {
                         const mine = myEmployeeId ? task.assignees.find((a) => a.employeeId === myEmployeeId && a.status !== "DIBATALKAN") ?? null : null;
                         const isOperational = task.sourceType === "OPERASIONAL";
+                        const isAssetTicket = task.sourceType === "ASSET_TICKET";
                         // Pengerjaan task meeting dibuka setelah meeting selesai
-                        // (stored COMPLETED); task Operasional langsung berjalan.
-                        const meetingFinished = isOperational || task.appointment?.status === "COMPLETED";
+                        // (stored COMPLETED); task non-meeting (Operasional, Tiket Aset GA) langsung berjalan.
+                        const meetingFinished = !task.appointmentId || task.appointment?.status === "COMPLETED";
                         const canSubmit = !task.isCancelled && meetingFinished && mine && (mine.status === "OPEN" || mine.status === "BELUM_DIKERJAKAN");
                         const pendingCount = (task.submissions ?? []).filter((s) => s.verdict === "PENDING").length;
                         return (
@@ -238,6 +240,20 @@ export default function EmployeeMyTasksPage() {
                                         <dd className="text-[var(--text-secondary)]">
                                             {isOperational ? (
                                                 <><span className="font-semibold">Operasional</span> · Tugas di luar meeting</>
+                                            ) : isAssetTicket ? (
+                                                <>
+                                                    <span className="font-semibold">Tiket Aset GA</span> ·{" "}
+                                                    <Link
+                                                        href={
+                                                            task.sourceId
+                                                                ? `/employee/asset-tasks?ticketId=${encodeURIComponent(task.sourceId)}`
+                                                                : "/employee/asset-tasks"
+                                                        }
+                                                        className="text-[var(--primary)] font-semibold hover:underline"
+                                                    >
+                                                        Buka Penanganan Aset
+                                                    </Link>
+                                                </>
                                             ) : task.appointment ? (
                                                 <>
                                                     <span className="font-semibold">E-Meeting</span> ·{" "}
@@ -304,10 +320,10 @@ export default function EmployeeMyTasksPage() {
                                         <Link
                                             href={`/employee/my-tasks/${task.id}`}
                                             className="btn btn-primary btn-sm min-h-10 flex-1"
-                                            aria-label={`Kumpulkan hasil ${task.title}`}
+                                            aria-label={`${isAssetTicket ? "Selesaikan" : "Kumpulkan hasil"} ${task.title}`}
                                         >
-                                            <UploadCloud className="w-3.5 h-3.5" />
-                                            Kumpulkan Hasil
+                                            {isAssetTicket ? <CheckCircle2 className="w-3.5 h-3.5" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                                            {isAssetTicket ? "Selesaikan Tugas" : "Kumpulkan Hasil"}
                                         </Link>
                                     ) : (
                                         <Link
