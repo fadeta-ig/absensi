@@ -21,33 +21,46 @@ import {
     type MeetingTaskDto,
 } from "@/lib/services/meetingTaskService";
 import { getOperationalTaskDtoById, OPERATIONAL_TASK_SOURCE } from "@/lib/services/operationalTaskService";
+import { getSanitizedAssetTicketContextForTask } from "@/lib/services/assetTickets/queries";
+import { ASSET_TICKET_TASK_SOURCE, type WorkTaskAssetTicketContext } from "@/lib/services/assetTickets/types";
 
 export { MeetingTaskError as WorkTaskError };
-export type WorkTaskDto = MeetingTaskDto & { sourceType: string; sourceId: string };
+export type WorkTaskDto = MeetingTaskDto & {
+    sourceType: string;
+    sourceId: string;
+    assetTicket?: WorkTaskAssetTicketContext | null;
+};
 
 export const WORK_TASK_SOURCE_APPOINTMENTS = "APPOINTMENTS" as const;
 export const WORK_TASK_SOURCE_OPERATIONAL = OPERATIONAL_TASK_SOURCE;
+export const WORK_TASK_SOURCE_ASSET_TICKET = ASSET_TICKET_TASK_SOURCE;
 
 /** Label sumber untuk UI. Sumber baru ditambahkan di sini lewat adapternya. */
 export const WORK_TASK_SOURCE_LABELS: Record<string, string> = {
     APPOINTMENTS: "E-Meeting",
     OPERASIONAL: "Operasional",
+    ASSET_TICKET: "Tiket Aset GA",
 };
 
 export function getWorkTaskSourceLabel(sourceType: string | null | undefined): string {
     return WORK_TASK_SOURCE_LABELS[sourceType ?? ""] ?? "Task";
 }
 
-function withSource(dto: MeetingTaskDto, viewerEmployeeId?: string | null): WorkTaskDto {
+function withSource(
+    dto: MeetingTaskDto,
+    viewerEmployeeId?: string | null,
+    assetTicket?: WorkTaskAssetTicketContext | null
+): WorkTaskDto {
     // Definisi Tugas Saya: yang tampil adalah milik employee yang login.
     // Pada task multi-penerima, penerima hanya melihat submission miliknya;
     // pemberi tugas (untuk verifikasi) dan WIG002 melihat seluruhnya.
-    const seesAllSubmissions = !viewerEmployeeId || dto.assigner.employeeId === viewerEmployeeId;
+    const seesAllSubmissions = !viewerEmployeeId || (Boolean(dto.assigner?.employeeId) && dto.assigner.employeeId === viewerEmployeeId);
     return {
         ...dto,
         submissions: seesAllSubmissions ? dto.submissions : dto.submissions.filter((s) => s.employeeId === viewerEmployeeId),
         sourceType: dto.sourceType ?? WORK_TASK_SOURCE_APPOINTMENTS,
-        sourceId: dto.sourceId ?? dto.appointmentId,
+        sourceId: dto.sourceId ?? dto.appointmentId ?? dto.id,
+        ...(assetTicket !== undefined ? { assetTicket } : {}),
     };
 }
 
@@ -91,17 +104,25 @@ export async function getWorkTaskById(session: SessionPayload, taskId: string): 
     if (!row) throw new MeetingTaskError("Task tidak ditemukan.", 404);
 
     const sourceType = row.sourceType ?? WORK_TASK_SOURCE_APPOINTMENTS;
-    if (sourceType !== WORK_TASK_SOURCE_APPOINTMENTS && sourceType !== WORK_TASK_SOURCE_OPERATIONAL) {
+    if (
+        sourceType !== WORK_TASK_SOURCE_APPOINTMENTS &&
+        sourceType !== WORK_TASK_SOURCE_OPERATIONAL &&
+        sourceType !== WORK_TASK_SOURCE_ASSET_TICKET
+    ) {
         throw new MeetingTaskError("Sumber task ini belum didukung.", 400);
     }
-    const isAssigner = Boolean(session.employeeId) && row.assignerEmployeeId === session.employeeId;
+    const isAssigner = Boolean(session.employeeId) && Boolean(row.assignerEmployeeId) && row.assignerEmployeeId === session.employeeId;
     const isAssignee = Boolean(session.employeeId) && row.assignees.some((a) => a.employeeId === session.employeeId);
     if (!isAssigner && !isAssignee && !(await isPrivileged(session))) {
         throw new MeetingTaskError("Tugas ini bukan milik Anda.", 403);
     }
     let task: MeetingTaskDto | null;
-    if (sourceType === WORK_TASK_SOURCE_OPERATIONAL) {
+    let assetTicketContext: WorkTaskAssetTicketContext | null | undefined = undefined;
+    if (sourceType === WORK_TASK_SOURCE_OPERATIONAL || sourceType === WORK_TASK_SOURCE_ASSET_TICKET) {
         task = await getOperationalTaskDtoById(taskId);
+        if (sourceType === WORK_TASK_SOURCE_ASSET_TICKET) {
+            assetTicketContext = await getSanitizedAssetTicketContextForTask(row.sourceId);
+        }
     } else {
         if (!row.appointmentId) throw new MeetingTaskError("Task tidak ditemukan.", 404);
         const tasks = await getTasksForMeeting(session, row.appointmentId);
@@ -111,7 +132,7 @@ export async function getWorkTaskById(session: SessionPayload, taskId: string): 
     // Penerima multi-penerima hanya melihat submission miliknya sendiri,
     // kecuali ia juga pemberi tugas atau WIG002.
     const viewer = isAssigner || (await isPrivileged(session)) ? null : session.employeeId;
-    return withSource(task, viewer);
+    return withSource(task, viewer, assetTicketContext);
 }
 
 /** Pantau Tugas: agregasi monitoring per sumber (tahap ini Appointments). */

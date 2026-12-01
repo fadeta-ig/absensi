@@ -5,7 +5,8 @@ import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorRespon
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
-import { canManageGa, canManageHr, canReadAssets } from "@/lib/permissions";
+import { canManageGa, canManageHr } from "@/lib/permissions";
+import { canAccessAssetRecord, canReadGaAssets } from "@/lib/services/assetService";
 
 const BAST_STORAGE_ROOT = path.resolve(process.cwd(), "storage", "bast-documents");
 
@@ -30,33 +31,35 @@ function bastServeHeaders(doc: { mimeType: string | null; fileName: string | nul
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    // Only GA or HR can delete BAST
     if (!canManageGa(session) && !canManageHr(session)) return forbiddenResponse();
 
     try {
         const id = (await params).id;
-        
+
         const bastDoc = await prisma.assetBastDocument.findUnique({
-            where: { id }
+            where: { id },
+            include: { history: { select: { asset: { select: { status: true, holderType: true } } } } },
         });
 
         if (!bastDoc) {
-            return NextResponse.json({ error: "Dokumen BAST tidak ditemukan" }, { status: 404 });
+            return NextResponse.json({ error: "Dokumen BAST tidak ditemukan." }, { status: 404 });
         }
 
-        // Hapus record dari DB
+        const relatedAsset = (bastDoc as { history?: { asset?: { status?: string | null; holderType?: string | null } | null } | null }).history?.asset;
+        if (relatedAsset && !canAccessAssetRecord(session, relatedAsset)) {
+            return forbiddenResponse();
+        }
+
         await prisma.assetBastDocument.delete({
-            where: { id }
+            where: { id },
         });
 
         logger.info("BAST document deleted", { bastId: id, deletedBy: session.username });
 
-        // Audit log
         await logAction("DELETE_BAST", "ASSET_BAST", actorFromSession(session), id, {
             fileName: bastDoc.fileName,
-        });
+        }).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
 
-        // Hapus berkas fisik SETELAH db delete sukses (abaikan bila sudah tidak ada).
         if (bastDoc.filePath) {
             try {
                 await unlink(safeResolvedBastPath(bastDoc.filePath));
@@ -76,19 +79,24 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canReadAssets(session)) return forbiddenResponse();
+    if (!canReadGaAssets(session)) return forbiddenResponse();
 
     try {
         const id = (await params).id;
         const doc = await prisma.assetBastDocument.findUnique({
-            where: { id }
+            where: { id },
+            include: { history: { select: { asset: { select: { status: true, holderType: true } } } } },
         });
 
         if (!doc) {
-            return new NextResponse("File tidak ditemukan", { status: 404 });
+            return new NextResponse("Berkas tidak ditemukan", { status: 404 });
         }
 
-        // Dual-read: file baru di disk (filePath) diutamakan; blob lama (fileData) sebagai fallback.
+        const relatedAsset = (doc as { history?: { asset?: { status?: string | null; holderType?: string | null } | null } | null }).history?.asset;
+        if (relatedAsset && !canAccessAssetRecord(session, relatedAsset)) {
+            return forbiddenResponse();
+        }
+
         if (doc.filePath) {
             try {
                 const fileBuffer = await readFile(safeResolvedBastPath(doc.filePath));
@@ -102,12 +110,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                         throw err;
                     }
                 }
-                // ENOENT / path tidak valid → lanjut ke fallback blob lama bila ada.
             }
         }
 
         if (!doc.fileData || doc.fileData.length === 0) {
-            return new NextResponse("File tidak ditemukan", { status: 404 });
+            return new NextResponse("Berkas tidak ditemukan", { status: 404 });
         }
 
         return new NextResponse(doc.fileData, {

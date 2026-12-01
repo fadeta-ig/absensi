@@ -5,7 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import {
     Home, Camera, ClipboardList, FileText, CalendarOff,
     Newspaper, NotebookPen, MapPinned, Clock4, Users, Monitor, User,
-    CalendarCheck, CalendarClock, CalendarDays, Wrench, Eye, SlidersHorizontal, MessageSquareHeart,
+    CalendarCheck, CalendarClock, CalendarDays, Wrench, Eye, SlidersHorizontal, MessageSquareHeart, Ticket,
 } from "lucide-react";
 import AppShell, { AppShellLoading, AppShellUser, NavItem } from "@/components/layout/AppShell";
 import PasskeyPrompt from "@/components/PasskeyPrompt";
@@ -39,6 +39,7 @@ const navItems: NavItem[] = [
     { href: "/employee/leave", icon: CalendarOff, label: "Cuti" },
     { href: "/employee/documents", icon: FileText, label: "Dokumen" },
     { href: "/employee/assets", icon: Monitor, label: "Aset Saya" },
+    { href: "/employee/asset-tasks", icon: Ticket, label: "Penanganan Aset" },
     { href: "/employee/equipment", icon: Wrench, label: "Inspeksi Alat" },
     { href: "/employee/equipment/settings", icon: SlidersHorizontal, label: "Pengaturan Alat" },
     { href: "/employee/news", icon: Newspaper, label: "Berita" },
@@ -113,6 +114,8 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     const [equipmentVisible, setEquipmentVisible] = useState(false);
     const [equipmentSettingsVisible, setEquipmentSettingsVisible] = useState(false);
     const [monitorVisible, setMonitorVisible] = useState(false);
+    const [assetTasksVisible, setAssetTasksVisible] = useState(false);
+    const [assetTasksOpenCount, setAssetTasksOpenCount] = useState(0);
     const fetchedRef = useRef(false);
 
     const checkAuth = useCallback(async () => {
@@ -191,6 +194,26 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         };
     }, [user]);
 
+    // Penanganan Aset tampil otomatis bila karyawan pernah/sedang didelegasikan tiket aset oleh WIG002.
+    useEffect(() => {
+        if (!user) return;
+        let cancelled = false;
+        fetch("/api/employee/asset-tasks/capabilities", { credentials: "same-origin" })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((json: unknown) => {
+                if (cancelled || !json || typeof json !== "object") return;
+                const data = (json as { data?: { hasAccess?: boolean; openCount?: number } }).data;
+                if (data?.hasAccess === true) {
+                    setAssetTasksVisible(true);
+                    setAssetTasksOpenCount(typeof data.openCount === "number" ? data.openCount : 0);
+                }
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [user, pathname]);
+
     useEffect(() => subscribeAuthChanged((event) => {
         if (event.reason === "logout") {
             clearAllEmployeeDrafts();
@@ -238,12 +261,19 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         <AppShell
             user={user}
             navItems={
-                navItems.filter(
-                    (i) =>
-                        (i.href !== "/employee/equipment" || equipmentVisible) &&
-                        (i.href !== "/employee/equipment/settings" || equipmentSettingsVisible) &&
-                        (i.href !== "/employee/my-tasks/monitoring" || monitorVisible)
-                )
+                navItems
+                    .filter(
+                        (i) =>
+                            (i.href !== "/employee/asset-tasks" || assetTasksVisible) &&
+                            (i.href !== "/employee/equipment" || equipmentVisible) &&
+                            (i.href !== "/employee/equipment/settings" || equipmentSettingsVisible) &&
+                            (i.href !== "/employee/my-tasks/monitoring" || monitorVisible)
+                    )
+                    .map((i) =>
+                        i.href === "/employee/asset-tasks" && assetTasksOpenCount > 0
+                            ? { ...i, badge: assetTasksOpenCount }
+                            : i
+                    )
             }
             mobileTitle="WITS"
             storageKey="employee-sidebar-collapsed"
@@ -269,7 +299,7 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
             }
         >
             <EmployeeDraftProvider userId={user.userId ?? user.employeeId} employeeId={user.employeeId}>
-                <div className={`w-full min-w-0 mx-auto ${pathname.startsWith("/employee/green-meeting") || pathname.startsWith("/employee/monitoring") || pathname.startsWith("/employee/attendance-history") || pathname.startsWith("/employee/appointments") || pathname.startsWith("/employee/equipment/settings") || pathname.startsWith("/employee/greeting-settings") ? "max-w-4xl" : "max-w-md"}`}>
+                <div className={`w-full min-w-0 mx-auto ${pathname.startsWith("/employee/green-meeting") || pathname.startsWith("/employee/monitoring") || pathname.startsWith("/employee/attendance-history") || pathname.startsWith("/employee/appointments") || pathname.startsWith("/employee/equipment/settings") || pathname.startsWith("/employee/greeting-settings") || pathname.startsWith("/employee/asset-tasks") ? "max-w-4xl" : "max-w-md"}`}>
                     {children}
                 </div>
             </EmployeeDraftProvider>

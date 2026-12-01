@@ -1,32 +1,81 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { forbiddenResponse, requireAuth, unauthorizedResponse, serverErrorResponse, validateBody } from "@/lib/middleware/apiGuard";
-import { actorFromSession, logAction } from "@/lib/services/auditService";
-import { z } from "zod";
+import {
+    forbiddenResponse,
+    requireAuth,
+    serverErrorResponse,
+    unauthorizedResponse,
+    validateBody,
+} from "@/lib/middleware/apiGuard";
+import { canManageGa, canManageHr } from "@/lib/permissions";
+import { isGaOperator } from "@/lib/services/assets/access";
+import {
+    AssetTicketError,
+    countPendingTicketsForGa,
+    createInternalGaTicket,
+    gaCreateInternalTicketSchema,
+    gaUpdateTicketSchema,
+    listTicketsForGa,
+    notifyEmployeeDelegated,
+    notifyEmployeeDelegationCancelled,
+    notifyRequesterStatusUpdated,
+    updateTicketByGa,
+} from "@/lib/services/assetTicketService";
 
-const ticketUpdateSchema = z.object({
-    id: z.string(),
-    status: z.enum(["PENDING", "IN_PROGRESS", "APPROVED", "REJECTED", "RESOLVED"]),
-    gaResponse: z.string().optional(),
-});
-
-export async function GET() {
+export async function GET(request: NextRequest) {
     try {
         const session = await requireAuth();
         if (!session) return unauthorizedResponse();
-        if (session.role !== "ga" && session.role !== "hr") return forbiddenResponse();
+        if (!canManageGa(session) && !canManageHr(session)) return forbiddenResponse();
 
-        const tickets = await prisma.assetTicket.findMany({
-            orderBy: [{ status: "asc" }, { createdAt: "desc" }],
-            include: {
-                employee: { select: { name: true, employeeId: true } },
-                asset: { select: { name: true, assetCode: true, serialNumber: true } }
-            }
+        const countPendingOnly = request.nextUrl.searchParams.get("countPendingOnly") === "1";
+        if (countPendingOnly) {
+            const pendingCount = await countPendingTicketsForGa();
+            return NextResponse.json(
+                { pendingCount },
+                { headers: { "Cache-Control": "private, no-store" } }
+            );
+        }
+
+        const tickets = await listTicketsForGa();
+        return NextResponse.json(tickets, {
+            headers: { "Cache-Control": "private, no-store" },
         });
-
-        return NextResponse.json(tickets);
     } catch (err) {
+        if (err instanceof AssetTicketError) {
+            return NextResponse.json({ error: err.message }, { status: err.statusCode });
+        }
         return serverErrorResponse("GATicketGET", err);
+    }
+}
+
+export async function POST(request: NextRequest) {
+    try {
+        const session = await requireAuth();
+        if (!session) return unauthorizedResponse();
+        if (!isGaOperator(session)) return forbiddenResponse();
+
+        const result = await validateBody(request, gaCreateInternalTicketSchema);
+        if ("error" in result) return result.error;
+
+        const created = await createInternalGaTicket(session, result.data);
+
+        if (created.delegatedToEmployeeId && created.delegatedTaskId && created.dueDateLabel) {
+            void notifyEmployeeDelegated({
+                assigneeEmployeeId: created.delegatedToEmployeeId,
+                ticketId: created.ticket.id,
+                ticketCode: created.ticket.ticketCode,
+                title: created.ticket.title,
+                taskId: created.delegatedTaskId,
+                dueDateLabel: created.dueDateLabel,
+            });
+        }
+
+        return NextResponse.json(created.ticket, { status: 201 });
+    } catch (err) {
+        if (err instanceof AssetTicketError) {
+            return NextResponse.json({ error: err.message }, { status: err.statusCode });
+        }
+        return serverErrorResponse("GATicketPOST", err);
     }
 }
 
@@ -34,40 +83,37 @@ export async function PUT(request: NextRequest) {
     try {
         const session = await requireAuth();
         if (!session) return unauthorizedResponse();
-        if (session.role !== "ga" && session.role !== "hr") return forbiddenResponse();
+        if (!isGaOperator(session)) return forbiddenResponse();
 
-        const result = await validateBody(request, ticketUpdateSchema);
+        const result = await validateBody(request, gaUpdateTicketSchema);
         if ("error" in result) return result.error;
 
-        const { id, status, gaResponse } = result.data;
+        const updated = await updateTicketByGa(session, result.data);
 
-        const existing = await prisma.assetTicket.findUnique({
-            where: { id },
-            select: { id: true },
-        });
-        if (!existing) {
-            return NextResponse.json({ error: "Ticket tidak ditemukan." }, { status: 404 });
+        if (updated.cancelledAssigneeEmployeeId && updated.cancelReason) {
+            void notifyEmployeeDelegationCancelled({
+                assigneeEmployeeId: updated.cancelledAssigneeEmployeeId,
+                ticketCode: updated.ticket.ticketCode,
+                title: updated.ticket.title,
+                reason: updated.cancelReason,
+            });
         }
 
-        const ticket = await prisma.assetTicket.update({
-            where: { id },
-            data: {
-                status,
-                gaResponse: gaResponse || null,
-            }
-        });
+        if (updated.ticket.employeeId) {
+            void notifyRequesterStatusUpdated({
+                ticketId: updated.ticket.id,
+                ticketCode: updated.ticket.ticketCode,
+                title: updated.ticket.title,
+                requesterEmployeeId: updated.ticket.employeeId,
+                status: updated.ticket.status,
+            });
+        }
 
-        // Audit Trail Injection
-        await logAction(
-            `UPDATE_TICKET_${status}`,
-            "ASSET_TICKET",
-            actorFromSession(session),
-            ticket.ticketCode,
-            { newStatus: status, response: gaResponse }
-        );
-
-        return NextResponse.json(ticket);
+        return NextResponse.json(updated.ticket);
     } catch (err) {
+        if (err instanceof AssetTicketError) {
+            return NextResponse.json({ error: err.message }, { status: err.statusCode });
+        }
         return serverErrorResponse("GATicketPUT", err);
     }
 }

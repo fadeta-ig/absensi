@@ -179,8 +179,8 @@ export async function isMeetingRoleManager(
 }
 
 async function assertCanAccessMeeting(session: SessionPayload, appt: { requesterEmployeeId: string | null; participants: Array<{ employeeId: string | null }> }): Promise<void> {
-    if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat mengakses task meeting.", 403);
     if (await isPrivileged(session)) return;
+    if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat mengakses task meeting.", 403);
     if (!internalParticipantIds(appt).includes(session.employeeId)) {
         throw new MeetingTaskError("Anda bukan peserta meeting ini.", 403);
     }
@@ -200,6 +200,7 @@ async function assertActiveEmployees(employeeIds: string[]): Promise<void> {
 
 export const taskInclude = {
     assigner: { select: { employeeId: true, name: true } },
+    createdBy: { select: { id: true, username: true, displayName: true } },
     appointment: { select: { id: true, title: true, startAt: true, endAt: true, status: true, room: { select: { name: true } } } },
     assignees: { include: { employee: { select: { employeeId: true, name: true } } }, orderBy: { createdAt: "asc" as const } },
     deadlineHistory: { orderBy: { sequence: "asc" as const } },
@@ -247,7 +248,12 @@ export function toTaskDto(task: TaskRow, now: Date = new Date()) {
         isCancelled: task.isCancelled,
         cancelReason: task.cancelReason,
         createdAt: task.createdAt,
-        assigner: task.assigner,
+        assigner: task.assigner ?? {
+            employeeId: "",
+            name: task.createdBy?.displayName
+                ? `${task.createdBy.displayName} (${task.createdBy.username})`
+                : (task.createdBy?.username ?? "Admin GA"),
+        },
         appointment: task.appointment,
         activeDeadline: activeDeadline
             ? { date: toWIBDateString(activeDeadline.deadlineDate), deadlineAt: activeDeadline.deadlineDate, sequence: activeDeadline.sequence }
@@ -384,8 +390,8 @@ export async function getMyMeetingTasks(
             employeeId: session.employeeId,
             // Task milik meeting yang dibatalkan disembunyikan: mutasinya sudah
             // dikunci (409) dan otomatis ikut batal saat meeting dibatalkan.
-            // Task Operasional (tanpa meeting) selalu termasuk.
-            task: { OR: [{ sourceType: "OPERASIONAL" }, { appointment: { status: { not: "CANCELLED" } } }] },
+            // Task non-meeting (Operasional, Tiket Aset GA) selalu termasuk.
+            task: { OR: [{ appointmentId: null }, { appointment: { status: { not: "CANCELLED" } } }] },
             ...(filters.status ? { status: filters.status as MeetingTaskAssigneeStatus } : {}),
         },
         include: { task: { include: taskInclude } },
@@ -452,21 +458,33 @@ export async function submitTaskWork(
     actor: { userId?: string | null; username: string }
 ): Promise<MeetingTaskDto> {
     if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat mengumpulkan hasil task.", 403);
-    if (!input.files || input.files.length === 0) throw new MeetingTaskError("Lampiran wajib minimal 1 file (dokumen atau foto).", 400);
-    if (input.files.length > TASK_SUBMISSION_MAX_FILES) {
+    const files = input.files ?? [];
+    if (files.length > TASK_SUBMISSION_MAX_FILES) {
         throw new MeetingTaskError(`Maksimal ${TASK_SUBMISSION_MAX_FILES} file per pengumpulan.`, 400);
     }
     const note = input.note?.trim() || null;
     if (note && note.length > 2000) throw new MeetingTaskError("Catatan maksimal 2000 karakter.", 400);
+    if (files.length === 0 && (!note || note.length < 5)) {
+        throw new MeetingTaskError("Lampiran wajib minimal 1 file (dokumen atau foto).", 400);
+    }
     const task = await prisma.meetingTask.findUnique({
         where: { id: taskId },
-        select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true },
+        select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, sourceId: true },
     });
-    if (!task) throw new MeetingTaskError("Task meeting tidak ditemukan.", 404);
+    if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
     if (task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
-    // Task Operasional tidak terikat jendela meeting; gate persetujuannya
-    // ditegakkan lewat status penerima (hanya OPEN/BELUM yang lolos di bawah).
-    if (task.sourceType !== "OPERASIONAL" && task.appointmentId) {
+
+    const isAssetTicket = task.sourceType === "ASSET_TICKET";
+    if (isAssetTicket) {
+        if (!note || note.length < 5) {
+            throw new MeetingTaskError("Catatan penyelesaian wajib diisi minimal 5 karakter.", 400);
+        }
+    } else if (files.length === 0) {
+        throw new MeetingTaskError("Lampiran wajib minimal 1 file (dokumen atau foto).", 400);
+    }
+
+    // Task non-meeting (Operasional & Tiket Aset GA) tidak terikat jendela meeting.
+    if (task.appointmentId) {
         await assertMeetingFinishedForTaskWork(task.appointmentId);
     }
     const row = await prisma.meetingTaskAssignee.findUnique({
@@ -475,12 +493,16 @@ export async function submitTaskWork(
     });
     if (!row) throw new MeetingTaskError("Task ini tidak ditugaskan kepada Anda.", 403);
     if (row.status !== "OPEN" && row.status !== "BELUM_DIKERJAKAN") {
-        throw new MeetingTaskError("Hasil sudah dikumpulkan dan menunggu verifikasi.", 409);
+        throw new MeetingTaskError(
+            isAssetTicket ? "Tugas tiket ini sudah diselesaikan atau ditutup." : "Hasil sudah dikumpulkan dan menunggu verifikasi.",
+            409
+        );
     }
     const maxMb = await getUploadLimit("upload.taskSubmission.maxMb");
     const maxBytes = Math.floor(maxMb * 1024 * 1024);
-    const prepared = input.files.map((f) => ({ ...validateWorkFile(f, maxBytes), buffer: f.buffer, mimeType: f.mimeType.toLowerCase() }));
+    const prepared = files.map((f) => ({ ...validateWorkFile(f, maxBytes), buffer: f.buffer, mimeType: f.mimeType.toLowerCase() }));
 
+    const now = new Date();
     const created = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM meeting_tasks WHERE id = ${taskId} FOR UPDATE`;
         const attemptNo = (await tx.meetingTaskSubmission.count({ where: { taskId, employeeId: session.employeeId as string } })) + 1;
@@ -490,56 +512,103 @@ export async function submitTaskWork(
                 employeeId: session.employeeId as string,
                 note,
                 attemptNo,
-                verdict: "PENDING",
-                attachments: {
-                    create: prepared.map((p) => ({
-                        filePath: `pending/${randomUUID()}${p.extension}`,
-                        mimeType: p.mimeType,
-                        size: p.buffer.length,
-                        sha256: p.sha256,
-                        uploadedByUserId: actor.userId ?? null,
-                    })),
-                },
+                verdict: isAssetTicket ? "DITERIMA" : "PENDING",
+                ...(isAssetTicket
+                    ? {
+                          verifiedBy: "AUTO_ASSET_TICKET",
+                          verifiedAt: now,
+                          verifyNote: "Diselesaikan langsung oleh penerima delegasi tiket aset.",
+                      }
+                    : {}),
+                ...(prepared.length > 0
+                    ? {
+                          attachments: {
+                              create: prepared.map((p) => ({
+                                  filePath: `pending/${randomUUID()}${p.extension}`,
+                                  mimeType: p.mimeType,
+                                  size: p.buffer.length,
+                                  sha256: p.sha256,
+                                  uploadedByUserId: actor.userId ?? null,
+                              })),
+                          },
+                      }
+                    : {}),
             },
             include: { attachments: true },
         });
-        await tx.meetingTaskAssignee.update({ where: { id: row.id }, data: { status: "ON_PROGRESS" } });
+        await tx.meetingTaskAssignee.update({
+            where: { id: row.id },
+            data: isAssetTicket ? { status: "SELESAI", completedAt: now } : { status: "ON_PROGRESS" },
+        });
+        if (isAssetTicket && task.sourceId) {
+            await tx.assetTicket.updateMany({
+                where: { id: task.sourceId },
+                data: {
+                    status: "RESOLVED",
+                    gaResponse: note,
+                    resolvedByUserId: actor.userId ?? null,
+                    resolvedAt: now,
+                },
+            });
+        }
         const revCount = await tx.meetingTaskRevision.count({ where: { taskId } });
         await tx.meetingTaskRevision.create({
-            data: { taskId, revisionNumber: revCount + 1, changeReason: `Submit hasil kerja (attempt ${attemptNo})`, changedBy: actor.username, previousData: {} },
+            data: {
+                taskId,
+                revisionNumber: revCount + 1,
+                changeReason: isAssetTicket
+                    ? `Tugas tiket aset diselesaikan (attempt ${attemptNo})`
+                    : `Submit hasil kerja (attempt ${attemptNo})`,
+                changedBy: actor.username,
+                previousData: {},
+            },
         });
         return submission;
     });
 
     // Tulis file ke disk setelah baris DB ter-commit; gagal tulis = hapus baris yatim.
-    const written: string[] = [];
-    try {
-        for (const [i, att] of created.attachments.entries()) {
-            const rel = `${taskId}/${created.id}-${i}-${randomUUID()}${prepared[i].extension}`;
-            const abs = assertNoTraversal(rel);
-            await mkdir(path.dirname(abs), { recursive: true });
-            await writeFile(abs, prepared[i].buffer, { flag: "wx" });
-            written.push(rel);
-            await prisma.meetingTaskAttachment.update({ where: { id: att.id }, data: { filePath: rel } });
-        }
-    } catch (err) {
-        for (const rel of written) {
-            try {
-                await unlink(assertNoTraversal(rel));
-            } catch {
-                /* abaikan */
+    if (created.attachments.length > 0) {
+        const written: string[] = [];
+        try {
+            for (const [i, att] of created.attachments.entries()) {
+                const rel = `${taskId}/${created.id}-${i}-${randomUUID()}${prepared[i].extension}`;
+                const abs = assertNoTraversal(rel);
+                await mkdir(path.dirname(abs), { recursive: true });
+                await writeFile(abs, prepared[i].buffer, { flag: "wx" });
+                written.push(rel);
+                await prisma.meetingTaskAttachment.update({ where: { id: att.id }, data: { filePath: rel } });
             }
+        } catch {
+            for (const rel of written) {
+                try {
+                    await unlink(assertNoTraversal(rel));
+                } catch {
+                    /* abaikan */
+                }
+            }
+            await prisma.meetingTaskSubmission.delete({ where: { id: created.id } }).catch(() => undefined);
+            await prisma.meetingTaskAssignee.update({ where: { id: row.id }, data: { status: "OPEN", completedAt: null } }).catch(() => undefined);
+            if (isAssetTicket && task.sourceId) {
+                await prisma.assetTicket.updateMany({
+                    where: { id: task.sourceId },
+                    data: { status: "IN_PROGRESS", resolvedAt: null, resolvedByUserId: null },
+                }).catch(() => undefined);
+            }
+            throw new MeetingTaskError("Gagal menyimpan lampiran. Coba lagi.", 500);
         }
-        await prisma.meetingTaskSubmission.delete({ where: { id: created.id } }).catch(() => undefined);
-        await prisma.meetingTaskAssignee.update({ where: { id: row.id }, data: { status: "OPEN" } }).catch(() => undefined);
-        throw new MeetingTaskError("Gagal menyimpan lampiran. Coba lagi.", 500);
     }
     await prisma.auditLog.create({
         data: {
-            action: "SUBMIT_MEETING_TASK_WORK",
-            entity: "MEETING_TASK",
-            entityId: taskId,
-            details: JSON.stringify({ employeeId: session.employeeId, submissionId: created.id, attemptNo: created.attemptNo, files: created.attachments.length }),
+            action: isAssetTicket ? "COMPLETE_ASSET_TICKET_TASK" : "SUBMIT_MEETING_TASK_WORK",
+            entity: isAssetTicket ? "ASSET_TICKET" : "MEETING_TASK",
+            entityId: isAssetTicket && task.sourceId ? task.sourceId : taskId,
+            details: JSON.stringify({
+                taskId,
+                employeeId: session.employeeId,
+                submissionId: created.id,
+                attemptNo: created.attemptNo,
+                files: created.attachments.length,
+            }),
             actorType: "USER",
             actorUserId: actor.userId ?? null,
             actorIdentifier: actor.username,
@@ -563,15 +632,18 @@ export async function verifyTaskSubmission(
     input: VerifySubmissionInput,
     actor: { userId?: string | null; username: string }
 ): Promise<MeetingTaskDto> {
-    if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat memverifikasi.", 403);
+    if (!session.employeeId && !isWig002(session)) throw new MeetingTaskError("Hanya karyawan atau Admin GA yang dapat memverifikasi.", 403);
     const sub = await prisma.meetingTaskSubmission.findUnique({
         where: { id: submissionId },
         include: { task: { select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true } } },
     });
     if (!sub) throw new MeetingTaskError("Pengumpulan tidak ditemukan.", 404);
+    if (sub.task.sourceType === "ASSET_TICKET") {
+        throw new MeetingTaskError("Tugas tiket aset selesai otomatis tanpa tahap verifikasi.", 409);
+    }
     if (sub.verdict !== "PENDING") throw new MeetingTaskError("Pengumpulan sudah diputuskan.", 409);
     if (sub.task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
-    if (sub.task.sourceType !== "OPERASIONAL" && sub.task.appointmentId) {
+    if (sub.task.appointmentId) {
         await assertMeetingFinishedForTaskWork(sub.task.appointmentId);
     }
     const privileged = await isPrivileged(session);
@@ -644,15 +716,15 @@ export async function getSubmissionAttachment(
         select: { id: true, assignerEmployeeId: true, appointmentId: true, sourceType: true },
     });
     if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
-    if (task.sourceType !== "OPERASIONAL" && task.appointmentId) {
+    const privileged = await isPrivileged(session);
+    if (task.appointmentId) {
         const appt = await getMeetingOrThrow(task.appointmentId);
         await assertCanAccessMeeting(session, appt);
-    } else if (!session.employeeId) {
-        throw new MeetingTaskError("Hanya karyawan yang dapat mengakses lampiran task.", 403);
+    } else if (!session.employeeId && !privileged) {
+        throw new MeetingTaskError("Hanya karyawan atau Admin GA yang dapat mengakses lampiran task.", 403);
     }
-    const privileged = await isPrivileged(session);
-    const mine = session.employeeId === att.submission.employeeId;
-    const giver = session.employeeId === task.assignerEmployeeId;
+    const mine = Boolean(session.employeeId) && session.employeeId === att.submission.employeeId;
+    const giver = Boolean(session.employeeId) && session.employeeId === task.assignerEmployeeId;
     if (!mine && !giver && !privileged) throw new MeetingTaskError("Anda tidak memiliki akses ke lampiran ini.", 403);
     return { filePath: assertNoTraversal(att.filePath), mimeType: att.mimeType, size: att.size };
 }
@@ -847,8 +919,8 @@ export async function getKinerjaPantau(
                 sourceType: t.sourceType ?? "APPOINTMENTS",
                 meetingId: t.appointmentId ?? null,
                 meetingTitle: t.sourceType === "OPERASIONAL" ? "Operasional" : (t.appointment?.title ?? "Meeting"),
-                assignerEmployeeId: t.assignerEmployeeId,
-                assignerName: t.assigner?.name ?? t.assignerEmployeeId,
+                assignerEmployeeId: t.assignerEmployeeId ?? "",
+                assignerName: t.assigner?.name ?? t.assignerEmployeeId ?? "Admin GA",
                 deadline: toWIBDateString(originalDue),
                 submittedAt: firstSubmitAt ? firstSubmitAt.toISOString() : null,
                 status,
@@ -1050,15 +1122,18 @@ export async function extendTaskDeadline(
     input: { proposedDate: string; reason: string },
     actor: { userId?: string | null; username: string }
 ): Promise<MeetingTaskDto> {
-    if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat memperpanjang deadline.", 403);
+    if (!session.employeeId && !isWig002(session)) throw new MeetingTaskError("Hanya karyawan atau Admin GA yang dapat memperpanjang deadline.", 403);
     const task = await prisma.meetingTask.findUnique({
         where: { id: taskId },
         select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, assignees: { select: { status: true } } },
     });
-    if (!task) throw new MeetingTaskError("Task meeting tidak ditemukan.", 404);
+    if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
     if (task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
-    // Operasional: kelola berlaku selama task belum final (tanpa jendela meeting).
-    if (task.sourceType !== "OPERASIONAL" && task.appointmentId) {
+    if (task.sourceType === "ASSET_TICKET" && !isWig002(session)) {
+        throw new MeetingTaskError("Hanya Admin GA yang dapat memperpanjang tenggat tugas tiket aset.", 403);
+    }
+    // Non-meeting (Operasional & Tiket Aset GA): kelola berlaku selama task belum final.
+    if (task.appointmentId) {
         await assertMeetingRunningForGiverWork(task.appointmentId);
     }
     await assertTaskNotFullyFinal(task.assignees?.map((a) => a.status));
@@ -1099,11 +1174,14 @@ export async function cancelMeetingTask(
     reason: string,
     actor: { userId?: string | null; username: string }
 ): Promise<MeetingTaskDto> {
-    if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat membatalkan task.", 403);
-    const task = await prisma.meetingTask.findUnique({ where: { id: taskId }, select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, assignees: { select: { status: true } } } });
-    if (!task) throw new MeetingTaskError("Task meeting tidak ditemukan.", 404);
+    if (!session.employeeId && !isWig002(session)) throw new MeetingTaskError("Hanya karyawan atau Admin GA yang dapat membatalkan task.", 403);
+    const task = await prisma.meetingTask.findUnique({ where: { id: taskId }, select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, sourceId: true, assignees: { select: { status: true } } } });
+    if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
     if (task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
-    if (task.sourceType !== "OPERASIONAL" && task.appointmentId) {
+    if (task.sourceType === "ASSET_TICKET" && !isWig002(session)) {
+        throw new MeetingTaskError("Hanya Admin GA yang dapat membatalkan tugas tiket aset.", 403);
+    }
+    if (task.appointmentId) {
         await assertMeetingRunningForGiverWork(task.appointmentId);
     }
     await assertTaskNotFullyFinal(task.assignees?.map((a) => a.status));
@@ -1118,6 +1196,12 @@ export async function cancelMeetingTask(
             where: { taskId, status: { in: ASSIGNEE_OPEN_STATUSES } },
             data: { status: "DIBATALKAN" },
         });
+        if (task.sourceType === "ASSET_TICKET" && task.sourceId) {
+            await tx.assetTicket.updateMany({
+                where: { id: task.sourceId, activeTaskId: taskId },
+                data: { activeTaskId: null },
+            });
+        }
         const revCount = await tx.meetingTaskRevision.count({ where: { taskId } });
         await tx.meetingTaskRevision.create({
             data: { taskId, revisionNumber: revCount + 1, changeReason: `Task dibatalkan: ${reason.trim()}`, changedBy: actor.username, previousData: {} },
@@ -1151,14 +1235,17 @@ export async function editMeetingTask(
     input: EditMeetingTaskInput,
     actor: { userId?: string | null; username: string }
 ): Promise<MeetingTaskDto> {
-    if (!session.employeeId) throw new MeetingTaskError("Hanya karyawan yang dapat mengubah task.", 403);
+    if (!session.employeeId && !isWig002(session)) throw new MeetingTaskError("Hanya karyawan atau Admin GA yang dapat mengubah task.", 403);
     const task = await prisma.meetingTask.findUnique({
         where: { id: taskId },
         select: { id: true, title: true, detail: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, assignees: { select: { status: true } } },
     });
-    if (!task) throw new MeetingTaskError("Task meeting tidak ditemukan.", 404);
+    if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
+    if (task.sourceType === "ASSET_TICKET") {
+        throw new MeetingTaskError("Ubah atau pindahkan delegasi tugas tiket aset melalui halaman Tiket Aset di portal GA.", 409);
+    }
     if (task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
-    if (task.sourceType !== "OPERASIONAL" && task.appointmentId) {
+    if (task.appointmentId) {
         await assertMeetingRunningForGiverWork(task.appointmentId);
     }
     await assertTaskNotFullyFinal(task.assignees?.map((a) => a.status));
@@ -1251,10 +1338,33 @@ export async function editMeetingTask(
 }
 
 /** Info ringan task untuk push notifikasi (tanpa logika bisnis). */
-export async function getTaskPushInfo(taskId: string): Promise<{ assignerEmployeeId: string; title: string; requestedByName: string | null } | null> {
-    const task = await prisma.meetingTask.findUnique({ where: { id: taskId }, select: { assignerEmployeeId: true, title: true } });
+export async function getTaskPushInfo(taskId: string): Promise<{
+    assignerEmployeeId: string | null;
+    createdByUserId: string | null;
+    sourceType: string;
+    sourceId: string | null;
+    title: string;
+    requestedByName: string | null;
+} | null> {
+    const task = await prisma.meetingTask.findUnique({
+        where: { id: taskId },
+        select: {
+            assignerEmployeeId: true,
+            createdByUserId: true,
+            sourceType: true,
+            sourceId: true,
+            title: true,
+        },
+    });
     if (!task) return null;
-    return { assignerEmployeeId: task.assignerEmployeeId, title: task.title, requestedByName: null };
+    return {
+        assignerEmployeeId: task.assignerEmployeeId,
+        createdByUserId: task.createdByUserId,
+        sourceType: task.sourceType,
+        sourceId: task.sourceId,
+        title: task.title,
+        requestedByName: null,
+    };
 }
 
 /** Task dibuat HANYA selama meeting berjalan (stored SCHEDULED + now di dalam [startAt, endAt)). */

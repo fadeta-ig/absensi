@@ -42,6 +42,7 @@ export default function EmployeeHomePage() {
     const [cleaningCaps, setCleaningCaps] = useState<{ isReviewer: boolean; isTopViewer: boolean } | null>(null);
     const [equipmentCaps, setEquipmentCaps] = useState<{ canExecute: boolean; canReview: boolean; canTopView: boolean; canApprove: boolean; canManageSettings: boolean } | null>(null);
     const [canMonitorMeeting, setCanMonitorMeeting] = useState<boolean | null>(null);
+    const [canAccessAssetTasks, setCanAccessAssetTasks] = useState<boolean | null>(null);
     const [loadingData, setLoadingData] = useState(true);
     const [loadError, setLoadError] = useState("");
     const [isAllMenusOpen, setIsAllMenusOpen] = useState(false);
@@ -62,7 +63,7 @@ export default function EmployeeHomePage() {
             setLoadingData(true);
             setLoadError("");
             try {
-                const [userRes, newsRes, attendanceRes, capsRes, equipCapsRes, monitorCapsRes, greetingRes] = await Promise.all([
+                const [userRes, newsRes, attendanceRes, capsRes, equipCapsRes, monitorCapsRes, greetingRes, assetTaskCapsRes] = await Promise.all([
                     fetch("/api/auth/me"),
                     fetch("/api/news"),
                     fetch("/api/attendance"),
@@ -70,6 +71,7 @@ export default function EmployeeHomePage() {
                     fetch("/api/employee/equipment/capabilities").catch(() => null),
                     fetch("/api/employee/meeting-capabilities").catch(() => null),
                     fetch("/api/employee/greeting", { cache: "no-store" }).catch(() => null),
+                    fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store" }).catch(() => null),
                 ]);
 
                 if (!userRes.ok) throw new Error(await getResponseErrorMessage(userRes, "Gagal memuat data profil."));
@@ -128,6 +130,12 @@ export default function EmployeeHomePage() {
                     setGreetingRules([]);
                     setGreetingQuotes([]);
                     setCanEditGreeting(false);
+                }
+                try {
+                    const assetTaskJson = assetTaskCapsRes && assetTaskCapsRes.ok ? await assetTaskCapsRes.json() : null;
+                    setCanAccessAssetTasks(assetTaskJson?.data?.hasAccess === true);
+                } catch {
+                    setCanAccessAssetTasks(false);
                 }
                 setNews(Array.isArray(newsData) ? newsData : []);
                 setAttendance(Array.isArray(attendanceData) ? attendanceData : []);
@@ -350,6 +358,7 @@ export default function EmployeeHomePage() {
                 canManageEquipmentSettings={equipmentCaps ? equipmentCaps.canManageSettings : null}
                 canMonitorMeeting={canMonitorMeeting}
                 canEditGreeting={canEditGreeting}
+                canAccessAssetTasks={canAccessAssetTasks}
             />
 
         </div>

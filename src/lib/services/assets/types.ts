@@ -29,3 +29,15 @@ export type PublicAssetInfo = {
     modelName: string | null;
     lastInspection: { inspectedAt: string; kondisiSaat: AssetCondition } | null;
 };
+
+// ─── Domain Error ───────────────────────────────────────────────
+
+export class AssetDomainError extends Error {
+    readonly statusCode: number;
+
+    constructor(message: string, statusCode = 400) {
+        super(message);
+        this.name = "AssetDomainError";
+        this.statusCode = statusCode;
+    }
+}

@@ -1,13 +1,25 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { Suspense, useEffect, useState, useCallback, useMemo, useRef } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Plus, RefreshCw, Smartphone as SimIcon, CheckCircle, AlertCircle, Download, Pencil, Trash2 } from "lucide-react";
-import Pagination from "@/components/ui/Pagination";
+import {
+    Search, Plus, RefreshCw, Smartphone as SimIcon, CheckCircle,
+    AlertTriangle, AlertCircle, Download, Pencil, Trash2, RotateCcw,
+} from "lucide-react";
+import DataTablePagination from "@/components/ui/DataTablePagination";
+import { useTablePagination } from "@/hooks/useTablePagination";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { HolderIcon } from "@/features/ga/components/badges/AssetBadges";
 import { StatCard, FilterPill } from "@/features/ga/components/AssetStatCards";
-import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import {
+    SIM_STATUS_META,
+    SimExpiryStatus,
+    getSimCardStatus,
+} from "@/features/ga/lib/assetLabels";
+import { formatDisplayDate } from "@/lib/utils";
+import { toWIBDateString } from "@/lib/timezone";
+import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 
@@ -16,316 +28,457 @@ interface SimCardRow {
     phoneNumber: string;
     provider: string;
     expiredDate: string | null;
+    notes?: string | null;
     assignedTo: {
         name: string;
         departmentRel?: { name: string } | null;
     } | null;
 }
 
-export default function SimCardDashboardPage() {
+type SimStatusFilter = "" | SimExpiryStatus;
+
+function sanitizeCsvValue(value: string | number | null | undefined, forceText = false): string {
+    let str = String(value ?? "");
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+    } else if (forceText && /^0\d+$/.test(str)) {
+        str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+}
+
+function SimCardDashboardContent() {
     const router = useRouter();
     const toast = useToast();
     const confirm = useConfirm();
-    const [assets, setAssets] = useState<SimCardRow[]>([]);
+
+    const [allSims, setAllSims] = useState<SimCardRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [exporting, setExporting] = useState(false);
     const [loadError, setLoadError] = useState("");
-    const [simStats, setSimStats] = useState({ total: 0, aktif: 0, tidakAktif: 0 });
 
-    // Filters
     const [searchQuery, setSearchQuery] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
-    const [filterStatus, setFilterStatus] = useState(""); // AKTIF / TIDAK_AKTIF
+    const [filterStatus, setFilterStatus] = useState<SimStatusFilter>("");
 
-    // Pagination
-    const [currentPage, setCurrentPage] = useState(1);
-    const [totalItems, setTotalItems] = useState(0);
-    const PER_PAGE = 20;
+    const abortRef = useRef<AbortController | null>(null);
 
     const fetchSimCards = useCallback(async () => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
         try {
             setLoading(true);
             setLoadError("");
-            const params = new URLSearchParams();
-            if (filterStatus === "AKTIF") {
-                // Not mapped to backend yet, filtering on frontend instead below
-            } else if (filterStatus === "TIDAK_AKTIF") {
-                // Not mapped to backend yet
-            }
-            if (debouncedSearch) params.set("search", debouncedSearch);
-            params.set("page", String(currentPage));
-            params.set("limit", String(PER_PAGE));
-
-            const res = await fetch(`/api/sim-cards`);
+            const res = await fetch("/api/sim-cards", { signal: controller.signal });
             if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Gagal memuat data SIM."));
+                throw new Error(await getResponseErrorMessage(res, "Daftar kartu SIM belum dapat dimuat."));
             }
 
-            const data = await res.json() as { data?: SimCardRow[] };
-
-            let filteredData = data.data || [];
-            // Simple search filter
-            if (debouncedSearch) {
-                filteredData = filteredData.filter((sim) => sim.phoneNumber.includes(debouncedSearch) || sim.provider.toLowerCase().includes(debouncedSearch.toLowerCase()));
-            }
-
-            // Active/Inactive can be determined by expiredDate or assigned status
-            // We'll treat assigned or recently created as active. For simplicity, just use all if no explicit status.
-            setAssets(filteredData);
-            setTotalItems(filteredData.length);
+            const data = (await res.json()) as { data?: SimCardRow[] };
+            if (controller.signal.aborted) return;
+            setAllSims(Array.isArray(data.data) ? data.data : []);
         } catch (error) {
-            reportClientError("SimCardDashboardPage", "Gagal mengambil data SIM", error, { currentPage, filterStatus, debouncedSearch });
-            setAssets([]);
-            setTotalItems(0);
-            setLoadError(error instanceof Error ? error.message : "Gagal memuat data SIM.");
+            if (error instanceof DOMException && error.name === "AbortError") return;
+            reportClientError("SimCardDashboardPage", "Gagal mengambil data kartu SIM", error);
+            setAllSims([]);
+            setLoadError(
+                getFriendlyClientErrorMessage(
+                    error,
+                    "Daftar kartu SIM gagal dimuat. Periksa koneksi lalu coba lagi."
+                )
+            );
         } finally {
-            setLoading(false);
-        }
-    }, [filterStatus, debouncedSearch, currentPage]);
-
-    const fetchStats = useCallback(async () => {
-        try {
-            const res = await fetch(`/api/sim-cards`);
-            if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Gagal memuat statistik SIM."));
+            if (!controller.signal.aborted) {
+                setLoading(false);
             }
-
-            const data = await res.json() as { data?: SimCardRow[] };
-            const allSims = data.data || [];
-            setSimStats({
-                total: allSims.length,
-                aktif: allSims.length,
-                tidakAktif: 0
-            });
-        } catch (error) {
-            reportClientError("SimCardDashboardPage", "Gagal mengambil statistik SIM", error);
-            setSimStats({ total: 0, aktif: 0, tidakAktif: 0 });
-            setLoadError(error instanceof Error ? error.message : "Gagal memuat statistik SIM.");
         }
     }, []);
 
     useEffect(() => {
-        fetchSimCards();
+        void fetchSimCards();
+        return () => abortRef.current?.abort();
     }, [fetchSimCards]);
 
-    useEffect(() => {
-        fetchStats();
-    }, [fetchStats]);
+    const enrichedSims = useMemo(
+        () => allSims.map(sim => ({ ...sim, computedStatus: getSimCardStatus(sim.expiredDate) })),
+        [allSims]
+    );
 
+    const simStats = useMemo(() => {
+        let active = 0;
+        let expiringSoon = 0;
+        let expired = 0;
+        for (const sim of enrichedSims) {
+            if (sim.computedStatus === "EXPIRED") expired++;
+            else if (sim.computedStatus === "EXPIRING_SOON") expiringSoon++;
+            else active++;
+        }
+        return {
+            total: enrichedSims.length,
+            active,
+            expiringSoon,
+            expired,
+        };
+    }, [enrichedSims]);
+
+    const filteredSims = useMemo(() => {
+        const q = debouncedSearch.trim().toLowerCase();
+        return enrichedSims.filter(sim => {
+            if (filterStatus && sim.computedStatus !== filterStatus) return false;
+            if (!q) return true;
+            return (
+                sim.phoneNumber.toLowerCase().includes(q) ||
+                sim.provider.toLowerCase().includes(q) ||
+                (sim.notes?.toLowerCase().includes(q) ?? false) ||
+                (sim.assignedTo?.name.toLowerCase().includes(q) ?? false) ||
+                (sim.assignedTo?.departmentRel?.name.toLowerCase().includes(q) ?? false)
+            );
+        });
+    }, [enrichedSims, debouncedSearch, filterStatus]);
+
+    const { currentPage, pageSize, setPage, setPageSize, resetPage, getSliceIndices } = useTablePagination({
+        storageKey: "ga_sim_cards",
+        totalItems: filteredSims.length,
+        defaultPageSize: 20,
+    });
+    const totalPages = Math.max(1, Math.ceil(filteredSims.length / pageSize));
+
+    const resetToFirstPage = useCallback(() => {
+        if (currentPage !== 1) {
+            setPage(1);
+        } else {
+            resetPage();
+        }
+    }, [currentPage, setPage, resetPage]);
+
+    const resetPageRef = useRef(resetToFirstPage);
+    resetPageRef.current = resetToFirstPage;
+
+    const prevSearchRef = useRef("");
     useEffect(() => {
+        const trimmed = searchQuery.trim();
         const timeoutId = setTimeout(() => {
-            setDebouncedSearch(searchQuery);
-            if (searchQuery && currentPage !== 1) setCurrentPage(1);
+            if (trimmed !== prevSearchRef.current) {
+                prevSearchRef.current = trimmed;
+                setDebouncedSearch(trimmed);
+                resetPageRef.current();
+            }
         }, 300);
         return () => clearTimeout(timeoutId);
-    }, [searchQuery, currentPage]);
+    }, [searchQuery]);
 
-    const handleExportCsv = () => {
-        if (assets.length === 0) {
-            toast("Tidak ada data SIM untuk diexport.", "warning");
-            return;
-        }
+    const paginatedSims = useMemo(() => {
+        const [start, end] = getSliceIndices(filteredSims.length);
+        return filteredSims.slice(start, end);
+    }, [filteredSims, getSliceIndices]);
 
+    const executeExportCsv = () => {
         setExporting(true);
         try {
-            const escapeCsv = (value: string | number | null | undefined) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-            const headers = ["Nomor SIM", "Provider", "Pemegang", "Departemen", "Valid Until"];
-            const rows = assets.map((sim) => [
-                sim.phoneNumber,
-                sim.provider,
-                sim.assignedTo?.name ?? "Tersedia",
-                sim.assignedTo?.departmentRel?.name ?? "",
-                sim.expiredDate ? new Date(sim.expiredDate).toLocaleDateString("id-ID") : ""
+            const headers = ["Nomor Telepon", "Operator", "Status", "Pemegang", "Departemen", "Masa Berlaku", "Catatan"];
+            const rows = filteredSims.map((sim) => [
+                sanitizeCsvValue(sim.phoneNumber, true),
+                sanitizeCsvValue(sim.provider),
+                sanitizeCsvValue(SIM_STATUS_META[sim.computedStatus].label),
+                sanitizeCsvValue(sim.assignedTo?.name ?? "Stok GA (Tersedia)"),
+                sanitizeCsvValue(sim.assignedTo?.departmentRel?.name ?? "-"),
+                sanitizeCsvValue(sim.expiredDate ? formatDisplayDate(sim.expiredDate) : "-"),
+                sanitizeCsvValue(sim.notes ?? "-"),
             ]);
-            const csv = [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\n");
+            const headerLine = headers.map((h) => sanitizeCsvValue(h)).join(",");
+            const csv = [headerLine, ...rows.map((row) => row.join(","))].join("\n");
             const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
-            link.download = `Data_SIM_WITS_${new Date().toISOString().split("T")[0]}.csv`;
+            link.download = `Data_Kartu_SIM_WITS_${toWIBDateString()}.csv`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
             URL.revokeObjectURL(url);
-            toast("Export SIM berhasil dibuat.", "success");
+            toast("Berkas CSV kartu SIM berhasil diunduh.", "success");
         } catch (error) {
-            reportClientError("SimCardDashboardPage", "Gagal membuat export SIM", error, { totalRows: assets.length });
-            toast("Gagal mengexport data SIM.", "error");
+            reportClientError("SimCardDashboardPage", "Gagal mengekspor data kartu SIM", error, { totalRows: filteredSims.length });
+            toast("Berkas CSV gagal dibuat. Coba ulangi beberapa saat lagi.", "error");
         } finally {
             setExporting(false);
         }
     };
 
+    const handleExportCsv = () => {
+        if (filteredSims.length === 0) {
+            toast("Belum ada data kartu SIM untuk diekspor.", "warning");
+            return;
+        }
+        confirm({
+            title: "Ekspor daftar kartu SIM ke CSV?",
+            message: `Sebanyak ${filteredSims.length.toLocaleString("id-ID")} data kartu SIM sesuai tampilan saat ini akan diunduh sebagai berkas CSV.`,
+            confirmLabel: "Unduh CSV",
+            cancelLabel: "Batal",
+            variant: "info",
+            onConfirm: executeExportCsv,
+        });
+    };
+
     const handleDelete = (sim: SimCardRow) => {
         confirm({
-            title: "Hapus SIM permanen?",
-            message: `Nomor ${sim.phoneNumber} akan dihapus dari daftar SIM. Tindakan ini tidak dapat dibatalkan.`,
-            confirmLabel: "Hapus",
+            title: `Hapus kartu SIM ${sim.phoneNumber}?`,
+            message: `Data kartu SIM ${sim.phoneNumber} (${sim.provider}) akan dihapus permanen dan tidak bisa dikembalikan.`,
+            confirmLabel: "Hapus Permanen",
             cancelLabel: "Batal",
             variant: "danger",
             onConfirm: async () => {
                 try {
-                    const res = await fetch(`/api/sim-cards/${sim.id}`, { method: "DELETE" });
+                    const res = await fetch(`/api/sim-cards/${encodeURIComponent(sim.id)}`, { method: "DELETE" });
                     if (!res.ok) {
-                        throw new Error(await getResponseErrorMessage(res, "Gagal menghapus SIM."));
+                        throw new Error(await getResponseErrorMessage(res, "Kartu SIM belum berhasil dihapus."));
                     }
                     await fetchSimCards();
-                    await fetchStats();
-                    toast("SIM berhasil dihapus.", "success");
+                    toast("Kartu SIM berhasil dihapus.", "success");
                 } catch (error) {
-                    reportClientError("SimCardDashboardPage", "Gagal menghapus SIM", error, { simId: sim.id });
-                    toast(error instanceof Error ? error.message : "SIM belum terhapus karena koneksi bermasalah. Periksa internet lalu coba lagi.", "error");
+                    reportClientError("SimCardDashboardPage", "Gagal menghapus kartu SIM", error, { simId: sim.id });
+                    toast(
+                        getFriendlyClientErrorMessage(
+                            error,
+                            "Kartu SIM belum terhapus. Periksa koneksi lalu coba lagi."
+                        ),
+                        "error"
+                    );
                 }
             },
         });
     };
 
-    const StatusBadgeSIM = ({ status }: { status: string }) => {
-        const isActive = status !== "RETIRED";
+    const renderSimBadge = (status: SimExpiryStatus) => {
+        const meta = SIM_STATUS_META[status];
         return (
-            <span className={`px-2.5 py-1 text-[10px] font-bold uppercase rounded-md tracking-wider border ${
-                isActive
-                    ? "bg-[var(--success-bg)] text-[var(--success)] border-[var(--success-border)]"
-                    : "bg-[var(--destructive-bg)] text-[var(--destructive)] border-[var(--destructive-border)]"
-            }`}>
-                {isActive ? "Aktif" : "Tidak Aktif"}
+            <span
+                className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full border inline-flex whitespace-nowrap"
+                style={{ backgroundColor: meta.bg, color: meta.color, borderColor: meta.border }}
+            >
+                {meta.label}
             </span>
         );
     };
 
+    const hasActiveFilters = Boolean(searchQuery.trim() || filterStatus);
+
+    const handleResetFilters = () => {
+        prevSearchRef.current = "";
+        setSearchQuery("");
+        setDebouncedSearch("");
+        setFilterStatus("");
+        resetToFirstPage();
+    };
+
     return (
-        <div className="p-6 max-w-7xl mx-auto flex flex-col gap-6 min-h-screen animate-in fade-in">
+        <div className="flex flex-col gap-6 animate-in fade-in">
             {/* Header */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Manajemen Kartu SIM</h1>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1">Kelola nomor telepon perusahaan, paket data, dan masa aktif secara terpisah.</p>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">
+                        Kelola nomor telepon operasional perusahaan, pemegang, dan masa berlakunya.
+                    </p>
                 </div>
                 <div className="flex gap-2 w-full md:w-auto flex-wrap">
-                    <button 
-                        disabled={exporting}
+                    <button
+                        type="button"
+                        disabled={exporting || filteredSims.length === 0}
                         onClick={handleExportCsv}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-colors disabled:opacity-50"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
-                        <Download size={16} /> {exporting ? "Mengekspor..." : "Export"}
+                        <Download size={16} /> {exporting ? "Mengekspor..." : "Ekspor CSV"}
                     </button>
-                    <button 
+                    <button
+                        type="button"
                         onClick={() => router.push("/ga/sim/create")}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--foreground)] text-[var(--background)] px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors shadow-sm"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--primary)] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors shadow-sm"
                     >
-                        <Plus size={16} /> Registrasi SIM
+                        <Plus size={16} /> Tambah Kartu SIM
                     </button>
                 </div>
             </div>
 
-            {/* Stats Overview */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <StatCard icon={<SimIcon />} label="Total Data SIM" value={simStats.total} bg="var(--neutral-bg)" color="var(--neutral)" />
-                <StatCard icon={<CheckCircle />} label="SIM Aktif" value={simStats.aktif} bg="var(--success-bg)" color="var(--success)" />
-                <StatCard icon={<AlertCircle />} label="SIM Mati / Hangus" value={simStats.tidakAktif} bg="var(--destructive-bg)" color="var(--destructive)" />
+            {/* Statistik Ringkas */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <StatCard icon={<SimIcon />} label="Total Kartu SIM" value={simStats.total.toLocaleString("id-ID")} bg="var(--neutral-bg)" color="var(--neutral)" />
+                <StatCard icon={<CheckCircle />} label="Aktif" value={simStats.active.toLocaleString("id-ID")} bg="var(--success-bg)" color="var(--success)" />
+                <StatCard icon={<AlertTriangle />} label="Akan Kedaluwarsa" value={simStats.expiringSoon.toLocaleString("id-ID")} bg="var(--warning-bg)" color="var(--warning)" />
+                <StatCard icon={<AlertCircle />} label="Kedaluwarsa" value={simStats.expired.toLocaleString("id-ID")} bg="var(--destructive-bg)" color="var(--destructive-text)" />
             </div>
 
             {loadError && (
-                <div className="rounded-xl border border-[var(--destructive)]/20 bg-[var(--destructive)]/10 px-4 py-3 flex items-start gap-2 text-sm text-[var(--destructive)]">
-                    <AlertCircle size={18} className="shrink-0 mt-0.5" />
-                    <span>{loadError}</span>
+                <div
+                    role="alert"
+                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
+                >
+                    <div className="flex items-start gap-2">
+                        <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                        <span>{loadError}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => void fetchSimCards()}
+                        className="shrink-0 px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--destructive-border)] text-xs font-semibold hover:opacity-90"
+                    >
+                        Coba Lagi
+                    </button>
                 </div>
             )}
 
-            {/* Table Area */}
-            <div className="bg-[var(--card)] border rounded-xl shadow-sm flex flex-col flex-1 overflow-hidden relative">
-                <div className="p-4 border-b bg-[var(--secondary)]/30 space-y-4">
-                    <div className="flex flex-col md:flex-row gap-4">
-                        <div className="relative flex-1 font-sans">
+            {/* Area Tabel */}
+            <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl shadow-sm flex flex-col flex-1 overflow-hidden">
+                <div className="p-4 border-b border-[var(--border)] bg-[var(--secondary)] space-y-3">
+                    <div className="flex flex-col lg:flex-row gap-3">
+                        <div className="relative flex-1">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" size={16} />
                             <input
                                 type="text"
-                                placeholder="Cari nomor atau pemegang..."
+                                placeholder="Cari nomor telepon, operator, pemegang, atau catatan..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full pl-9 pr-4 py-2 bg-[var(--card)] border border-[var(--border)] rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-all shadow-sm"
+                                className="w-full pl-9 pr-4 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-all shadow-sm"
                             />
                         </div>
-                        
-                        <div className="flex justify-between items-center bg-[var(--card)]/50 p-1.5 rounded-xl border border-[var(--border)] overflow-x-auto">
-                            <div className="flex gap-1.5">
-                                <FilterPill active={filterStatus === ""} label="Semua" onClick={() => { setFilterStatus(""); setCurrentPage(1); }} />
-                                <FilterPill active={filterStatus === "AKTIF"} label="Aktif" onClick={() => { setFilterStatus("AKTIF"); setCurrentPage(1); }} />
-                                <FilterPill active={filterStatus === "TIDAK_AKTIF"} label="Tidak Aktif" onClick={() => { setFilterStatus("TIDAK_AKTIF"); setCurrentPage(1); }} />
+
+                        <div className="flex items-center gap-2">
+                            <div className="flex gap-1.5 bg-[var(--card)] p-1 rounded-xl border border-[var(--border)] overflow-x-auto">
+                                <FilterPill active={filterStatus === ""} label="Semua" count={simStats.total} onClick={() => { setFilterStatus(""); resetToFirstPage(); }} />
+                                <FilterPill active={filterStatus === "ACTIVE"} label="Aktif" count={simStats.active} onClick={() => { setFilterStatus("ACTIVE"); resetToFirstPage(); }} />
+                                <FilterPill active={filterStatus === "EXPIRING_SOON"} label="Akan Kedaluwarsa" count={simStats.expiringSoon} onClick={() => { setFilterStatus("EXPIRING_SOON"); resetToFirstPage(); }} />
+                                <FilterPill active={filterStatus === "EXPIRED"} label="Kedaluwarsa" count={simStats.expired} onClick={() => { setFilterStatus("EXPIRED"); resetToFirstPage(); }} />
                             </div>
+
+                            <button
+                                type="button"
+                                onClick={() => void fetchSimCards()}
+                                title="Muat ulang daftar kartu SIM"
+                                aria-label="Muat ulang daftar kartu SIM"
+                                className="p-2.5 border border-[var(--border)] bg-[var(--card)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors shrink-0"
+                            >
+                                <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+                            </button>
                         </div>
-                        
-                        <button onClick={() => { fetchSimCards(); fetchStats(); }} className="p-2 border border-[var(--border)] bg-[var(--card)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors self-start md:self-auto h-full flex items-center justify-center min-h-[40px] px-4">
-                            <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
-                        </button>
                     </div>
+
+                    {hasActiveFilters && (
+                        <div className="flex justify-end pt-2 border-t border-[var(--border)]">
+                            <button
+                                type="button"
+                                onClick={handleResetFilters}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--destructive-text)] transition-colors"
+                            >
+                                <RotateCcw size={13} />
+                                Atur Ulang Filter
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 <div className="flex-1">
                     <Table className="whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Nomor SIM</TableHead>
-                                <TableHead>Provider & Nama</TableHead>
+                                <TableHead>Nomor Telepon</TableHead>
+                                <TableHead>Operator</TableHead>
                                 <TableHead className="w-1">Status</TableHead>
-                                <TableHead className="min-w-[200px]">Dipegang Oleh</TableHead>
-                                <TableHead>Valid Until</TableHead>
+                                <TableHead className="min-w-[200px]">Pemegang</TableHead>
+                                <TableHead>Masa Berlaku</TableHead>
                                 <TableHead className="w-1 text-right">Aksi</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {loading && assets.length === 0 ? (
+                            {loading && allSims.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">Memuat data SIM Card...</TableCell>
+                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        Memuat daftar kartu SIM...
+                                    </TableCell>
                                 </TableRow>
                             ) : loadError ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--destructive)]">{loadError}</TableCell>
+                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        Data belum tersedia. Gunakan tombol Coba Lagi di atas untuk memuat ulang.
+                                    </TableCell>
                                 </TableRow>
-                            ) : assets.length === 0 ? (
+                            ) : paginatedSims.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">Tidak ada SIM Card ditemukan.</TableCell>
+                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        <p>
+                                            {hasActiveFilters
+                                                ? "Tidak ada kartu SIM yang cocok dengan filter saat ini."
+                                                : "Belum ada kartu SIM terdaftar. Klik Tambah Kartu SIM untuk mulai mencatat."}
+                                        </p>
+                                        {hasActiveFilters && (
+                                            <button
+                                                type="button"
+                                                onClick={handleResetFilters}
+                                                className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--secondary)]"
+                                            >
+                                                <RotateCcw size={13} /> Atur Ulang Filter
+                                            </button>
+                                        )}
+                                    </TableCell>
                                 </TableRow>
                             ) : (
-                                assets.map((asset) => (
-                                    <TableRow 
-                                        key={asset.id} 
-                                        className="hover:bg-[var(--secondary)]/80 transition-colors cursor-default group"
+                                paginatedSims.map((sim) => (
+                                    <TableRow
+                                        key={sim.id}
+                                        className="hover:bg-[var(--secondary)] transition-colors cursor-default"
                                     >
-                                        <TableCell className="font-mono font-bold text-[var(--text-primary)]">{asset.phoneNumber}</TableCell>
-                                        <TableCell className="font-medium text-[var(--text-secondary)]">{asset.provider}</TableCell>
-                                        <TableCell><StatusBadgeSIM status={"AVAILABLE"} /></TableCell>
+                                        <TableCell>
+                                            <div className="flex flex-col">
+                                                <span className="font-mono font-bold text-[var(--text-primary)]">{sim.phoneNumber}</span>
+                                                {sim.notes && (
+                                                    <span
+                                                        className="text-[11px] text-[var(--text-muted)] max-w-[220px] truncate mt-0.5"
+                                                        title={sim.notes}
+                                                    >
+                                                        {sim.notes}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="font-medium text-[var(--text-secondary)]">{sim.provider}</TableCell>
+                                        <TableCell>{renderSimBadge(sim.computedStatus)}</TableCell>
                                         <TableCell>
                                             <div className="flex items-center gap-2">
                                                 <div className="flex-shrink-0 w-6 h-6 rounded-full bg-[var(--secondary)] flex items-center justify-center border border-[var(--border)]">
-                                                    <HolderIcon holderType={asset.assignedTo ? "EMPLOYEE" : "GA_POOL"} />
+                                                    <HolderIcon holderType={sim.assignedTo ? "EMPLOYEE" : "GA_POOL"} />
                                                 </div>
                                                 <div className="flex flex-col">
                                                     <span className="font-medium text-[var(--text-primary)] text-xs">
-                                                        {asset.assignedTo ? asset.assignedTo.name : "Tersedia (Brankas)"}
+                                                        {sim.assignedTo ? sim.assignedTo.name : "Stok GA (Tersedia)"}
                                                     </span>
-                                                    {asset.assignedTo?.departmentRel && (
+                                                    {sim.assignedTo?.departmentRel?.name && (
                                                         <span className="text-[10px] text-[var(--text-secondary)] mt-0.5">
-                                                            {asset.assignedTo.departmentRel.name}
+                                                            {sim.assignedTo.departmentRel.name}
                                                         </span>
                                                     )}
                                                 </div>
                                             </div>
                                         </TableCell>
-                                        <TableCell className="font-mono text-xs">
-                                            {asset.expiredDate ? new Date(asset.expiredDate).toLocaleDateString("id-ID", { month: "long", year: "numeric" }) : "-"}
+                                        <TableCell className="text-xs text-[var(--text-secondary)]">
+                                            {sim.expiredDate ? formatDisplayDate(sim.expiredDate) : "-"}
                                         </TableCell>
-                                        <TableCell onClick={e => e.stopPropagation()}>
+                                        <TableCell>
                                             <div className="flex items-center justify-end gap-1">
-                                                <button
-                                                    onClick={() => router.push(`/ga/sim/${asset.id}/edit`)}
+                                                <Link
+                                                    href={`/ga/sim/${sim.id}/edit`}
+                                                    title="Ubah kartu SIM"
+                                                    aria-label={`Ubah kartu SIM ${sim.phoneNumber}`}
                                                     className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--category-1)] hover:bg-[var(--category-1-bg)] transition-colors"
                                                 >
                                                     <Pencil size={14} />
-                                                </button>
+                                                </Link>
                                                 <button
-                                                    onClick={() => handleDelete(asset)}
-                                                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--destructive)] hover:bg-[var(--destructive-bg)] transition-colors"
+                                                    type="button"
+                                                    onClick={() => handleDelete(sim)}
+                                                    title="Hapus kartu SIM"
+                                                    aria-label={`Hapus kartu SIM ${sim.phoneNumber}`}
+                                                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--destructive-text)] hover:bg-[var(--destructive-bg)] transition-colors"
                                                 >
                                                     <Trash2 size={14} />
                                                 </button>
@@ -338,20 +491,25 @@ export default function SimCardDashboardPage() {
                     </Table>
                 </div>
 
-                {Math.ceil(totalItems / PER_PAGE) > 1 && (
-                    <div className="p-4 border-t bg-[var(--secondary)]/50 flex justify-between items-center text-sm text-[var(--text-secondary)]">
-                        <span>Menampilkan {(currentPage - 1) * PER_PAGE + 1} - {Math.min(currentPage * PER_PAGE, totalItems)} dari {totalItems} SIM</span>
-                        <Pagination 
-                            currentPage={currentPage}
-                            totalItems={totalItems}
-                            pageSize={PER_PAGE}
-                            onPageChange={setCurrentPage}
-                        />
-                    </div>
-                )}
+                <DataTablePagination
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    totalItems={filteredSims.length}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    itemLabel="kartu SIM"
+                />
             </div>
-
         </div>
     );
 }
 
+export default function SimCardDashboardPage() {
+    return (
+        <Suspense fallback={<div className="py-12 text-center text-sm text-[var(--text-secondary)]">Memuat halaman manajemen kartu SIM...</div>}>
+            <SimCardDashboardContent />
+        </Suspense>
+    );
+}

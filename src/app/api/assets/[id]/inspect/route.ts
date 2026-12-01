@@ -1,19 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { createAssetInspection, InspectionChecklist, getAssetInspections } from "@/lib/services/assetService";
+import { prisma } from "@/lib/prisma";
+import {
+    AssetDomainError,
+    canAccessAssetRecord,
+    canReadGaAssets,
+    createAssetInspection,
+    getAssetInspections,
+    InspectionChecklist,
+    isGaOperator,
+} from "@/lib/services/assetService";
 import { z } from "zod";
 import { actorFromSession } from "@/lib/services/auditService";
 
 const inspectionSchema = z.object({
     kondisiSaat: z.enum(["BAIK", "KURANG_BAIK", "RUSAK"]),
-    checklist: z.record(z.string(), z.boolean()),
-    notes: z.string().max(500).nullable().optional(),
+    checklist: z
+        .record(z.string().trim().min(1, "Nama poin pemeriksaan wajib diisi.").max(100), z.boolean())
+        .refine((obj) => Object.keys(obj).length >= 1 && Object.keys(obj).length <= 50, {
+            message: "Daftar pemeriksaan harus berisi antara 1 hingga 50 poin.",
+        }),
+    notes: z.string().max(500, "Catatan inspeksi maksimal 500 karakter.").nullable().optional(),
 });
 
 /**
  * POST /api/assets/[id]/inspect
- * GA only — Submit hasil inspeksi fisik aset.
- * Secara otomatis memperbarui kondisi aset jika berbeda.
+ * Khusus operator GA: menyimpan hasil inspeksi fisik dan menyinkronkan kondisi aset.
  */
 export async function POST(
     request: NextRequest,
@@ -21,7 +33,7 @@ export async function POST(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "ga") return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
@@ -41,8 +53,8 @@ export async function POST(
 
         return NextResponse.json(inspection, { status: 201 });
     } catch (err: unknown) {
-        if (err instanceof Error && err.message === "Aset tidak ditemukan") {
-            return NextResponse.json({ error: err.message }, { status: 404 });
+        if (err instanceof AssetDomainError) {
+            return NextResponse.json({ error: err.message }, { status: err.statusCode });
         }
         return serverErrorResponse("AssetInspect", err);
     }
@@ -54,11 +66,21 @@ export async function GET(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    // GA and HR can view
-    if (session.role !== "ga" && session.role !== "hr") return forbiddenResponse();
+    if (!canReadGaAssets(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
+        const asset = await prisma.asset.findUnique({
+            where: { id },
+            select: { id: true, status: true, holderType: true },
+        });
+        if (!asset) {
+            return NextResponse.json({ error: "Aset tidak ditemukan." }, { status: 404 });
+        }
+        if (!canAccessAssetRecord(session, asset)) {
+            return forbiddenResponse();
+        }
+
         const inspections = await getAssetInspections(id);
         return NextResponse.json(inspections);
     } catch (err: unknown) {

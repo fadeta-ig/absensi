@@ -141,6 +141,7 @@ export async function POST(request: NextRequest) {
         let verifySent = 0;
         const seenVerify = new Set<string>();
         for (const sub of pendingSubs) {
+            if (!sub.task.assignerEmployeeId) continue;
             const dedupKey = `${sub.taskId}:${sub.task.assignerEmployeeId}`;
             if (seenVerify.has(dedupKey)) continue;
             seenVerify.add(dedupKey);

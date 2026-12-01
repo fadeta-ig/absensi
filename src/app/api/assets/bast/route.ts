@@ -3,6 +3,8 @@ import { mkdir, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { randomUUID } from "crypto";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse, parseFormData } from "@/lib/middleware/apiGuard";
+import { canManageGa, canManageHr } from "@/lib/permissions";
+import { canAccessAssetRecord } from "@/lib/services/assetService";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
@@ -23,61 +25,75 @@ function safeResolvedBastPath(relativePath: string): string {
 export async function POST(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    // Only GA or HR can upload BAST
-    if (session.role !== "ga" && session.role !== "hr") return forbiddenResponse();
+    if (!canManageGa(session) && !canManageHr(session)) return forbiddenResponse();
 
     try {
         const parsedForm = await parseFormData(request, "BASTUploadPOST");
         if ("error" in parsedForm) return parsedForm.error;
         const formData = parsedForm.data;
-        const file = formData.get("file") as File | null;
-        const historyId = formData.get("historyId") as string | null;
+        const rawFile = formData.get("file");
+        const rawHistoryId = formData.get("historyId");
 
-        if (!file || !historyId) {
-            return NextResponse.json({ error: "File atau historyId tidak ditemukan." }, { status: 400 });
+        if (!(rawFile instanceof File) || typeof rawHistoryId !== "string" || !rawHistoryId.trim()) {
+            return NextResponse.json({ error: "Berkas BAST atau data riwayat mutasi belum lengkap." }, { status: 400 });
         }
 
-        // Verify history exists
-        const history = await prisma.assetHistory.findUnique({ where: { id: historyId } });
+        const file = rawFile;
+        const historyId = rawHistoryId.trim();
+
+        const history = await prisma.assetHistory.findUnique({
+            where: { id: historyId },
+            include: { asset: { select: { status: true, holderType: true } } },
+        });
         if (!history) {
-            return NextResponse.json({ error: "Riwayat aset tidak valid." }, { status: 404 });
+            return NextResponse.json({ error: "Riwayat mutasi aset tidak ditemukan." }, { status: 404 });
         }
 
-        // Validate file type
+        const relatedAsset = (history as { asset?: { status?: string | null; holderType?: string | null } | null }).asset;
+        if (relatedAsset && !canAccessAssetRecord(session, relatedAsset)) {
+            return forbiddenResponse();
+        }
+
         const allowedTypes = [
             "image/jpeg", "image/png", "image/webp",
-            "application/pdf"
+            "application/pdf",
         ];
         if (!allowedTypes.includes(file.type)) {
-            return NextResponse.json({ error: "Format file tidak didukung. Gunakan PDF atau Gambar (JPG, PNG)." }, { status: 400 });
+            return NextResponse.json(
+                { error: "Format berkas tidak didukung. Gunakan PDF atau gambar JPG, PNG, atau WEBP." },
+                { status: 400 }
+            );
         }
 
-        // Validate file size via app settings (fallback bawaan bila DB belum ada/gagal)
         const bastMaxMb = await getUploadLimit("upload.bast.maxMb");
         const MAX_SIZE = Math.floor(bastMaxMb * 1024 * 1024);
         if (file.size > MAX_SIZE) {
-            return NextResponse.json({ error: `Ukuran file terlalu besar (maksimal ${bastMaxMb}MB).` }, { status: 400 });
+            return NextResponse.json(
+                { error: `Ukuran berkas melebihi batas maksimal ${bastMaxMb} MB. Perkecil berkas lalu unggah lagi.` },
+                { status: 400 }
+            );
         }
 
         const buffer = Buffer.from(await file.arrayBuffer());
         if (buffer.length > MAX_SIZE) {
-            return NextResponse.json({ error: `Ukuran file terlalu besar (maksimal ${bastMaxMb}MB).` }, { status: 400 });
+            return NextResponse.json(
+                { error: `Ukuran berkas melebihi batas maksimal ${bastMaxMb} MB. Perkecil berkas lalu unggah lagi.` },
+                { status: 400 }
+            );
         }
         let extension: string;
         try {
             extension = assertAllowedFile(buffer, file.type);
         } catch (err) {
-            return NextResponse.json({ error: err instanceof Error ? err.message : "Isi file tidak valid." }, { status: 400 });
+            return NextResponse.json({ error: err instanceof Error ? err.message : "Isi berkas tidak valid." }, { status: 400 });
         }
 
-        // Simpan berkas baru ke disk privat (bukan ke kolom blob DB).
         const safeHistoryDir = historyId.replace(/[^A-Za-z0-9_-]/g, "_") || "unknown";
         const relativePath = path.join(safeHistoryDir, `${randomUUID()}${extension}`).replace(/\\/g, "/");
         const absolutePath = safeResolvedBastPath(relativePath);
         await mkdir(path.dirname(absolutePath), { recursive: true });
         await writeFile(absolutePath, buffer, { flag: "wx" });
 
-        // Save to DB (file baru: filePath disk + metadata; fileData dikosongkan)
         let bastDoc;
         try {
             bastDoc = await prisma.assetBastDocument.create({
@@ -89,7 +105,7 @@ export async function POST(request: NextRequest) {
                     filePath: relativePath,
                     uploadedBy: session.username,
                     uploadedByUserId: session.userId,
-                }
+                },
             });
         } catch (err) {
             await unlink(absolutePath).catch(() => undefined);
@@ -98,13 +114,11 @@ export async function POST(request: NextRequest) {
 
         logger.info("BAST document uploaded", { bastId: bastDoc.id, historyId, uploadedBy: session.username });
 
-        // Create audit log
         await logAction("UPLOAD_BAST", "ASSET_HISTORY", actorFromSession(session), historyId, {
             fileName: file.name,
             mimeType: file.type,
-        });
+        }).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
 
-        // Hapus property fileData dari response untuk menghemat bandwidth
         const { fileData, ...responseDoc } = bastDoc;
         void fileData;
 

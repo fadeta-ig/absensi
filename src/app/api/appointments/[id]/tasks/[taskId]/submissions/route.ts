@@ -59,7 +59,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const task = await submitTaskWork(session, taskId, { note, files }, { userId: session.userId, username: session.username });
 
         const info = await getTaskPushInfo(taskId);
-        if (info) {
+        if (info?.assignerEmployeeId) {
             const userIds = await collectUserIdsForEmployees([info.assignerEmployeeId]).catch(() => [] as string[]);
             await sendAppointmentPush(userIds, {
                 title: "Hasil Task Perlu Verifikasi",

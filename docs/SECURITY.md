@@ -81,6 +81,11 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
   - **Isolasi Privasi Stressmeter**: Daftar kurasi quotes menampilkan identitas pengirim (`submitterName`, `employeeId`, `departmentName`, `shiftDate`) tetapi secara struktural tidak memiliki FK maupun akses ke skor bintang `StressmeterCheckin`, sehingga `WIG002` (GA) dan karyawan `editor` tidak pernah melihat skor Stressmeter rekan kerjanya.
   - Input aturan dan kurasi quotes divalidasi via `validateBody` (`sanitizeObject` + Zod) dan service: batas panjang teks (`authorName` maks 120, `quote` maks 500), format jam `HH:MM`, minimal satu hari atau satu tanggal, prioritas 0–9999.
   - Portal per peran dengan Server Component guard: `/dashboard/greeting-settings` khusus `WIG001`, `/ga/greeting-settings` khusus `WIG002`, dan `/employee/greeting-settings` untuk karyawan editor terpilih.
+- **Boundary Delegasi Tiket Aset GA (`ASSET_TICKET`)**:
+  - Seluruh mutasi tiket GA (`POST`/`PUT /api/ga/tickets`, `POST`/`PATCH /api/ga/tickets/[id]/delegate`, `DELETE /api/ga/tickets/[id]`) dikunci ke `isGaOperator(session)` (`ga.manage` tanpa `hr.manage`, yakni `WIG002`), sementara HR hanya baca (`GET`).
+  - Karyawan penerima delegasi tetap `EMPLOYEE_USER` (`employee.self` saja, tidak pernah diberi `ga.manage`), sehingga tidak dapat membuka portal `/ga/*` maupun memutasi master aset/SIM. Akses modul `/employee/asset-tasks` dilindungi Server Component guard (`hasAccess` berbasis riwayat delegasi `ASSET_TICKET`) dan seluruh endpoint `/api/employee/asset-tasks/*` hanya mengembalikan tiket milik `session.employeeId`.
+  - Aset berstatus/pemegang `COMPANY_OWNED` diblokir keras (`403`) saat delegasi dan disaring dari DTO karyawan; seluruh tampilan aset delegasi mengecualikan data finansial (`purchasePrice`, `cost`, `vendorName`).
+  - `MeetingTask.assignerEmployeeId` bersifat nullable agar `WIG002` (`employeeId: null`) dapat menjadi pemberi tugas `ASSET_TICKET` melalui `createdByUserId` tanpa membuat entitas `Employee` palsu; struktur task `ASSET_TICKET` dikunci agar hanya `WIG002` yang dapat memperpanjang/membatalkan atau mengunduh lampiran selain penerima.
 
 ---
 

@@ -2,6 +2,8 @@ import { prisma } from "../../prisma";
 import { AssetWithHistory, AssetHistoryRow } from "@/lib/types/asset";
 import { toAsset, AssetRowRaw } from "./mappers";
 import { ASSIGNED_TO_INCLUDE } from "./constants";
+import { VALID_ASSET_CONDITIONS, VALID_ASSET_STATUSES } from "./labels";
+import { addCalendarDays, toUTCDateKey, toWIBDateString } from "@/lib/timezone";
 import { Prisma } from "@prisma/client";
 
 // ─── Query Options ──────────────────────────────────────────────
@@ -40,44 +42,74 @@ export type AssetStats = {
     expiringWarranty: number;
 };
 
+function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+    return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 // ─── Queries ────────────────────────────────────────────────────
 
 /**
  * Mengambil aset dengan filter server-side, search, dan pagination.
  */
 export async function getAssets(options?: GetAssetsOptions): Promise<PaginatedAssets> {
+    const page = clampInt(options?.page, 1, 1, 100000);
+    const limit = clampInt(options?.limit, 50, 1, 5000);
+
+    const normalizedStatus =
+        options?.status && (VALID_ASSET_STATUSES as readonly string[]).includes(options.status)
+            ? options.status
+            : undefined;
+    const normalizedKondisi =
+        options?.kondisi && (VALID_ASSET_CONDITIONS as readonly string[]).includes(options.kondisi)
+            ? options.kondisi
+            : undefined;
+
+    if (!options?.includeCompanyOwned && normalizedStatus === "COMPANY_OWNED") {
+        return { data: [], total: 0, page, limit, totalPages: 0 };
+    }
+
+    if (
+        options?.category &&
+        options?.excludeCategory &&
+        options.category.trim().toUpperCase() === options.excludeCategory.trim().toUpperCase()
+    ) {
+        return { data: [], total: 0, page, limit, totalPages: 0 };
+    }
+
     const where: Prisma.AssetWhereInput = {};
 
     if (!options?.includeCompanyOwned) {
         where.status = { not: "COMPANY_OWNED" };
+        where.holderType = { not: "COMPANY_OWNED" };
     }
 
     if (options?.category) {
-        where.categoryRel = { prefix: options.category };
+        where.categoryRel = { prefix: options.category.trim() };
     } else if (options?.excludeCategory) {
-        where.categoryRel = { prefix: { not: options.excludeCategory } };
+        where.categoryRel = { prefix: { not: options.excludeCategory.trim() } };
     }
 
-    if (options?.status) {
-        where.status = options.status as Prisma.EnumAssetStatusFilter;
+    if (normalizedStatus) {
+        where.status = normalizedStatus as Prisma.EnumAssetStatusFilter;
     }
 
-    if (options?.kondisi) {
-        where.kondisi = options.kondisi as Prisma.EnumAssetKondisiFilter;
+    if (normalizedKondisi) {
+        where.kondisi = normalizedKondisi as Prisma.EnumAssetKondisiFilter;
     }
 
     if (options?.search) {
-        const q = options.search;
-        where.OR = [
-            { name: { contains: q } },
-            { assetCode: { contains: q } },
-            { assignedToName: { contains: q } },
-            { serialNumber: { contains: q } },
-        ];
+        const q = options.search.trim();
+        if (q) {
+            where.OR = [
+                { name: { contains: q } },
+                { assetCode: { contains: q } },
+                { assignedToName: { contains: q } },
+                { serialNumber: { contains: q } },
+            ];
+        }
     }
 
-    const page = Math.max(1, options?.page ?? 1);
-    const limit = Math.min(5000, Math.max(1, options?.limit ?? 50));
     const skip = (page - 1) * limit;
 
     const [rows, total] = await Promise.all([
@@ -132,11 +164,11 @@ export async function getAssetsByEmployeeId(employeeId: string): Promise<AssetWi
 export async function getAssetHistory(assetId: string): Promise<AssetHistoryRow[]> {
     const rows = await prisma.assetHistory.findMany({
         where: { assetId },
-        include: { 
-            bastDocuments: { 
+        include: {
+            bastDocuments: {
                 select: { id: true, fileName: true, uploadedBy: true, createdAt: true, mimeType: true },
-                orderBy: { createdAt: "desc" } 
-            } 
+                orderBy: { createdAt: "desc" },
+            },
         },
         orderBy: { createdAt: "desc" },
     });
@@ -163,16 +195,21 @@ export async function getAssetHistory(assetId: string): Promise<AssetHistoryRow[
 
 /**
  * Mengambil statistik agregat aset (tanpa fetch seluruh row).
+ * Batas 30 hari kedaluwarsa dihitung berdasarkan kalender WIB agar konsisten dengan UI.
  */
 export async function getAssetStats(includeCompanyOwned = false, excludeCategoryPrefix?: string): Promise<AssetStats> {
-    const baseWhere: Prisma.AssetWhereInput = includeCompanyOwned ? {} : { status: { not: "COMPANY_OWNED" } };
-    
+    const baseWhere: Prisma.AssetWhereInput = includeCompanyOwned
+        ? {}
+        : { status: { not: "COMPANY_OWNED" }, holderType: { not: "COMPANY_OWNED" } };
+
     if (excludeCategoryPrefix) {
         baseWhere.categoryRel = { prefix: { not: excludeCategoryPrefix } };
     }
 
-    const now = new Date();
-    const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const todayWib = toWIBDateString(new Date());
+    const todayUtcBoundary = toUTCDateKey(todayWib);
+    const in30DaysWib = addCalendarDays(todayWib, 30);
+    const in30DaysUtcEnd = new Date(`${in30DaysWib}T23:59:59.999+07:00`);
 
     const [
         total, available, inUse, maintenance, retired, rusak,
@@ -192,23 +229,24 @@ export async function getAssetStats(includeCompanyOwned = false, excludeCategory
         }),
         prisma.simCard.count({
             where: {
-                expiredDate: { lte: in30Days },
+                expiredDate: { lte: in30DaysUtcEnd },
             },
         }),
         prisma.asset.count({
             where: {
                 ...baseWhere,
-                warrantyExpiry: { gt: now, lte: in30Days },
+                warrantyExpiry: { gte: todayUtcBoundary, lte: in30DaysUtcEnd },
             },
         }),
     ]);
 
-    // Resolve category names
     const categoryIds = categoryGroups.map(g => g.categoryId);
-    const categories = await prisma.assetCategory.findMany({
-        where: { id: { in: categoryIds } },
-        select: { id: true, name: true, prefix: true },
-    });
+    const categories = categoryIds.length > 0
+        ? await prisma.assetCategory.findMany({
+            where: { id: { in: categoryIds } },
+            select: { id: true, name: true, prefix: true },
+        })
+        : [];
     const catMap = new Map(categories.map(c => [c.id, c]));
 
     return {
@@ -219,11 +257,13 @@ export async function getAssetStats(includeCompanyOwned = false, excludeCategory
         retired,
         rusak,
         totalNilai: nilaiResult._sum.purchasePrice ?? 0,
-        byCategory: categoryGroups.map(g => ({
-            name: catMap.get(g.categoryId)?.name ?? "Unknown",
-            prefix: catMap.get(g.categoryId)?.prefix ?? "?",
-            count: g._count.id,
-        })),
+        byCategory: categoryGroups
+            .map(g => ({
+                name: catMap.get(g.categoryId)?.name ?? "Tanpa Kategori",
+                prefix: catMap.get(g.categoryId)?.prefix ?? "-",
+                count: g._count.id,
+            }))
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "id")),
         expiringNomor,
         expiringWarranty,
     };
