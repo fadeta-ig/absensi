@@ -1,19 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { canManageGa, canManageHr, canReadAssets } from "@/lib/permissions";
-import { AssetDomainError, createAssetInspection, InspectionChecklist, getAssetInspections } from "@/lib/services/assetService";
+import { prisma } from "@/lib/prisma";
+import {
+    AssetDomainError,
+    canAccessAssetRecord,
+    canReadGaAssets,
+    createAssetInspection,
+    getAssetInspections,
+    InspectionChecklist,
+    isGaOperator,
+} from "@/lib/services/assetService";
 import { z } from "zod";
 import { actorFromSession } from "@/lib/services/auditService";
 
 const inspectionSchema = z.object({
     kondisiSaat: z.enum(["BAIK", "KURANG_BAIK", "RUSAK"]),
-    checklist: z.record(z.string(), z.boolean()),
+    checklist: z
+        .record(z.string().trim().min(1, "Nama poin pemeriksaan wajib diisi.").max(100), z.boolean())
+        .refine((obj) => Object.keys(obj).length >= 1 && Object.keys(obj).length <= 50, {
+            message: "Daftar pemeriksaan harus berisi antara 1 hingga 50 poin.",
+        }),
     notes: z.string().max(500, "Catatan inspeksi maksimal 500 karakter.").nullable().optional(),
 });
 
 /**
  * POST /api/assets/[id]/inspect
- * Khusus pengelola GA: menyimpan hasil inspeksi fisik dan menyinkronkan kondisi aset.
+ * Khusus operator GA: menyimpan hasil inspeksi fisik dan menyinkronkan kondisi aset.
  */
 export async function POST(
     request: NextRequest,
@@ -21,7 +33,7 @@ export async function POST(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session)) return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
@@ -54,10 +66,21 @@ export async function GET(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session) && !canManageHr(session) && !canReadAssets(session)) return forbiddenResponse();
+    if (!canReadGaAssets(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
+        const asset = await prisma.asset.findUnique({
+            where: { id },
+            select: { id: true, status: true, holderType: true },
+        });
+        if (!asset) {
+            return NextResponse.json({ error: "Aset tidak ditemukan." }, { status: 404 });
+        }
+        if (!canAccessAssetRecord(session, asset)) {
+            return forbiddenResponse();
+        }
+
         const inspections = await getAssetInspections(id);
         return NextResponse.json(inspections);
     } catch (err: unknown) {

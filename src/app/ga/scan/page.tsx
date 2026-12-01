@@ -1,19 +1,52 @@
 "use client";
 
-import { useEffect, useRef, useState, Suspense } from "react";
+import { useEffect, useRef, useState, useCallback, Suspense } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, QrCode, Package, ClipboardCheck, Wrench, X, Loader2 } from "lucide-react";
-import { Html5QrcodeScanner } from "html5-qrcode";
+import type { Html5QrcodeScanner } from "html5-qrcode";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import AccessibleModal from "@/components/ui/AccessibleModal";
 import { KondisiBadge, StatusBadge } from "@/features/ga/components/badges/AssetBadges";
+
+const RESERVED_ASSET_SEGMENTS = new Set(["create", "import", "print"]);
+
+function parseScannedAssetId(decodedText: string): string {
+    const url = new URL(decodedText);
+    const allowedOrigins = new Set<string>([window.location.origin]);
+    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    if (configuredAppUrl) {
+        try {
+            allowedOrigins.add(new URL(configuredAppUrl).origin);
+        } catch {
+            // Abaikan bila NEXT_PUBLIC_APP_URL bukan URL penuh
+        }
+    }
+
+    if (!allowedOrigins.has(url.origin)) {
+        throw new Error("Kode QR bukan milik sistem inventaris perusahaan.");
+    }
+
+    const match = url.pathname.match(/^\/(?:scan|ga\/assets)\/([^/]+)\/?$/);
+    if (!match || !match[1]) {
+        throw new Error("Kode QR ini tidak mengarah ke data aset perusahaan.");
+    }
+
+    const candidate = decodeURIComponent(match[1]).trim();
+    if (!candidate || RESERVED_ASSET_SEGMENTS.has(candidate.toLowerCase())) {
+        throw new Error("Kode QR tidak memuat identitas aset yang valid.");
+    }
+
+    return candidate;
+}
 
 function ScanContent() {
     const router = useRouter();
     const [scanResult, setScanResult] = useState<string | null>(null);
     const [scanning, setScanning] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const [scannerSeed, setScannerSeed] = useState(0);
 
     const [scannedAsset, setScannedAsset] = useState<{
         id: string;
@@ -25,10 +58,15 @@ function ScanContent() {
     const [loadingAsset, setLoadingAsset] = useState(false);
 
     const scannerRef = useRef<Html5QrcodeScanner | null>(null);
+    const fetchAbortRef = useRef<AbortController | null>(null);
 
     useEffect(() => {
+        let cancelled = false;
+
         import("html5-qrcode").then((html5Qrcode) => {
-            if (scannerRef.current) return;
+            if (cancelled || scannerRef.current) return;
+            const readerEl = document.getElementById("reader");
+            if (!readerEl) return;
 
             const scanner = new html5Qrcode.Html5QrcodeScanner(
                 "reader",
@@ -37,47 +75,53 @@ function ScanContent() {
             );
 
             scanner.render((decodedText) => {
-                scanner.pause(true);
+                if (cancelled) return;
+                try {
+                    scanner.pause(true);
+                } catch {
+                    // Abaikan bila status pemindai tidak sedang berjalan
+                }
+                setErrorMsg(null);
                 setScanResult(decodedText);
 
                 try {
-                    const url = new URL(decodedText);
-                    if (url.origin !== window.location.origin) {
-                        throw new Error("Kode QR bukan milik sistem inventaris perusahaan.");
-                    }
+                    const assetId = parseScannedAssetId(decodedText);
 
-                    if (url.pathname.startsWith("/scan/") || url.pathname.startsWith("/ga/assets/")) {
-                        const assetId = url.pathname.split("/").pop();
-                        if (!assetId) throw new Error("Kode QR tidak memuat identitas aset yang valid.");
+                    fetchAbortRef.current?.abort();
+                    const controller = new AbortController();
+                    fetchAbortRef.current = controller;
 
-                        setLoadingAsset(true);
-                        fetch(`/api/assets/${assetId}`)
-                            .then(async (res) => {
-                                if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Data aset tidak ditemukan."));
-                                return res.json();
-                            })
-                            .then(data => {
-                                setScannedAsset({
-                                    id: data.id,
-                                    name: data.name,
-                                    code: data.assetCode,
-                                    status: data.status,
-                                    kondisi: data.kondisi,
-                                });
-                            })
-                            .catch(err => {
-                                reportClientError("AssetScannerPage", "Gagal mengambil data aset hasil pindai", err, { assetId });
-                                setErrorMsg(
-                                    getFriendlyClientErrorMessage(
-                                        err,
-                                        "Data aset belum dapat dimuat. Periksa koneksi lalu pindai ulang."
-                                    )
-                                );
-                            })
-                            .finally(() => setLoadingAsset(false));
-                    } else {
-                        throw new Error("Kode QR ini tidak mengarah ke data aset perusahaan.");
-                    }
+                    setLoadingAsset(true);
+                    fetch(`/api/assets/${encodeURIComponent(assetId)}`, { signal: controller.signal })
+                        .then(async (res) => {
+                            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Data aset tidak ditemukan."));
+                            return res.json();
+                        })
+                        .then(data => {
+                            if (cancelled || controller.signal.aborted) return;
+                            setScannedAsset({
+                                id: data.id,
+                                name: data.name,
+                                code: data.assetCode,
+                                status: data.status,
+                                kondisi: data.kondisi,
+                            });
+                        })
+                        .catch(err => {
+                            if (cancelled || (err instanceof DOMException && err.name === "AbortError")) return;
+                            reportClientError("AssetScannerPage", "Gagal mengambil data aset hasil pindai", err, { assetId });
+                            setErrorMsg(
+                                getFriendlyClientErrorMessage(
+                                    err,
+                                    "Data aset belum dapat dimuat. Periksa koneksi lalu pindai ulang."
+                                )
+                            );
+                        })
+                        .finally(() => {
+                            if (!cancelled && !controller.signal.aborted) {
+                                setLoadingAsset(false);
+                            }
+                        });
                 } catch (error: unknown) {
                     setErrorMsg(
                         getFriendlyClientErrorMessage(
@@ -87,6 +131,7 @@ function ScanContent() {
                     );
                 }
             }, (error) => {
+                if (cancelled) return;
                 const message = String(error).toLowerCase();
                 const isCameraRuntimeError =
                     message.includes("permission") ||
@@ -105,41 +150,85 @@ function ScanContent() {
             scannerRef.current = scanner;
             setScanning(true);
         }).catch((error) => {
+            if (cancelled) return;
             reportClientError("AssetScannerPage", "Pemindai QR gagal dimuat", error);
             setScanning(false);
             setErrorMsg("Pemindai QR gagal dimuat. Muat ulang halaman lalu coba lagi.");
         });
 
         return () => {
+            cancelled = true;
+            fetchAbortRef.current?.abort();
             if (scannerRef.current) {
-                scannerRef.current.clear().catch((error) => {
-                    reportClientError("AssetScannerPage", "Gagal membersihkan pemindai QR", error);
-                });
+                const instance = scannerRef.current;
                 scannerRef.current = null;
+                instance.clear().catch(() => {
+                    // Abaikan galat pembersihan bila DOM sudah dilepas
+                });
             }
         };
-    }, []);
+    }, [scannerSeed]);
 
-    const handleResume = () => {
+    const handleResume = useCallback(() => {
+        fetchAbortRef.current?.abort();
         setScanResult(null);
         setScannedAsset(null);
         setErrorMsg(null);
-        if (scannerRef.current) {
-            scannerRef.current.resume();
+        setLoadingAsset(false);
+
+        const scanner = scannerRef.current;
+        if (scanner) {
+            try {
+                // Html5QrcodeScannerState.PAUSED === 3
+                if (scanner.getState() === 3) {
+                    scanner.resume();
+                    return;
+                }
+            } catch {
+                // Lanjutkan ke inisialisasi ulang bila resume gagal
+            }
         }
-    };
+        setScanning(false);
+        setScannerSeed(prev => prev + 1);
+    }, []);
 
     return (
         <div className="max-w-2xl mx-auto flex flex-col items-center gap-6 relative">
+            <style
+                dangerouslySetInnerHTML={{
+                    __html: `
+                    #reader { color: var(--text-primary); border: none !important; }
+                    #reader button {
+                        background: var(--primary);
+                        color: #ffffff;
+                        border: none;
+                        border-radius: 0.5rem;
+                        padding: 0.45rem 0.9rem;
+                        font-size: 0.8rem;
+                        font-weight: 600;
+                        cursor: pointer;
+                    }
+                    #reader a, #reader span, #reader label {
+                        color: var(--text-secondary) !important;
+                    }
+                    #reader select {
+                        background: var(--card);
+                        color: var(--text-primary);
+                        border: 1px solid var(--border);
+                        border-radius: 0.5rem;
+                        padding: 0.35rem 0.5rem;
+                    }
+                `,
+                }}
+            />
             <div className="w-full flex items-center justify-between pb-4 border-b border-[var(--border)]">
-                <button
-                    type="button"
-                    onClick={() => router.back()}
-                    aria-label="Kembali ke halaman sebelumnya"
+                <Link
+                    href="/ga/assets"
+                    aria-label="Kembali ke daftar aset"
                     className="p-2 border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] rounded-lg hover:bg-[var(--secondary)] transition-colors"
                 >
                     <ArrowLeft size={18} />
-                </button>
+                </Link>
                 <div className="text-right">
                     <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">Pindai QR Aset</h1>
                     <p className="text-xs text-[var(--text-secondary)] mt-1">Arahkan kamera ke stiker kode QR pada perangkat.</p>
@@ -149,7 +238,7 @@ function ScanContent() {
             <div className="w-full bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden shadow-sm flex flex-col items-center p-6 relative z-10">
                 <div className="bg-[var(--secondary)] border border-[var(--border)] rounded-lg overflow-hidden w-full max-w-md aspect-square flex flex-col justify-center items-center relative">
                     <div id="reader" className="w-full h-full" />
-                    {!scanning && !scanResult && (
+                    {!scanning && !scanResult && !errorMsg && (
                         <div className="absolute inset-0 flex items-center justify-center bg-[var(--secondary)] flex-col gap-3">
                             <QrCode size={40} className="text-[var(--text-muted)] animate-pulse" />
                             <span className="text-sm font-semibold text-[var(--text-secondary)]">Menyiapkan kamera...</span>
@@ -181,7 +270,7 @@ function ScanContent() {
                     ariaLabel={`Aksi untuk aset ${scannedAsset.name}`}
                     onClose={handleResume}
                     className="w-full max-w-md !p-0 rounded-t-3xl sm:rounded-2xl overflow-hidden"
-                    overlayClassName="items-end sm:items-center"
+                    overlayClassName="items-end sm:items-center !p-0 sm:!p-5"
                 >
                     <div className="p-6 border-b border-[var(--border)] flex items-start justify-between relative">
                         <div>
@@ -205,10 +294,10 @@ function ScanContent() {
                         <button
                             type="button"
                             onClick={() => router.push(`/ga/assets/${scannedAsset.id}`)}
-                            className="w-full flex items-center justify-between p-4 bg-[var(--card)] border border-[var(--border)] rounded-xl hover:border-[var(--primary)] transition-all group"
+                            className="w-full flex items-center justify-between p-4 bg-[var(--card)] border border-[var(--border)] rounded-xl hover:border-[var(--accent-foreground)] transition-all group"
                         >
                             <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-lg bg-[var(--secondary)] flex items-center justify-center text-[var(--text-secondary)] group-hover:bg-[var(--primary)] group-hover:text-white transition-colors">
+                                <div className="w-10 h-10 rounded-lg bg-[var(--secondary)] flex items-center justify-center text-[var(--text-secondary)] group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)] transition-colors">
                                     <Package size={20} />
                                 </div>
                                 <div className="text-left">
@@ -224,7 +313,7 @@ function ScanContent() {
                             className="w-full flex items-center justify-between p-4 bg-[var(--card)] border border-[var(--border)] rounded-xl hover:border-[var(--success)] transition-all group"
                         >
                             <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-lg bg-[var(--success-bg)] flex items-center justify-center text-[var(--success)] group-hover:bg-[var(--success)] group-hover:text-white transition-colors">
+                                <div className="w-10 h-10 rounded-lg bg-[var(--success-bg)] border border-[var(--success-border)] flex items-center justify-center text-[var(--success)] group-hover:scale-105 transition-transform">
                                     <ClipboardCheck size={20} />
                                 </div>
                                 <div className="text-left">
@@ -240,7 +329,7 @@ function ScanContent() {
                             className="w-full flex items-center justify-between p-4 bg-[var(--card)] border border-[var(--border)] rounded-xl hover:border-[var(--warning)] transition-all group"
                         >
                             <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-lg bg-[var(--warning-bg)] flex items-center justify-center text-[var(--warning)] group-hover:bg-[var(--warning)] group-hover:text-white transition-colors">
+                                <div className="w-10 h-10 rounded-lg bg-[var(--warning-bg)] border border-[var(--warning-border)] flex items-center justify-center text-[var(--warning)] group-hover:scale-105 transition-transform">
                                     <Wrench size={20} />
                                 </div>
                                 <div className="text-left">
@@ -256,7 +345,7 @@ function ScanContent() {
             {loadingAsset && !scannedAsset && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" role="status" aria-live="polite">
                     <div className="bg-[var(--card)] p-6 rounded-2xl shadow-xl flex flex-col items-center gap-4 border border-[var(--border)]">
-                        <Loader2 className="w-8 h-8 animate-spin text-[var(--primary)]" />
+                        <Loader2 className="w-8 h-8 animate-spin text-[var(--accent-foreground)]" />
                         <p className="text-sm font-semibold text-[var(--text-primary)]">Mencari data aset...</p>
                     </div>
                 </div>

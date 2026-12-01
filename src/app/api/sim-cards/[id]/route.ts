@@ -1,23 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { canManageGa, canManageHr, canReadAssets } from "@/lib/permissions";
+import { canReadGaAssets, isGaOperator } from "@/lib/services/assetService";
 import { getSimCardById, updateSimCard, deleteSimCard } from "@/lib/services/simCardService";
 import { AssetDomainError } from "@/lib/services/assets/types";
+import { actorFromSession } from "@/lib/services/auditService";
 import { z } from "zod";
 import logger from "@/lib/logger";
 
 const simCardUpdateSchema = z.object({
-    phoneNumber: z.string().trim().min(1, "Nomor telepon wajib diisi.").optional(),
-    provider: z.string().trim().min(1, "Nama operator wajib diisi.").optional(),
-    expiredDate: z.string().nullable().optional(),
-    assignedToId: z.string().nullable().optional(),
-    notes: z.string().nullable().optional(),
+    phoneNumber: z.string().trim().min(1, "Nomor telepon wajib diisi.").max(50, "Nomor telepon maksimal 50 karakter.").optional(),
+    provider: z.string().trim().min(1, "Nama operator wajib diisi.").max(191, "Nama operator maksimal 191 karakter.").optional(),
+    expiredDate: z.string().max(50).nullable().optional(),
+    assignedToId: z.string().max(191).nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
 });
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session) && !canManageHr(session) && !canReadAssets(session)) return forbiddenResponse();
+    if (!canReadGaAssets(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
@@ -33,14 +34,14 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session)) return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
         const result = await validateBody(request, simCardUpdateSchema);
         if ("error" in result) return result.error;
 
-        const simCard = await updateSimCard(id, result.data);
+        const simCard = await updateSimCard(id, result.data, actorFromSession(session));
         if (!simCard) return NextResponse.json({ error: "Kartu SIM tidak ditemukan." }, { status: 404 });
 
         logger.info("Kartu SIM diperbarui", { id: simCard.id, performedBy: session.username });
@@ -56,11 +57,11 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session)) return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
-        const success = await deleteSimCard(id);
+        const success = await deleteSimCard(id, actorFromSession(session));
         if (!success) return NextResponse.json({ error: "Kartu SIM tidak ditemukan." }, { status: 404 });
 
         logger.warn("Kartu SIM dihapus", { id, performedBy: session.username });

@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useState, useCallback } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
     Search, Plus, RefreshCw, QrCode, Package, TrendingUp, CheckCircle,
     Wrench, AlertCircle, Download, Pencil, Trash2, Printer, Upload, Smartphone,
@@ -12,7 +13,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { AssetWithHistory } from "@/lib/types/asset";
 import { KondisiBadge, StatusBadge, HolderIcon, CategoryBadge } from "@/features/ga/components/badges/AssetBadges";
 import { StatCard, FilterPill } from "@/features/ga/components/AssetStatCards";
-import { getHolderDisplayName } from "@/features/ga/lib/assetLabels";
+import { formatCategoryBadgeName, getHolderDisplayName } from "@/features/ga/lib/assetLabels";
 import { formatRupiah } from "@/lib/utils/formatters";
 import { toWIBDateString } from "@/lib/timezone";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
@@ -32,12 +33,13 @@ const VALID_STATUS_FILTERS = new Set(["", "AVAILABLE", "IN_USE", "MAINTENANCE", 
 
 function AssetsPageContent() {
     const router = useRouter();
+    const pathname = usePathname();
     const searchParams = useSearchParams();
     const toast = useToast();
     const confirm = useConfirm();
 
-    const initialStatusParam = searchParams.get("status") ?? "";
-    const initialStatus = VALID_STATUS_FILTERS.has(initialStatusParam) ? initialStatusParam : "";
+    const urlStatusParam = searchParams.get("status") ?? "";
+    const initialStatus = VALID_STATUS_FILTERS.has(urlStatusParam) ? urlStatusParam : "";
 
     const [assets, setAssets] = useState<AssetWithHistory[]>([]);
     const [stats, setStats] = useState<AssetStats | null>(null);
@@ -62,14 +64,39 @@ function AssetsPageContent() {
     });
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
 
-    // Sync filterStatus if navigated from dashboard with ?status=...
-    useEffect(() => {
-        const paramStatus = searchParams.get("status") ?? "";
-        if (paramStatus && VALID_STATUS_FILTERS.has(paramStatus) && paramStatus !== filterStatus) {
-            setFilterStatus(paramStatus);
+    const resetToFirstPage = useCallback(() => {
+        if (currentPage !== 1) {
+            setPage(1);
+        } else {
+            resetPage();
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchParams]);
+    }, [currentPage, setPage, resetPage]);
+
+    const resetPageRef = useRef(resetToFirstPage);
+    resetPageRef.current = resetToFirstPage;
+
+    // Sinkronisasi `?status=` hanya saat parameter status pada URL benar-benar berubah (bukan saat pagination)
+    const prevUrlStatusRef = useRef(urlStatusParam);
+    useEffect(() => {
+        if (urlStatusParam === prevUrlStatusRef.current) return;
+        prevUrlStatusRef.current = urlStatusParam;
+        if (VALID_STATUS_FILTERS.has(urlStatusParam)) {
+            setFilterStatus(urlStatusParam);
+        }
+    }, [urlStatusParam]);
+
+    const applyStatusFilter = useCallback((nextStatus: string) => {
+        setFilterStatus(nextStatus);
+        const params = new URLSearchParams(searchParams.toString());
+        if (nextStatus) {
+            params.set("status", nextStatus);
+        } else {
+            params.delete("status");
+        }
+        params.set("page", "1");
+        prevUrlStatusRef.current = nextStatus;
+        router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    }, [pathname, router, searchParams]);
 
     const fetchCategories = useCallback(async () => {
         try {
@@ -83,25 +110,33 @@ function AssetsPageContent() {
         }
     }, []);
 
+    const assetsAbortRef = useRef<AbortController | null>(null);
+
     const fetchAssets = useCallback(async () => {
+        assetsAbortRef.current?.abort();
+        const controller = new AbortController();
+        assetsAbortRef.current = controller;
+
         try {
             setLoading(true);
             setLoadError("");
             const params = new URLSearchParams();
             if (filterCategory) params.set("category", filterCategory);
-            if (filterStatus && filterStatus !== "ALL") params.set("status", filterStatus);
-            if (filterKondisi && filterKondisi !== "ALL") params.set("kondisi", filterKondisi);
+            if (filterStatus) params.set("status", filterStatus);
+            if (filterKondisi) params.set("kondisi", filterKondisi);
             if (debouncedSearch) params.set("search", debouncedSearch);
             params.set("page", String(currentPage));
             params.set("limit", String(pageSize));
             params.set("excludeCategory", "NUM");
 
-            const res = await fetch(`/api/assets?${params.toString()}`);
+            const res = await fetch(`/api/assets?${params.toString()}`, { signal: controller.signal });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Daftar aset belum dapat dimuat."));
             const data = await res.json();
+            if (controller.signal.aborted) return;
             setAssets(data.data || []);
             setTotalItems(data.total || 0);
         } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") return;
             reportClientError("AssetsPage", "Gagal mengambil data aset", error, {
                 currentPage,
                 pageSize,
@@ -119,7 +154,9 @@ function AssetsPageContent() {
                 )
             );
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
         }
     }, [filterCategory, filterStatus, filterKondisi, debouncedSearch, currentPage, pageSize]);
 
@@ -136,6 +173,7 @@ function AssetsPageContent() {
 
     useEffect(() => {
         void fetchAssets();
+        return () => assetsAbortRef.current?.abort();
     }, [fetchAssets]);
 
     useEffect(() => {
@@ -143,13 +181,18 @@ function AssetsPageContent() {
         void fetchCategories();
     }, [fetchStats, fetchCategories]);
 
+    const prevSearchRef = useRef("");
     useEffect(() => {
+        const trimmed = searchQuery.trim();
         const timeoutId = setTimeout(() => {
-            setDebouncedSearch(searchQuery.trim());
-            if (searchQuery.trim()) resetPage();
+            if (trimmed !== prevSearchRef.current) {
+                prevSearchRef.current = trimmed;
+                setDebouncedSearch(trimmed);
+                resetPageRef.current();
+            }
         }, 300);
         return () => clearTimeout(timeoutId);
-    }, [searchQuery, resetPage]);
+    }, [searchQuery]);
 
     const executeExportXlsx = async () => {
         setExporting(true);
@@ -158,7 +201,7 @@ function AssetsPageContent() {
             if (filterCategory) params.set("category", filterCategory);
             if (filterStatus) params.set("status", filterStatus);
             if (filterKondisi) params.set("kondisi", filterKondisi);
-            if (searchQuery.trim()) params.set("search", searchQuery.trim());
+            if (debouncedSearch) params.set("search", debouncedSearch);
             params.set("excludeCategory", "NUM");
 
             const res = await fetch(`/api/assets/export?${params.toString()}`);
@@ -179,7 +222,7 @@ function AssetsPageContent() {
                 filterCategory,
                 filterStatus,
                 filterKondisi,
-                searchQuery,
+                debouncedSearch,
             });
             toast(
                 getFriendlyClientErrorMessage(
@@ -195,12 +238,16 @@ function AssetsPageContent() {
 
     const handleExportXlsx = () => {
         if (exporting) return;
-        const hasFilter = Boolean(filterCategory || filterStatus || filterKondisi || searchQuery.trim());
+        if (totalItems === 0) {
+            toast("Belum ada data aset yang sesuai untuk diekspor.", "warning");
+            return;
+        }
+        const hasFilter = Boolean(filterCategory || filterStatus || filterKondisi || debouncedSearch);
         confirm({
             title: "Ekspor data aset ke Excel?",
             message: hasFilter
-                ? `Sistem akan mengunduh ${totalItems} data aset sesuai filter yang sedang aktif dalam format Excel (.xlsx).`
-                : `Sistem akan mengunduh seluruh ${totalItems} data aset dalam format Excel (.xlsx).`,
+                ? `Sistem akan mengunduh ${totalItems.toLocaleString("id-ID")} data aset sesuai filter yang sedang aktif dalam format Excel (.xlsx).`
+                : `Sistem akan mengunduh seluruh ${totalItems.toLocaleString("id-ID")} data aset dalam format Excel (.xlsx).`,
             confirmLabel: "Unduh Excel",
             cancelLabel: "Batal",
             variant: "info",
@@ -217,7 +264,7 @@ function AssetsPageContent() {
             variant: "danger",
             onConfirm: async () => {
                 try {
-                    const res = await fetch(`/api/assets/${asset.id}`, { method: "DELETE" });
+                    const res = await fetch(`/api/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" });
                     if (!res.ok) {
                         throw new Error(await getResponseErrorMessage(res, "Aset belum berhasil dihapus."));
                     }
@@ -237,7 +284,16 @@ function AssetsPageContent() {
         });
     };
 
-    const hasActiveFilters = Boolean(searchQuery || filterCategory || filterStatus || filterKondisi);
+    const hasActiveFilters = Boolean(searchQuery.trim() || filterCategory || filterStatus || filterKondisi);
+
+    const handleResetFilters = () => {
+        prevSearchRef.current = "";
+        setSearchQuery("");
+        setDebouncedSearch("");
+        setFilterCategory("");
+        setFilterKondisi("");
+        applyStatusFilter("");
+    };
 
     return (
         <div className="flex flex-col gap-6">
@@ -273,7 +329,7 @@ function AssetsPageContent() {
                     </button>
                     <button
                         type="button"
-                        disabled={exporting}
+                        disabled={exporting || totalItems === 0}
                         onClick={handleExportXlsx}
                         className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] px-3.5 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
@@ -298,17 +354,17 @@ function AssetsPageContent() {
 
             {/* Statistik Ringkas */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                <StatCard icon={<Package />} label="Total Aset" value={stats?.total ?? 0} bg="var(--neutral-bg)" color="var(--neutral)" />
+                <StatCard icon={<Package />} label="Total Aset" value={(stats?.total ?? 0).toLocaleString("id-ID")} bg="var(--neutral-bg)" color="var(--neutral)" />
                 <StatCard icon={<TrendingUp />} label="Total Nilai Aset" value={formatRupiah(stats?.totalNilai ?? 0)} bg="var(--info-bg)" color="var(--info)" />
-                <StatCard icon={<CheckCircle />} label="Tersedia (Stok GA)" value={stats?.available ?? 0} bg="var(--success-bg)" color="var(--success)" />
-                <StatCard icon={<Wrench />} label="Perbaikan" value={stats?.maintenance ?? 0} bg="var(--warning-bg)" color="var(--warning)" />
-                <StatCard icon={<AlertCircle />} label="Kondisi Rusak" value={stats?.rusak ?? 0} bg="var(--destructive-bg)" color="var(--destructive-text)" />
+                <StatCard icon={<CheckCircle />} label="Tersedia (Stok GA)" value={(stats?.available ?? 0).toLocaleString("id-ID")} bg="var(--success-bg)" color="var(--success)" />
+                <StatCard icon={<Wrench />} label="Perbaikan" value={(stats?.maintenance ?? 0).toLocaleString("id-ID")} bg="var(--warning-bg)" color="var(--warning)" />
+                <StatCard icon={<AlertCircle />} label="Kondisi Rusak" value={(stats?.rusak ?? 0).toLocaleString("id-ID")} bg="var(--destructive-bg)" color="var(--destructive-text)" />
             </div>
 
             {loadError && (
                 <div
                     role="alert"
-                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
+                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
                 >
                     <div className="flex items-start gap-2">
                         <AlertCircle size={18} className="shrink-0 mt-0.5" />
@@ -343,19 +399,19 @@ function AssetsPageContent() {
                         <div className="flex flex-wrap gap-2">
                             <select
                                 value={filterCategory}
-                                onChange={(e) => { setFilterCategory(e.target.value); resetPage(); }}
+                                onChange={(e) => { setFilterCategory(e.target.value); resetToFirstPage(); }}
                                 aria-label="Filter kategori aset"
                                 className="px-3 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--ring)] shadow-sm"
                             >
                                 <option value="">Semua Kategori</option>
                                 {categories.filter(c => c.prefix !== "NUM").map(cat => (
-                                    <option key={cat.id} value={cat.prefix}>{cat.name}</option>
+                                    <option key={cat.id} value={cat.prefix}>{formatCategoryBadgeName(cat.name)}</option>
                                 ))}
                             </select>
 
                             <select
                                 value={filterKondisi}
-                                onChange={(e) => { setFilterKondisi(e.target.value); resetPage(); }}
+                                onChange={(e) => { setFilterKondisi(e.target.value); resetToFirstPage(); }}
                                 aria-label="Filter kondisi aset"
                                 className="px-3 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--ring)] shadow-sm"
                             >
@@ -368,14 +424,7 @@ function AssetsPageContent() {
                             {hasActiveFilters && (
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        setSearchQuery("");
-                                        setDebouncedSearch("");
-                                        setFilterCategory("");
-                                        setFilterStatus("");
-                                        setFilterKondisi("");
-                                        resetPage();
-                                    }}
+                                    onClick={handleResetFilters}
                                     className="px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--destructive-text)] transition-colors"
                                 >
                                     Atur Ulang Filter
@@ -386,13 +435,13 @@ function AssetsPageContent() {
 
                     {/* Pil Status */}
                     <div className="flex justify-between items-center gap-2 bg-[var(--card)] p-1.5 rounded-xl border border-[var(--border)]">
-                        <div className="flex gap-1.5 overflow-x-auto hide-scrollbar">
-                            <FilterPill active={filterStatus === ""} label="Semua Status" onClick={() => { setFilterStatus(""); resetPage(); }} />
-                            <FilterPill active={filterStatus === "AVAILABLE"} label="Tersedia" onClick={() => { setFilterStatus("AVAILABLE"); resetPage(); }} />
-                            <FilterPill active={filterStatus === "IN_USE"} label="Digunakan" onClick={() => { setFilterStatus("IN_USE"); resetPage(); }} />
-                            <FilterPill active={filterStatus === "MAINTENANCE"} label="Perbaikan" onClick={() => { setFilterStatus("MAINTENANCE"); resetPage(); }} />
-                            <FilterPill active={filterStatus === "RETIRED"} label="Nonaktif" onClick={() => { setFilterStatus("RETIRED"); resetPage(); }} />
-                            <FilterPill active={filterStatus === "COMPANY_OWNED"} label="Milik Perusahaan" onClick={() => { setFilterStatus("COMPANY_OWNED"); resetPage(); }} />
+                        <div className="flex gap-1.5 overflow-x-auto">
+                            <FilterPill active={filterStatus === ""} label="Semua Status" onClick={() => applyStatusFilter("")} />
+                            <FilterPill active={filterStatus === "AVAILABLE"} label="Tersedia" onClick={() => applyStatusFilter("AVAILABLE")} />
+                            <FilterPill active={filterStatus === "IN_USE"} label="Digunakan" onClick={() => applyStatusFilter("IN_USE")} />
+                            <FilterPill active={filterStatus === "MAINTENANCE"} label="Perbaikan" onClick={() => applyStatusFilter("MAINTENANCE")} />
+                            <FilterPill active={filterStatus === "RETIRED"} label="Nonaktif" onClick={() => applyStatusFilter("RETIRED")} />
+                            <FilterPill active={filterStatus === "COMPANY_OWNED"} label="Milik Perusahaan" onClick={() => applyStatusFilter("COMPANY_OWNED")} />
                         </div>
 
                         <button
@@ -430,8 +479,8 @@ function AssetsPageContent() {
                                 </TableRow>
                             ) : loadError ? (
                                 <TableRow>
-                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--destructive-text)]">
-                                        {loadError}
+                                    <TableCell colSpan={7} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        Data belum tersedia. Gunakan tombol Coba Lagi di atas untuk memuat ulang.
                                     </TableCell>
                                 </TableRow>
                             ) : assets.length === 0 ? (
@@ -450,9 +499,23 @@ function AssetsPageContent() {
                                         className="hover:bg-[var(--secondary)] transition-colors cursor-pointer group"
                                     >
                                         <TableCell className="font-mono text-xs font-semibold text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">
-                                            {asset.assetCode}
+                                            <Link
+                                                href={`/ga/assets/${asset.id}`}
+                                                onClick={e => e.stopPropagation()}
+                                                className="hover:underline focus:outline-none focus:underline"
+                                            >
+                                                {asset.assetCode}
+                                            </Link>
                                         </TableCell>
-                                        <TableCell className="font-medium text-[var(--text-primary)]">{asset.name}</TableCell>
+                                        <TableCell className="font-medium text-[var(--text-primary)]">
+                                            <Link
+                                                href={`/ga/assets/${asset.id}`}
+                                                onClick={e => e.stopPropagation()}
+                                                className="hover:underline focus:outline-none focus:underline"
+                                            >
+                                                {asset.name}
+                                            </Link>
+                                        </TableCell>
                                         <TableCell>
                                             <CategoryBadge prefix={asset.category?.prefix} name={asset.category?.name || "Aset"} />
                                         </TableCell>
@@ -482,15 +545,14 @@ function AssetsPageContent() {
                                         </TableCell>
                                         <TableCell onClick={e => e.stopPropagation()}>
                                             <div className="flex items-center justify-end gap-1">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => router.push(`/ga/assets/${asset.id}/edit`)}
+                                                <Link
+                                                    href={`/ga/assets/${asset.id}/edit`}
                                                     className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--category-1)] hover:bg-[var(--category-1-bg)] transition-colors"
                                                     title="Ubah aset"
                                                     aria-label={`Ubah aset ${asset.name}`}
                                                 >
                                                     <Pencil size={14} />
-                                                </button>
+                                                </Link>
                                                 <button
                                                     type="button"
                                                     onClick={() => handleDelete(asset)}

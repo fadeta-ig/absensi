@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { canManageGa, canManageHr, canReadAssets } from "@/lib/permissions";
-import { getAssets } from "@/lib/services/assetService";
-import { getAssetKondisiLabel, getAssetStatusLabel, getHolderDisplayName } from "@/features/ga/lib/assetLabels";
+import {
+    canReadGaAssets,
+    formatCategoryBadgeName,
+    getAssetKondisiLabel,
+    getAssets,
+    getAssetStatusLabel,
+    getHolderDisplayName,
+    isGaOperator,
+    sanitizeSpreadsheetCell,
+    VALID_ASSET_CONDITIONS,
+    VALID_ASSET_STATUSES,
+} from "@/lib/services/assetService";
 import { formatDisplayDate } from "@/lib/utils";
 import { toWIBDateString } from "@/lib/timezone";
 import ExcelJS from "exceljs";
@@ -10,17 +19,27 @@ import ExcelJS from "exceljs";
 export async function GET(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session) && !canManageHr(session) && !canReadAssets(session)) return forbiddenResponse();
+    if (!canReadGaAssets(session)) return forbiddenResponse();
 
     try {
         const { searchParams } = new URL(request.url);
         const category = searchParams.get("category") ?? undefined;
         const excludeCategory = searchParams.get("excludeCategory") ?? undefined;
-        const status = searchParams.get("status") ?? undefined;
-        const kondisi = searchParams.get("kondisi") ?? undefined;
+        const rawStatus = searchParams.get("status");
+        const rawKondisi = searchParams.get("kondisi");
         const search = searchParams.get("search") ?? undefined;
 
-        const includeCompanyOwned = canManageGa(session);
+        if (rawStatus && rawStatus !== "ALL" && !(VALID_ASSET_STATUSES as readonly string[]).includes(rawStatus)) {
+            return NextResponse.json({ error: "Filter status aset tidak valid." }, { status: 400 });
+        }
+        if (rawKondisi && rawKondisi !== "ALL" && !(VALID_ASSET_CONDITIONS as readonly string[]).includes(rawKondisi)) {
+            return NextResponse.json({ error: "Filter kondisi aset tidak valid." }, { status: 400 });
+        }
+
+        const status = rawStatus && rawStatus !== "ALL" ? rawStatus : undefined;
+        const kondisi = rawKondisi && rawKondisi !== "ALL" ? rawKondisi : undefined;
+
+        const includeCompanyOwned = isGaOperator(session);
         const result = await getAssets({
             includeCompanyOwned,
             category,
@@ -32,6 +51,7 @@ export async function GET(request: NextRequest) {
         });
 
         const assets = result.data;
+        const isTruncated = result.total > assets.length;
 
         const workbook = new ExcelJS.Workbook();
         workbook.creator = "WITS";
@@ -54,7 +74,9 @@ export async function GET(request: NextRequest) {
 
         worksheet.mergeCells("A2:K2");
         const subtitleCell = worksheet.getCell("A2");
-        subtitleCell.value = `Tanggal Cetak: ${formatDisplayDate(new Date())} | Total Aset: ${assets.length}`;
+        subtitleCell.value = isTruncated
+            ? `Tanggal Cetak: ${formatDisplayDate(new Date())} | Menampilkan ${assets.length} dari ${result.total} aset (batas ekspor 5.000 baris)`
+            : `Tanggal Cetak: ${formatDisplayDate(new Date())} | Total Aset: ${assets.length}`;
         subtitleCell.font = { name: "Arial", size: 10, italic: true };
         subtitleCell.alignment = { vertical: "middle", horizontal: "center" };
 
@@ -104,16 +126,16 @@ export async function GET(request: NextRequest) {
 
             const row = worksheet.addRow([
                 index + 1,
-                a.assetCode,
-                a.name,
-                a.category?.name || "-",
-                a.manufacturer || "-",
-                a.serialNumber || "-",
+                sanitizeSpreadsheetCell(a.assetCode),
+                sanitizeSpreadsheetCell(a.name),
+                sanitizeSpreadsheetCell(a.category?.name ? formatCategoryBadgeName(a.category.name) : "-"),
+                sanitizeSpreadsheetCell(a.manufacturer || "-"),
+                sanitizeSpreadsheetCell(a.serialNumber || "-"),
                 getAssetKondisiLabel(a.kondisi),
                 getAssetStatusLabel(a.status),
-                `${holderName}${dept}`,
+                sanitizeSpreadsheetCell(`${holderName}${dept}`),
                 a.purchaseDate ? formatDisplayDate(a.purchaseDate) : "-",
-                a.purchasePrice ?? 0,
+                a.purchasePrice !== null && a.purchasePrice !== undefined ? a.purchasePrice : "-",
             ]);
 
             row.eachCell((cell, colNumber) => {
@@ -128,8 +150,12 @@ export async function GET(request: NextRequest) {
                 if ([1, 10].includes(colNumber)) {
                     cell.alignment = { vertical: "middle", horizontal: "center" };
                 } else if (colNumber === 11) {
-                    cell.alignment = { vertical: "middle", horizontal: "right" };
-                    cell.numFmt = '"Rp"#,##0';
+                    if (typeof cell.value === "number") {
+                        cell.alignment = { vertical: "middle", horizontal: "right" };
+                        cell.numFmt = '"Rp"#,##0';
+                    } else {
+                        cell.alignment = { vertical: "middle", horizontal: "center" };
+                    }
                 } else {
                     cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
                 }
@@ -162,6 +188,8 @@ export async function GET(request: NextRequest) {
         const response = new NextResponse(buffer);
         response.headers.set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.headers.set("Content-Disposition", `attachment; filename="Data_Aset_WITS_${toWIBDateString()}.xlsx"`);
+        response.headers.set("Cache-Control", "private, no-store");
+        response.headers.set("X-Content-Type-Options", "nosniff");
 
         return response;
     } catch (err) {

@@ -10,8 +10,8 @@ export function KondisiBadge({ kondisi }: { kondisi: string }) {
     const c = getAssetKondisiMeta(kondisi);
     return (
         <span
-            className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-            style={{ color: c.color, backgroundColor: c.bg }}
+            className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+            style={{ color: c.color, backgroundColor: c.bg, borderColor: c.border ?? "transparent" }}
         >
             {c.label}
         </span>
@@ -22,8 +22,8 @@ export function StatusBadge({ status }: { status: string }) {
     const c = getAssetStatusMeta(status);
     return (
         <span
-            className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-            style={{ color: c.color, backgroundColor: c.bg }}
+            className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+            style={{ color: c.color, backgroundColor: c.bg, borderColor: c.border ?? "transparent" }}
         >
             {c.label}
         </span>
@@ -39,7 +39,7 @@ export function HolderIcon({ holderType }: { holderType: string }) {
         COMPANY_OWNED: <Archive size={13} color="var(--neutral)" aria-hidden="true" />,
     };
     return (
-        <span className="inline-flex items-center">
+        <span className="inline-flex items-center shrink-0">
             {icons[holderType] ?? <HelpCircle size={13} color="var(--neutral)" aria-hidden="true" />}
         </span>
     );
@@ -63,11 +63,10 @@ export function CategoryBadge({ prefix, name }: { prefix?: string; name: string 
 
     return (
         <span
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+            className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-semibold"
             style={{ color: colorTheme.c, backgroundColor: colorTheme.bg }}
-            title={displayName}
+            title={prefix ? `${displayName} (${prefix})` : displayName}
         >
-            {prefix && <span className="opacity-75">[{prefix}]</span>}
             {displayName}
         </span>
     );

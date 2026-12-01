@@ -1,13 +1,22 @@
+"use client";
+
 import { useState } from "react";
-import { UserCheck, ArrowRight, Trash2, Wrench, AlertCircle, Clock, Upload, Loader2, FileText } from "lucide-react";
+import { UserCheck, ArrowRight, Trash2, Wrench, AlertCircle, Clock, Upload, Loader2, FileText, Package, RefreshCw } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AssetHistoryRow } from "@/lib/types/asset";
 import { KondisiBadge } from "@/features/ga/components/badges/AssetBadges";
-import { formatFileSize, getHistoryActionLabel } from "@/features/ga/lib/assetLabels";
+import { formatFileSize, getHistoryActionLabel, getHolderDisplayName } from "@/features/ga/lib/assetLabels";
 import { formatDisplayDateTime } from "@/lib/utils";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+
+const ALLOWED_BAST_TYPES = new Set([
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+]);
 
 export function HistoryTab({
     history,
@@ -29,6 +38,15 @@ export function HistoryTab({
         const file = e.target.files?.[0];
         e.target.value = "";
         if (!file) return;
+
+        if (!ALLOWED_BAST_TYPES.has(file.type)) {
+            toast("Format berkas tidak didukung. Gunakan PDF atau gambar JPG, PNG, atau WEBP.", "error");
+            return;
+        }
+        if (file.size <= 0) {
+            toast("Berkas kosong tidak dapat diunggah. Pilih berkas BAST yang valid.", "error");
+            return;
+        }
 
         confirm({
             title: isRevision ? "Unggah revisi dokumen BAST?" : "Unggah dokumen BAST?",
@@ -75,7 +93,7 @@ export function HistoryTab({
             onConfirm: async () => {
                 setDeletingBastId(bastId);
                 try {
-                    const res = await fetch(`/api/assets/bast/${bastId}`, { method: "DELETE" });
+                    const res = await fetch(`/api/assets/bast/${encodeURIComponent(bastId)}`, { method: "DELETE" });
                     if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Dokumen BAST belum berhasil dihapus."));
                     await onRefresh();
                     toast("Dokumen BAST berhasil dihapus.", "success");
@@ -98,9 +116,18 @@ export function HistoryTab({
     if (!loaded) return <div className="py-8 text-center text-[var(--text-muted)] text-sm">Memuat riwayat mutasi...</div>;
     if (error) {
         return (
-            <div className="flex items-start justify-center gap-2 py-8 text-center text-sm text-[var(--destructive-text)]" role="alert">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
+            <div className="flex flex-col items-center justify-center gap-3 py-8 text-center text-sm text-[var(--destructive-text)]" role="alert">
+                <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => void onRefresh()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--secondary)]"
+                >
+                    <RefreshCw size={13} /> Coba Lagi
+                </button>
             </div>
         );
     }
@@ -109,6 +136,7 @@ export function HistoryTab({
     }
 
     const ACTION_STYLE: Record<string, { icon: LucideIcon; color: string; bg: string; border: string }> = {
+        registered: { icon: Package, color: "var(--success)", bg: "var(--success-bg)", border: "var(--success-border)" },
         assigned: { icon: UserCheck, color: "var(--info)", bg: "var(--info-bg)", border: "var(--info-border)" },
         returned: { icon: ArrowRight, color: "var(--success)", bg: "var(--success-bg)", border: "var(--success-border)" },
         retired: { icon: Trash2, color: "var(--destructive-text)", bg: "var(--destructive-bg)", border: "var(--destructive-border)" },
@@ -128,13 +156,15 @@ export function HistoryTab({
                 const Icon = style.icon;
                 const requiresBast = h.action === "assigned" || h.action === "returned";
                 const hasExistingBast = Boolean(h.bastDocuments && h.bastDocuments.length > 0);
+                const fromLabel = getHolderDisplayName(h.fromHolderType ?? "GA_POOL", null, h.fromName);
+                const toLabel = getHolderDisplayName(h.toHolderType, null, h.toName);
 
                 return (
                     <div
                         key={h.id}
                         className="flex flex-col p-3.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] transition-colors"
                     >
-                        <div className="flex gap-3 w-full">
+                        <div className="flex flex-wrap sm:flex-nowrap gap-3 w-full">
                             <div
                                 className="w-9 h-9 rounded-lg flex items-center justify-center border shrink-0"
                                 style={{ color: style.color, backgroundColor: style.bg, borderColor: style.border }}
@@ -149,11 +179,11 @@ export function HistoryTab({
                                     <KondisiBadge kondisi={h.kondisiSaat} />
                                 </div>
                                 <div className="text-xs text-[var(--text-secondary)] mt-1">
-                                    {h.fromName ?? "Stok GA"} <span className="mx-1">&rarr;</span> {h.toName ?? "Stok GA"}
+                                    {fromLabel} <span className="mx-1">&rarr;</span> {toLabel}
                                 </div>
                                 {h.notes && <p className="text-xs text-[var(--text-muted)] mt-1 italic">{h.notes}</p>}
                             </div>
-                            <div className="text-right shrink-0">
+                            <div className="text-left sm:text-right shrink-0 w-full sm:w-auto pl-12 sm:pl-0">
                                 <span className="text-[11px] text-[var(--text-muted)] block">{formatDisplayDateTime(h.createdAt)}</span>
                                 <span className="text-[11px] text-[var(--text-muted)] block">{h.performedBy}</span>
                             </div>
@@ -162,16 +192,20 @@ export function HistoryTab({
                         {/* Bagian BAST */}
                         {requiresBast && (
                             <div className="mt-3 sm:pl-12 border-t border-dashed border-[var(--border)] pt-3">
-                                <div className="flex items-center justify-between mb-2 gap-2">
+                                <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
                                     <span className="text-[11px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
                                         Dokumen BAST
                                     </span>
-                                    <label className="cursor-pointer flex items-center gap-1.5 text-xs font-semibold text-[var(--category-1)] bg-[var(--category-1-bg)] px-2.5 py-1 rounded-lg hover:opacity-90 transition-opacity">
+                                    <label
+                                        className={`flex items-center gap-1.5 text-xs font-semibold text-[var(--category-1)] bg-[var(--category-1-bg)] px-2.5 py-1 rounded-lg transition-opacity focus-within:ring-2 focus-within:ring-[var(--ring)] ${
+                                            uploadingId === h.id ? "opacity-50 pointer-events-none" : "cursor-pointer hover:opacity-90"
+                                        }`}
+                                    >
                                         {uploadingId === h.id ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
                                         {hasExistingBast ? "Unggah Revisi" : "Unggah BAST"}
                                         <input
                                             type="file"
-                                            className="hidden"
+                                            className="sr-only"
                                             accept=".pdf,image/png,image/jpeg,image/webp"
                                             onChange={(e) => handleUploadBast(e, h.id, hasExistingBast)}
                                             disabled={uploadingId === h.id}
@@ -189,10 +223,10 @@ export function HistoryTab({
                                                 <div className="flex items-center gap-2 overflow-hidden">
                                                     <FileText size={14} className="text-[var(--category-1)] shrink-0" />
                                                     <a
-                                                        href={`/api/assets/bast/${doc.id}`}
+                                                        href={`/api/assets/bast/${encodeURIComponent(doc.id)}`}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
-                                                        className="font-medium text-[var(--text-primary)] hover:text-[var(--primary)] hover:underline truncate"
+                                                        className="font-medium text-[var(--text-primary)] hover:text-[var(--accent-foreground)] hover:underline truncate"
                                                     >
                                                         {doc.fileName}
                                                     </a>

@@ -1,10 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useState, useCallback, useMemo } from "react";
+import { Suspense, useEffect, useState, useCallback, useMemo, useRef } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
     Search, Plus, RefreshCw, Smartphone as SimIcon, CheckCircle,
-    AlertTriangle, AlertCircle, Download, Pencil, Trash2,
+    AlertTriangle, AlertCircle, Download, Pencil, Trash2, RotateCcw,
 } from "lucide-react";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import { useTablePagination } from "@/hooks/useTablePagination";
@@ -36,6 +37,16 @@ interface SimCardRow {
 
 type SimStatusFilter = "" | SimExpiryStatus;
 
+function sanitizeCsvValue(value: string | number | null | undefined, forceText = false): string {
+    let str = String(value ?? "");
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+    } else if (forceText && /^0\d+$/.test(str)) {
+        str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+}
+
 function SimCardDashboardContent() {
     const router = useRouter();
     const toast = useToast();
@@ -50,18 +61,26 @@ function SimCardDashboardContent() {
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const [filterStatus, setFilterStatus] = useState<SimStatusFilter>("");
 
+    const abortRef = useRef<AbortController | null>(null);
+
     const fetchSimCards = useCallback(async () => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
         try {
             setLoading(true);
             setLoadError("");
-            const res = await fetch("/api/sim-cards");
+            const res = await fetch("/api/sim-cards", { signal: controller.signal });
             if (!res.ok) {
                 throw new Error(await getResponseErrorMessage(res, "Daftar kartu SIM belum dapat dimuat."));
             }
 
             const data = (await res.json()) as { data?: SimCardRow[] };
+            if (controller.signal.aborted) return;
             setAllSims(Array.isArray(data.data) ? data.data : []);
         } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") return;
             reportClientError("SimCardDashboardPage", "Gagal mengambil data kartu SIM", error);
             setAllSims([]);
             setLoadError(
@@ -71,12 +90,15 @@ function SimCardDashboardContent() {
                 )
             );
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
         }
     }, []);
 
     useEffect(() => {
         void fetchSimCards();
+        return () => abortRef.current?.abort();
     }, [fetchSimCards]);
 
     const enrichedSims = useMemo(
@@ -109,6 +131,7 @@ function SimCardDashboardContent() {
             return (
                 sim.phoneNumber.toLowerCase().includes(q) ||
                 sim.provider.toLowerCase().includes(q) ||
+                (sim.notes?.toLowerCase().includes(q) ?? false) ||
                 (sim.assignedTo?.name.toLowerCase().includes(q) ?? false) ||
                 (sim.assignedTo?.departmentRel?.name.toLowerCase().includes(q) ?? false)
             );
@@ -122,13 +145,29 @@ function SimCardDashboardContent() {
     });
     const totalPages = Math.max(1, Math.ceil(filteredSims.length / pageSize));
 
+    const resetToFirstPage = useCallback(() => {
+        if (currentPage !== 1) {
+            setPage(1);
+        } else {
+            resetPage();
+        }
+    }, [currentPage, setPage, resetPage]);
+
+    const resetPageRef = useRef(resetToFirstPage);
+    resetPageRef.current = resetToFirstPage;
+
+    const prevSearchRef = useRef("");
     useEffect(() => {
+        const trimmed = searchQuery.trim();
         const timeoutId = setTimeout(() => {
-            setDebouncedSearch(searchQuery.trim());
-            if (searchQuery.trim()) resetPage();
+            if (trimmed !== prevSearchRef.current) {
+                prevSearchRef.current = trimmed;
+                setDebouncedSearch(trimmed);
+                resetPageRef.current();
+            }
         }, 300);
         return () => clearTimeout(timeoutId);
-    }, [searchQuery, resetPage]);
+    }, [searchQuery]);
 
     const paginatedSims = useMemo(() => {
         const [start, end] = getSliceIndices(filteredSims.length);
@@ -138,18 +177,18 @@ function SimCardDashboardContent() {
     const executeExportCsv = () => {
         setExporting(true);
         try {
-            const escapeCsv = (value: string | number | null | undefined) =>
-                `"${String(value ?? "").replace(/"/g, '""')}"`;
-            const headers = ["Nomor SIM", "Operator", "Status", "Pemegang", "Departemen", "Masa Berlaku"];
+            const headers = ["Nomor Telepon", "Operator", "Status", "Pemegang", "Departemen", "Masa Berlaku", "Catatan"];
             const rows = filteredSims.map((sim) => [
-                sim.phoneNumber,
-                sim.provider,
-                SIM_STATUS_META[sim.computedStatus].label,
-                sim.assignedTo?.name ?? "Stok GA (Tersedia)",
-                sim.assignedTo?.departmentRel?.name ?? "-",
-                sim.expiredDate ? formatDisplayDate(sim.expiredDate) : "-",
+                sanitizeCsvValue(sim.phoneNumber, true),
+                sanitizeCsvValue(sim.provider),
+                sanitizeCsvValue(SIM_STATUS_META[sim.computedStatus].label),
+                sanitizeCsvValue(sim.assignedTo?.name ?? "Stok GA (Tersedia)"),
+                sanitizeCsvValue(sim.assignedTo?.departmentRel?.name ?? "-"),
+                sanitizeCsvValue(sim.expiredDate ? formatDisplayDate(sim.expiredDate) : "-"),
+                sanitizeCsvValue(sim.notes ?? "-"),
             ]);
-            const csv = [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\n");
+            const headerLine = headers.map((h) => sanitizeCsvValue(h)).join(",");
+            const csv = [headerLine, ...rows.map((row) => row.join(","))].join("\n");
             const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
@@ -175,7 +214,7 @@ function SimCardDashboardContent() {
         }
         confirm({
             title: "Ekspor daftar kartu SIM ke CSV?",
-            message: `Sebanyak ${filteredSims.length} data kartu SIM sesuai tampilan saat ini akan diunduh sebagai berkas CSV.`,
+            message: `Sebanyak ${filteredSims.length.toLocaleString("id-ID")} data kartu SIM sesuai tampilan saat ini akan diunduh sebagai berkas CSV.`,
             confirmLabel: "Unduh CSV",
             cancelLabel: "Batal",
             variant: "info",
@@ -192,7 +231,7 @@ function SimCardDashboardContent() {
             variant: "danger",
             onConfirm: async () => {
                 try {
-                    const res = await fetch(`/api/sim-cards/${sim.id}`, { method: "DELETE" });
+                    const res = await fetch(`/api/sim-cards/${encodeURIComponent(sim.id)}`, { method: "DELETE" });
                     if (!res.ok) {
                         throw new Error(await getResponseErrorMessage(res, "Kartu SIM belum berhasil dihapus."));
                     }
@@ -226,6 +265,14 @@ function SimCardDashboardContent() {
 
     const hasActiveFilters = Boolean(searchQuery.trim() || filterStatus);
 
+    const handleResetFilters = () => {
+        prevSearchRef.current = "";
+        setSearchQuery("");
+        setDebouncedSearch("");
+        setFilterStatus("");
+        resetToFirstPage();
+    };
+
     return (
         <div className="flex flex-col gap-6 animate-in fade-in">
             {/* Header */}
@@ -239,7 +286,7 @@ function SimCardDashboardContent() {
                 <div className="flex gap-2 w-full md:w-auto flex-wrap">
                     <button
                         type="button"
-                        disabled={exporting}
+                        disabled={exporting || filteredSims.length === 0}
                         onClick={handleExportCsv}
                         className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
@@ -257,16 +304,16 @@ function SimCardDashboardContent() {
 
             {/* Statistik Ringkas */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <StatCard icon={<SimIcon />} label="Total Kartu SIM" value={simStats.total} bg="var(--neutral-bg)" color="var(--neutral)" />
-                <StatCard icon={<CheckCircle />} label="Aktif" value={simStats.active} bg="var(--success-bg)" color="var(--success)" />
-                <StatCard icon={<AlertTriangle />} label="Akan Kedaluwarsa" value={simStats.expiringSoon} bg="var(--warning-bg)" color="var(--warning)" />
-                <StatCard icon={<AlertCircle />} label="Kedaluwarsa" value={simStats.expired} bg="var(--destructive-bg)" color="var(--destructive-text)" />
+                <StatCard icon={<SimIcon />} label="Total Kartu SIM" value={simStats.total.toLocaleString("id-ID")} bg="var(--neutral-bg)" color="var(--neutral)" />
+                <StatCard icon={<CheckCircle />} label="Aktif" value={simStats.active.toLocaleString("id-ID")} bg="var(--success-bg)" color="var(--success)" />
+                <StatCard icon={<AlertTriangle />} label="Akan Kedaluwarsa" value={simStats.expiringSoon.toLocaleString("id-ID")} bg="var(--warning-bg)" color="var(--warning)" />
+                <StatCard icon={<AlertCircle />} label="Kedaluwarsa" value={simStats.expired.toLocaleString("id-ID")} bg="var(--destructive-bg)" color="var(--destructive-text)" />
             </div>
 
             {loadError && (
                 <div
                     role="alert"
-                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
+                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
                 >
                     <div className="flex items-start gap-2">
                         <AlertCircle size={18} className="shrink-0 mt-0.5" />
@@ -290,7 +337,7 @@ function SimCardDashboardContent() {
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" size={16} />
                             <input
                                 type="text"
-                                placeholder="Cari nomor telepon, operator, atau nama pemegang..."
+                                placeholder="Cari nomor telepon, operator, pemegang, atau catatan..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 className="w-full pl-9 pr-4 py-2 bg-[var(--card)] text-[var(--text-primary)] border border-[var(--border)] rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-all shadow-sm"
@@ -298,11 +345,11 @@ function SimCardDashboardContent() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <div className="flex gap-1.5 bg-[var(--card)] p-1 rounded-xl border border-[var(--border)] overflow-x-auto hide-scrollbar">
-                                <FilterPill active={filterStatus === ""} label="Semua" count={simStats.total} onClick={() => { setFilterStatus(""); resetPage(); }} />
-                                <FilterPill active={filterStatus === "ACTIVE"} label="Aktif" count={simStats.active} onClick={() => { setFilterStatus("ACTIVE"); resetPage(); }} />
-                                <FilterPill active={filterStatus === "EXPIRING_SOON"} label="Akan Kedaluwarsa" count={simStats.expiringSoon} onClick={() => { setFilterStatus("EXPIRING_SOON"); resetPage(); }} />
-                                <FilterPill active={filterStatus === "EXPIRED"} label="Kedaluwarsa" count={simStats.expired} onClick={() => { setFilterStatus("EXPIRED"); resetPage(); }} />
+                            <div className="flex gap-1.5 bg-[var(--card)] p-1 rounded-xl border border-[var(--border)] overflow-x-auto">
+                                <FilterPill active={filterStatus === ""} label="Semua" count={simStats.total} onClick={() => { setFilterStatus(""); resetToFirstPage(); }} />
+                                <FilterPill active={filterStatus === "ACTIVE"} label="Aktif" count={simStats.active} onClick={() => { setFilterStatus("ACTIVE"); resetToFirstPage(); }} />
+                                <FilterPill active={filterStatus === "EXPIRING_SOON"} label="Akan Kedaluwarsa" count={simStats.expiringSoon} onClick={() => { setFilterStatus("EXPIRING_SOON"); resetToFirstPage(); }} />
+                                <FilterPill active={filterStatus === "EXPIRED"} label="Kedaluwarsa" count={simStats.expired} onClick={() => { setFilterStatus("EXPIRED"); resetToFirstPage(); }} />
                             </div>
 
                             <button
@@ -316,6 +363,19 @@ function SimCardDashboardContent() {
                             </button>
                         </div>
                     </div>
+
+                    {hasActiveFilters && (
+                        <div className="flex justify-end pt-2 border-t border-[var(--border)]">
+                            <button
+                                type="button"
+                                onClick={handleResetFilters}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--destructive-text)] transition-colors"
+                            >
+                                <RotateCcw size={13} />
+                                Atur Ulang Filter
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 <div className="flex-1">
@@ -339,16 +399,27 @@ function SimCardDashboardContent() {
                                 </TableRow>
                             ) : loadError ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--destructive-text)]">
-                                        {loadError}
+                                    <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">
+                                        Data belum tersedia. Gunakan tombol Coba Lagi di atas untuk memuat ulang.
                                     </TableCell>
                                 </TableRow>
                             ) : paginatedSims.length === 0 ? (
                                 <TableRow>
                                     <TableCell colSpan={6} className="px-6 py-12 text-center text-[var(--text-muted)]">
-                                        {hasActiveFilters
-                                            ? "Tidak ada kartu SIM yang cocok dengan filter saat ini."
-                                            : "Belum ada kartu SIM terdaftar. Klik Tambah Kartu SIM untuk mulai mencatat."}
+                                        <p>
+                                            {hasActiveFilters
+                                                ? "Tidak ada kartu SIM yang cocok dengan filter saat ini."
+                                                : "Belum ada kartu SIM terdaftar. Klik Tambah Kartu SIM untuk mulai mencatat."}
+                                        </p>
+                                        {hasActiveFilters && (
+                                            <button
+                                                type="button"
+                                                onClick={handleResetFilters}
+                                                className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--secondary)]"
+                                            >
+                                                <RotateCcw size={13} /> Atur Ulang Filter
+                                            </button>
+                                        )}
                                     </TableCell>
                                 </TableRow>
                             ) : (
@@ -357,7 +428,19 @@ function SimCardDashboardContent() {
                                         key={sim.id}
                                         className="hover:bg-[var(--secondary)] transition-colors cursor-default"
                                     >
-                                        <TableCell className="font-mono font-bold text-[var(--text-primary)]">{sim.phoneNumber}</TableCell>
+                                        <TableCell>
+                                            <div className="flex flex-col">
+                                                <span className="font-mono font-bold text-[var(--text-primary)]">{sim.phoneNumber}</span>
+                                                {sim.notes && (
+                                                    <span
+                                                        className="text-[11px] text-[var(--text-muted)] max-w-[220px] truncate mt-0.5"
+                                                        title={sim.notes}
+                                                    >
+                                                        {sim.notes}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </TableCell>
                                         <TableCell className="font-medium text-[var(--text-secondary)]">{sim.provider}</TableCell>
                                         <TableCell>{renderSimBadge(sim.computedStatus)}</TableCell>
                                         <TableCell>
@@ -382,15 +465,14 @@ function SimCardDashboardContent() {
                                         </TableCell>
                                         <TableCell>
                                             <div className="flex items-center justify-end gap-1">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => router.push(`/ga/sim/${sim.id}/edit`)}
+                                                <Link
+                                                    href={`/ga/sim/${sim.id}/edit`}
                                                     title="Ubah kartu SIM"
                                                     aria-label={`Ubah kartu SIM ${sim.phoneNumber}`}
                                                     className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--category-1)] hover:bg-[var(--category-1-bg)] transition-colors"
                                                 >
                                                     <Pencil size={14} />
-                                                </button>
+                                                </Link>
                                                 <button
                                                     type="button"
                                                     onClick={() => handleDelete(sim)}

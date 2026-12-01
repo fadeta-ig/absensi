@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useState, useMemo, useCallback } from "react";
+import { Suspense, useEffect, useState, useMemo, useCallback, useRef } from "react";
 import {
-    Ticket, Search, MessageSquare, CheckCircle, XCircle, Clock,
+    Ticket, Search, MessageSquare, CheckCircle, XCircle, X, Clock,
     Package, Monitor, Loader2, ArrowRight, AlertCircle, RotateCcw,
 } from "lucide-react";
 import { useToast } from "@/components/Toast";
@@ -53,19 +53,30 @@ function GATicketsContent() {
     const [newStatus, setNewStatus] = useState<TicketStatus>("IN_PROGRESS");
     const [gaResponse, setGaResponse] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const hasTopDialogOpen = () =>
+        typeof document !== "undefined" &&
+        document.querySelectorAll('[role="dialog"][aria-modal="true"]').length > 1;
+
+    const abortRef = useRef<AbortController | null>(null);
 
     const fetchTickets = useCallback(async () => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
         setLoading(true);
         setLoadError("");
         try {
-            const res = await fetch("/api/ga/tickets");
+            const res = await fetch("/api/ga/tickets", { signal: controller.signal });
             if (!res.ok) {
                 throw new Error(await getResponseErrorMessage(res, "Daftar tiket belum dapat dimuat."));
             }
 
             const data = await res.json();
+            if (controller.signal.aborted) return;
             setTickets(Array.isArray(data) ? data : []);
         } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") return;
             reportClientError("GATicketsPage", "Gagal memuat data tiket GA", err);
             const message = getFriendlyClientErrorMessage(
                 err,
@@ -73,14 +84,16 @@ function GATicketsContent() {
             );
             setTickets([]);
             setLoadError(message);
-            toast(message, "error");
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
         }
-    }, [toast]);
+    }, []);
 
     useEffect(() => {
         void fetchTickets();
+        return () => abortRef.current?.abort();
     }, [fetchTickets]);
 
     const filteredTickets = useMemo(() => {
@@ -105,6 +118,14 @@ function GATicketsContent() {
         defaultPageSize: 9,
     });
     const totalPages = Math.max(1, Math.ceil(filteredTickets.length / pageSize));
+
+    const resetToFirstPage = useCallback(() => {
+        if (currentPage !== 1) {
+            setPage(1);
+        } else {
+            resetPage();
+        }
+    }, [currentPage, setPage, resetPage]);
 
     const paginatedTickets = useMemo(() => {
         const [start, end] = getSliceIndices(filteredTickets.length);
@@ -178,7 +199,7 @@ function GATicketsContent() {
 
         return (
             <span
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 whitespace-nowrap"
                 style={{ color: meta.color, backgroundColor: meta.bg, borderColor: meta.border }}
             >
                 {icon}
@@ -190,17 +211,27 @@ function GATicketsContent() {
     const resetFilters = () => {
         setSearch("");
         setStatusFilter("ALL");
-        resetPage();
+        resetToFirstPage();
     };
 
     const hasActiveFilters = Boolean(search.trim() || statusFilter !== "ALL");
+
+    const getResponseBoxStyle = (status: TicketStatus) => {
+        if (status === "REJECTED") {
+            return "bg-[var(--destructive-bg)] text-[var(--destructive-text)] border-[var(--destructive-border)]";
+        }
+        if (status === "IN_PROGRESS" || status === "PENDING") {
+            return "bg-[var(--info-bg)] text-[var(--info)] border-[var(--info-border)]";
+        }
+        return "bg-[var(--success-bg)] text-[var(--success)] border-[var(--success-border)]";
+    };
 
     return (
         <div className="space-y-6 animate-[fadeIn_0.5s_ease]">
             {/* Header */}
             <div>
                 <h1 className="text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                    <Ticket className="w-6 h-6 text-[var(--primary)]" />
+                    <Ticket className="w-6 h-6 text-[var(--accent-foreground)]" />
                     Tiket & Permintaan Aset
                 </h1>
                 <p className="text-sm text-[var(--text-secondary)] mt-1">
@@ -211,7 +242,7 @@ function GATicketsContent() {
             {loadError && (
                 <div
                     role="alert"
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] p-3.5 text-sm text-[var(--destructive-text)]"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] p-3.5 text-sm text-[var(--destructive-text)]"
                 >
                     <div className="flex items-start gap-2">
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -237,7 +268,7 @@ function GATicketsContent() {
                             placeholder="Cari kode tiket, judul, aset, atau nama pelapor..."
                             className="form-input pl-10 w-full"
                             value={search}
-                            onChange={(e) => { setSearch(e.target.value); resetPage(); }}
+                            onChange={(e) => { setSearch(e.target.value); resetToFirstPage(); }}
                         />
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -245,7 +276,8 @@ function GATicketsContent() {
                             <button
                                 key={status}
                                 type="button"
-                                onClick={() => { setStatusFilter(status); resetPage(); }}
+                                aria-pressed={statusFilter === status}
+                                onClick={() => { setStatusFilter(status); resetToFirstPage(); }}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                                     statusFilter === status
                                         ? "bg-[var(--primary)] text-white shadow-sm"
@@ -263,7 +295,7 @@ function GATicketsContent() {
                         <button
                             type="button"
                             onClick={resetFilters}
-                            className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--primary)] transition-colors"
+                            className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--accent-foreground)] transition-colors"
                         >
                             <RotateCcw className="w-3.5 h-3.5" />
                             Atur Ulang Filter
@@ -275,8 +307,13 @@ function GATicketsContent() {
             {/* Daftar Tiket */}
             {loading ? (
                 <div className="card p-12 text-center text-[var(--text-muted)]" role="status">
-                    <Loader2 className="w-8 h-8 animate-spin mx-auto mb-3 text-[var(--primary)] opacity-60" />
+                    <Loader2 className="w-8 h-8 animate-spin mx-auto mb-3 text-[var(--accent-foreground)] opacity-70" />
                     <p className="text-sm font-medium">Memuat daftar tiket...</p>
+                </div>
+            ) : loadError ? (
+                <div className="card p-10 text-center text-[var(--text-muted)]">
+                    <p className="text-sm font-medium">Daftar tiket belum tersedia saat ini.</p>
+                    <p className="text-xs mt-1">Gunakan tombol Coba Lagi di atas untuk memuat ulang data.</p>
                 </div>
             ) : filteredTickets.length === 0 ? (
                 <div className="card p-12 text-center">
@@ -321,7 +358,7 @@ function GATicketsContent() {
                                         </div>
                                         <div className="shrink-0 text-right">
                                             <span
-                                                className="text-[10px] font-semibold px-2 py-1 rounded-full inline-flex items-center gap-1 border"
+                                                className="text-[10px] font-semibold px-2 py-1 rounded-full inline-flex items-center gap-1 border whitespace-nowrap"
                                                 style={{ color: typeMeta.color, backgroundColor: typeMeta.bg, borderColor: typeMeta.border }}
                                             >
                                                 {ticket.type === "NEW_REQUEST" ? <Package className="w-3 h-3" /> : <Monitor className="w-3 h-3" />}
@@ -345,8 +382,10 @@ function GATicketsContent() {
 
                                     {/* Tanggapan GA */}
                                     {ticket.gaResponse && (
-                                        <div className="text-[11px] bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)] p-2.5 rounded-lg line-clamp-2 mt-auto">
-                                            <span className="font-bold">Tanggapan GA:</span> {ticket.gaResponse}
+                                        <div className={`text-[11px] border p-2.5 rounded-lg mt-auto ${getResponseBoxStyle(ticket.status)}`}>
+                                            <p className="line-clamp-2">
+                                                <span className="font-bold">Tanggapan GA:</span> {ticket.gaResponse}
+                                            </p>
                                         </div>
                                     )}
 
@@ -391,22 +430,24 @@ function GATicketsContent() {
             {selectedTicket && (
                 <AccessibleModal
                     ariaLabel={`Tindak lanjut tiket ${selectedTicket.title}`}
-                    onClose={() => setSelectedTicket(null)}
+                    onClose={() => {
+                        if (!submitting && !hasTopDialogOpen()) setSelectedTicket(null);
+                    }}
                     className="max-w-lg"
                     disableClose={submitting}
                 >
                     <div className="modal-header">
                         <h2 className="modal-title flex items-center gap-2">
-                            <MessageSquare className="w-5 h-5 text-[var(--primary)]" /> Tindak Lanjut Tiket
+                            <MessageSquare className="w-5 h-5 text-[var(--accent-foreground)]" /> Tindak Lanjut Tiket
                         </h2>
                         <button
                             type="button"
                             className="modal-close"
-                            onClick={() => !submitting && setSelectedTicket(null)}
+                            onClick={() => !submitting && !hasTopDialogOpen() && setSelectedTicket(null)}
                             disabled={submitting}
                             aria-label="Tutup jendela tindak lanjut tiket"
                         >
-                            <XCircle className="w-5 h-5" />
+                            <X className="w-5 h-5" />
                         </button>
                     </div>
                     <div className="p-4 bg-[var(--secondary)] border-b border-[var(--border)] mb-4 space-y-1.5 rounded-lg">
@@ -421,8 +462,9 @@ function GATicketsContent() {
 
                     <form onSubmit={handleActionSubmit} className="space-y-4">
                         <div className="form-group">
-                            <label className="form-label">Ubah Status Tiket</label>
+                            <label htmlFor="ticket-status-select" className="form-label">Ubah Status Tiket</label>
                             <select
+                                id="ticket-status-select"
                                 className="form-select"
                                 value={newStatus}
                                 onChange={(e) => setNewStatus(e.target.value as TicketStatus)}
@@ -437,10 +479,12 @@ function GATicketsContent() {
                         </div>
 
                         <div className="form-group">
-                            <label className="form-label">Tanggapan / Catatan GA</label>
+                            <label htmlFor="ticket-ga-response" className="form-label">Tanggapan / Catatan GA</label>
                             <textarea
+                                id="ticket-ga-response"
                                 className="form-textarea"
                                 rows={4}
+                                maxLength={2000}
                                 placeholder="Tuliskan informasi tindak lanjut atau arahan untuk pelapor..."
                                 value={gaResponse}
                                 onChange={(e) => setGaResponse(e.target.value)}
@@ -459,10 +503,17 @@ function GATicketsContent() {
                             </button>
                             <button
                                 type="submit"
-                                className="btn btn-primary"
+                                className="btn btn-primary inline-flex items-center gap-2"
                                 disabled={submitting}
                             >
-                                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Simpan Tindak Lanjut"}
+                                {submitting ? (
+                                    <>
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        Menyimpan...
+                                    </>
+                                ) : (
+                                    "Simpan Tindak Lanjut"
+                                )}
                             </button>
                         </div>
                     </form>

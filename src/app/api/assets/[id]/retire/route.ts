@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { canManageGa } from "@/lib/permissions";
-import { AssetDomainError, retireAsset } from "@/lib/services/assetService";
+import { AssetDomainError, isGaOperator, retireAsset } from "@/lib/services/assetService";
 import { actorFromSession } from "@/lib/services/auditService";
 
 export async function POST(
@@ -10,7 +9,7 @@ export async function POST(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session)) return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;

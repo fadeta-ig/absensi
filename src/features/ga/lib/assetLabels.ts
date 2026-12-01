@@ -1,5 +1,30 @@
-import type { AssetCondition, AssetStatus, HolderType } from "@/lib/types/asset";
-import { toWIBDateString } from "@/lib/timezone";
+import type { AssetCondition, AssetStatus } from "@/lib/types/asset";
+import { addCalendarDays, toWIBDateString } from "@/lib/timezone";
+import {
+    ASSET_KONDISI_LABELS,
+    ASSET_STATUS_LABELS,
+    formatCategoryBadgeName,
+    getAssetKondisiLabel,
+    getAssetStatusLabel,
+    getCategoryVisualKind,
+    getHolderDisplayName,
+    getHolderTypeLabel,
+    HOLDER_TYPE_LABELS,
+    type CategoryVisualKind,
+} from "@/lib/services/assets/labels";
+
+export {
+    ASSET_KONDISI_LABELS,
+    ASSET_STATUS_LABELS,
+    formatCategoryBadgeName,
+    getAssetKondisiLabel,
+    getAssetStatusLabel,
+    getCategoryVisualKind,
+    getHolderDisplayName,
+    getHolderTypeLabel,
+    HOLDER_TYPE_LABELS,
+    type CategoryVisualKind,
+};
 
 export type SemanticToneStyle = {
     label: string;
@@ -12,31 +37,31 @@ export type SemanticToneStyle = {
 
 export const ASSET_STATUS_META: Record<AssetStatus, SemanticToneStyle> = {
     AVAILABLE: {
-        label: "Tersedia",
+        label: ASSET_STATUS_LABELS.AVAILABLE,
         color: "var(--success)",
         bg: "var(--success-bg)",
         border: "var(--success-border)",
     },
     IN_USE: {
-        label: "Digunakan",
+        label: ASSET_STATUS_LABELS.IN_USE,
         color: "var(--info)",
         bg: "var(--info-bg)",
         border: "var(--info-border)",
     },
     MAINTENANCE: {
-        label: "Perbaikan",
+        label: ASSET_STATUS_LABELS.MAINTENANCE,
         color: "var(--warning)",
         bg: "var(--warning-bg)",
         border: "var(--warning-border)",
     },
     RETIRED: {
-        label: "Nonaktif",
+        label: ASSET_STATUS_LABELS.RETIRED,
         color: "var(--neutral)",
         bg: "var(--neutral-bg)",
         border: "var(--border)",
     },
     COMPANY_OWNED: {
-        label: "Milik Perusahaan",
+        label: ASSET_STATUS_LABELS.COMPANY_OWNED,
         color: "var(--status-company)",
         bg: "var(--status-company-bg)",
         border: "var(--border)",
@@ -45,31 +70,23 @@ export const ASSET_STATUS_META: Record<AssetStatus, SemanticToneStyle> = {
 
 export const ASSET_KONDISI_META: Record<AssetCondition, SemanticToneStyle> = {
     BAIK: {
-        label: "Baik",
+        label: ASSET_KONDISI_LABELS.BAIK,
         color: "var(--success)",
         bg: "var(--success-bg)",
         border: "var(--success-border)",
     },
     KURANG_BAIK: {
-        label: "Kurang Baik",
+        label: ASSET_KONDISI_LABELS.KURANG_BAIK,
         color: "var(--warning)",
         bg: "var(--warning-bg)",
         border: "var(--warning-border)",
     },
     RUSAK: {
-        label: "Rusak",
+        label: ASSET_KONDISI_LABELS.RUSAK,
         color: "var(--destructive-text)",
         bg: "var(--destructive-bg)",
         border: "var(--destructive-border)",
     },
-};
-
-export const HOLDER_TYPE_LABELS: Record<HolderType, string> = {
-    GA_POOL: "Stok GA",
-    EMPLOYEE: "Karyawan Aktif",
-    TEAM: "Tim / Divisi",
-    FORMER_EMPLOYEE: "Mantan Karyawan",
-    COMPANY_OWNED: "Milik Perusahaan",
 };
 
 export function getAssetStatusMeta(status: string): SemanticToneStyle {
@@ -83,10 +100,6 @@ export function getAssetStatusMeta(status: string): SemanticToneStyle {
     );
 }
 
-export function getAssetStatusLabel(status: string): string {
-    return getAssetStatusMeta(status).label;
-}
-
 export function getAssetKondisiMeta(kondisi: string): SemanticToneStyle {
     return (
         ASSET_KONDISI_META[kondisi as AssetCondition] ?? {
@@ -98,32 +111,10 @@ export function getAssetKondisiMeta(kondisi: string): SemanticToneStyle {
     );
 }
 
-export function getAssetKondisiLabel(kondisi: string): string {
-    return getAssetKondisiMeta(kondisi).label;
-}
-
-export function getHolderTypeLabel(holderType: string): string {
-    return HOLDER_TYPE_LABELS[holderType as HolderType] ?? "Lainnya";
-}
-
-export function getHolderDisplayName(
-    holderType: string,
-    assignedEmployeeName?: string | null,
-    assignedToName?: string | null,
-    options?: { detailedPool?: boolean }
-): string {
-    if (holderType === "GA_POOL") {
-        return options?.detailedPool ? "Stok GA (Tersedia)" : "Stok GA";
-    }
-    if (holderType === "COMPANY_OWNED") {
-        return options?.detailedPool ? "Milik Perusahaan (Disimpan)" : "Milik Perusahaan";
-    }
-    return assignedEmployeeName || assignedToName || getHolderTypeLabel(holderType);
-}
-
 // ─── Asset History Actions ──────────────────────────────────────
 
 export const HISTORY_ACTION_LABELS: Record<string, string> = {
+    registered: "Terdaftar",
     assigned: "Diserahkan",
     returned: "Dikembalikan",
     retired: "Dinonaktifkan",
@@ -285,10 +276,10 @@ export const INSPECTION_CHECKLIST_CONFIG: Record<"HANDPHONE" | "LAPTOP" | "DEFAU
     LAPTOP: [
         { key: "layar", label: "Layar normal" },
         { key: "keyboard", label: "Papan ketik normal" },
-        { key: "charging", label: "Pengisi daya normal" },
+        { key: "charging", label: "Pengisian daya normal" },
         { key: "port", label: "Port USB normal" },
-        { key: "baterai", label: "Daya tahan baterai baik" },
-        { key: "body", label: "Fisik bodi mulus" },
+        { key: "baterai", label: "Baterai normal" },
+        { key: "body", label: "Bodi mulus" },
     ],
     DEFAULT: [
         { key: "fisik", label: "Kondisi fisik normal" },
@@ -309,24 +300,19 @@ const CHECKLIST_KEY_LABELS: Record<string, string> = {
     fisik: "Kondisi fisik normal",
     fungsi: "Fungsi utama normal",
     kelengkapan: "Kelengkapan utuh",
+    "kondisi fisik": "Kondisi fisik normal",
+    "fungsi dan sistem": "Fungsi utama normal",
     "fisik & body": "Kondisi fisik",
     "fungsi/sistem": "Fungsi dan sistem",
 };
 
-export function getChecklistForCategory(categoryName: string | null | undefined): ChecklistTemplateItem[] {
-    const normalized = (categoryName ?? "").toUpperCase();
-    if (normalized.includes("LAPTOP") || normalized === "LP" || normalized === "LT") {
-        return INSPECTION_CHECKLIST_CONFIG.LAPTOP;
-    }
-    if (
-        normalized.includes("HANDPHONE") ||
-        normalized.includes("HP") ||
-        normalized.includes("PHONE") ||
-        normalized.includes("TABLET") ||
-        normalized.includes("MOBILE")
-    ) {
-        return INSPECTION_CHECKLIST_CONFIG.HANDPHONE;
-    }
+export function getChecklistForCategory(
+    categoryName: string | null | undefined,
+    categoryPrefix?: string | null
+): ChecklistTemplateItem[] {
+    const kind = getCategoryVisualKind(categoryPrefix, categoryName);
+    if (kind === "laptop") return INSPECTION_CHECKLIST_CONFIG.LAPTOP;
+    if (kind === "phone" || kind === "tablet") return INSPECTION_CHECKLIST_CONFIG.HANDPHONE;
     return INSPECTION_CHECKLIST_CONFIG.DEFAULT;
 }
 
@@ -334,37 +320,12 @@ export function getChecklistItemLabel(rawKey: string): string {
     const trimmed = rawKey.trim();
     const mapped = CHECKLIST_KEY_LABELS[trimmed.toLowerCase()];
     if (mapped) return mapped;
-    return trimmed.replace(/[_-]+/g, " ");
+    const cleaned = trimmed.replace(/[_-]+/g, " ").trim();
+    if (!cleaned) return "Poin pemeriksaan";
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
-// ─── Category Visual Classification ─────────────────────────────
-
-export type CategoryVisualKind = "laptop" | "phone" | "tablet" | "computer" | "sim" | "accessory" | "other";
-
-export function getCategoryVisualKind(prefix?: string | null, name?: string | null): CategoryVisualKind {
-    const p = (prefix ?? "").trim().toUpperCase();
-    const n = (name ?? "").trim().toUpperCase();
-
-    if (p === "LP" || p === "LT" || p === "LAP" || n.includes("LAPTOP") || n.includes("MACBOOK")) {
-        return "laptop";
-    }
-    if (p === "TB" || p === "TAB" || n.includes("TABLET") || n.includes("IPAD")) {
-        return "tablet";
-    }
-    if (p === "HP" || n.includes("HANDPHONE") || n.includes("HP") || n.includes("MOBILE") || n.includes("PONSEL")) {
-        return "phone";
-    }
-    if (p === "PC" || p === "APC" || n.includes("KOMPUTER") || n.includes("DESKTOP") || n.includes("MONITOR") || n.includes("SUPPORT PC")) {
-        return "computer";
-    }
-    if (p === "NUM" || p === "SIM" || n.includes("NOMOR") || n.includes("SIM") || n.includes("IDN")) {
-        return "sim";
-    }
-    if (p === "MS" || n.includes("MOUSE") || n.includes("KEYBOARD") || n.includes("AKSESORI")) {
-        return "accessory";
-    }
-    return "other";
-}
+// ─── Category Print Colors ──────────────────────────────────────
 
 export function getCategoryPrintColor(prefix?: string | null, name?: string | null): string {
     const kind = getCategoryVisualKind(prefix, name);
@@ -384,11 +345,6 @@ export function getCategoryPrintColor(prefix?: string | null, name?: string | nu
         default:
             return "#64748b";
     }
-}
-
-export function formatCategoryBadgeName(name?: string | null): string {
-    if (!name || !name.trim()) return "Aset";
-    return name.replace(/_/g, " ").trim();
 }
 
 // ─── SIM Card Expiry Status (WIB Calendar-Aware) ────────────────
@@ -425,16 +381,30 @@ export function getSimCardStatus(expiredDate: string | Date | null | undefined, 
     const expiryWib = toWIBDateString(parsed);
     if (expiryWib < todayWib) return "EXPIRED";
 
-    const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-    const thresholdWib = toWIBDateString(in30Days);
+    const thresholdWib = addCalendarDays(todayWib, 30);
     if (expiryWib <= thresholdWib) return "EXPIRING_SOON";
 
     return "ACTIVE";
 }
 
+// ─── Formatting & Safety Helpers ────────────────────────────────
+
 export function formatFileSize(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    const kb = Math.round(bytes / 1024);
+    if (kb < 1024) return `${kb} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+export function isSafeHttpUrl(raw: string | null | undefined): boolean {
+    if (!raw) return false;
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+        return false;
+    }
 }

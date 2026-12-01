@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import SimCardForm, { SimCardFormData } from "@/features/ga/components/SimCardForm";
 import { useToast } from "@/components/Toast";
@@ -56,18 +57,17 @@ export default function SimCardCreatePage() {
     return (
         <div className="max-w-4xl mx-auto flex flex-col gap-6">
             <div className="flex items-center gap-4">
-                <button
-                    type="button"
-                    onClick={() => router.back()}
-                    aria-label="Kembali ke halaman sebelumnya"
+                <Link
+                    href="/ga/sim"
+                    aria-label="Kembali ke daftar kartu SIM"
                     className="p-2 border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] rounded-lg hover:bg-[var(--secondary)] transition-colors"
                 >
                     <ArrowLeft size={18} />
-                </button>
+                </Link>
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Tambah Kartu SIM Baru</h1>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
-                        Daftarkan nomor telepon perusahaan ke inventaris General Affairs.
+                        Daftarkan nomor telepon perusahaan ke inventaris GA.
                     </p>
                 </div>
             </div>
@@ -82,6 +82,7 @@ export default function SimCardCreatePage() {
                 mode="create"
                 onSubmit={handleSubmit}
                 saving={saving}
+                cancelHref="/ga/sim"
             />
         </div>
     );

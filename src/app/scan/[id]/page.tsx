@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, use, Suspense } from "react";
+import { useCallback, useEffect, useRef, useState, use, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
     CheckCircle, AlertCircle, Smartphone, Laptop, Phone, Monitor, Tablet, Mouse,
@@ -11,6 +11,7 @@ import type { LucideIcon } from "lucide-react";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { notifyAuthChanged } from "@/lib/authEvents";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
+import AccessibleModal from "@/components/ui/AccessibleModal";
 import { useConfirm } from "@/components/ConfirmModal";
 import { useToast } from "@/components/Toast";
 import { formatDisplayDate } from "@/lib/utils";
@@ -40,6 +41,12 @@ type PublicAssetInfo = {
     lastInspection: { inspectedAt: string; kondisiSaat: AssetCondition } | null;
 };
 
+type PostLoginIntent = "inspect" | "detail";
+
+function isGaOperatorPermissions(permissions?: string[] | null): boolean {
+    return Boolean(permissions?.includes("ga.manage") && !permissions?.includes("hr.manage"));
+}
+
 function CategoryIcon({ name, size = 14 }: { name: string | null; size?: number }) {
     const kind = getCategoryVisualKind(null, name);
     if (kind === "phone") return <Smartphone size={size} />;
@@ -51,11 +58,11 @@ function CategoryIcon({ name, size = 14 }: { name: string | null; size?: number 
     return <Package size={size} />;
 }
 
-function Badge({ label, color, bg }: { label: string; color: string; bg: string }) {
+function Badge({ label, color, bg, border }: { label: string; color: string; bg: string; border?: string }) {
     return (
         <span
-            className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-            style={{ color, backgroundColor: bg }}
+            className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap"
+            style={{ color, backgroundColor: bg, borderColor: border ?? "transparent" }}
         >
             {label}
         </span>
@@ -76,7 +83,15 @@ function InfoRow({ label, value, icon: Icon }: { label: string; value: string | 
     );
 }
 
-function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: () => void }) {
+function LoginModal({
+    intent,
+    onSuccess,
+    onClose,
+}: {
+    intent: PostLoginIntent;
+    onSuccess: () => void;
+    onClose: () => void;
+}) {
     const [employeeId, setEmployeeId] = useState("");
     const [password, setPassword] = useState("");
     const [loading, setLoading] = useState(false);
@@ -92,12 +107,27 @@ function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: ()
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ employeeId: employeeId.trim(), password }),
             });
+            if (res.status === 401) {
+                throw new Error("ID akun atau kata sandi tidak sesuai. Periksa kembali lalu coba lagi.");
+            }
             if (!res.ok) {
                 throw new Error(await getResponseErrorMessage(res, "ID akun atau kata sandi tidak sesuai. Periksa kembali lalu coba lagi."));
             }
             const data = await res.json();
-            if (!data.permissions?.includes("ga.manage")) {
-                throw new Error("Akses inspeksi terbatas untuk akun tim General Affairs.");
+            const allowed =
+                intent === "inspect"
+                    ? isGaOperatorPermissions(data.permissions)
+                    : Boolean(data.permissions?.includes("ga.manage"));
+
+            if (!allowed) {
+                // Hapus sesi cookie yang baru saja dibuat agar tidak tertinggal di perangkat bersama
+                await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+                notifyAuthChanged("logout");
+                throw new Error(
+                    intent === "inspect"
+                        ? "Akses inspeksi terbatas untuk akun tim GA."
+                        : "Akses detail internal aset terbatas untuk akun pengelola GA."
+                );
             }
             notifyAuthChanged("login");
             onSuccess();
@@ -115,75 +145,85 @@ function LoginModal({ onSuccess, onClose }: { onSuccess: () => void; onClose: ()
     };
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center">
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-            <div className="relative w-full sm:max-w-sm bg-[var(--card)] border border-[var(--border)] rounded-t-2xl sm:rounded-xl shadow-xl p-6 animate-in slide-in-from-bottom duration-200">
-                <div className="flex items-center justify-between mb-5">
-                    <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 bg-[var(--secondary)] rounded-lg flex items-center justify-center border border-[var(--border)]">
-                            <ShieldCheck size={18} className="text-[var(--text-secondary)]" />
-                        </div>
-                        <div>
-                            <h3 className="text-sm font-bold text-[var(--text-primary)]">Masuk Admin GA</h3>
-                            <p className="text-[11px] text-[var(--text-secondary)]">Verifikasi akun untuk mencatat inspeksi aset</p>
-                        </div>
+        <AccessibleModal
+            ariaLabel="Masuk akun Admin GA"
+            onClose={() => !loading && onClose()}
+            disableClose={loading}
+            className="w-full sm:max-w-sm !p-6 rounded-t-2xl sm:rounded-xl"
+            overlayClassName="items-end sm:items-center !p-0 sm:!p-5"
+        >
+            <div className="flex items-center justify-between mb-5">
+                <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 bg-[var(--secondary)] rounded-lg flex items-center justify-center border border-[var(--border)]">
+                        <ShieldCheck size={18} className="text-[var(--text-secondary)]" />
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Tutup jendela masuk"
-                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                    >
-                        <X size={18} />
-                    </button>
+                    <div>
+                        <h3 className="text-sm font-bold text-[var(--text-primary)]">Masuk Admin GA</h3>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                            {intent === "inspect"
+                                ? "Verifikasi akun untuk mencatat inspeksi aset"
+                                : "Verifikasi akun untuk membuka detail internal aset"}
+                        </p>
+                    </div>
                 </div>
-
-                {error && (
-                    <div
-                        className="mb-4 p-3 bg-[var(--destructive-bg)] border border-[var(--destructive-border)] rounded-lg text-xs font-medium text-[var(--destructive-text)]"
-                        role="alert"
-                    >
-                        {error}
-                    </div>
-                )}
-
-                <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-                    <div>
-                        <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">
-                            ID Akun
-                        </label>
-                        <input
-                            type="text"
-                            value={employeeId}
-                            onChange={e => setEmployeeId(e.target.value)}
-                            required
-                            placeholder="Contoh: WIG002"
-                            className="form-input"
-                        />
-                    </div>
-                    <div>
-                        <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">
-                            Kata Sandi
-                        </label>
-                        <input
-                            type="password"
-                            value={password}
-                            onChange={e => setPassword(e.target.value)}
-                            required
-                            placeholder="Masukkan kata sandi"
-                            className="form-input"
-                        />
-                    </div>
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        className="mt-2 w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
-                    >
-                        {loading ? "Memverifikasi..." : <><LogIn size={15} /> Masuk</>}
-                    </button>
-                </form>
+                <button
+                    type="button"
+                    disabled={loading}
+                    onClick={onClose}
+                    aria-label="Tutup jendela masuk"
+                    className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] disabled:opacity-50"
+                >
+                    <X size={18} />
+                </button>
             </div>
-        </div>
+
+            {error && (
+                <div
+                    className="mb-4 p-3 bg-[var(--destructive-bg)] border border-[var(--destructive-border)] rounded-lg text-xs font-medium text-[var(--destructive-text)]"
+                    role="alert"
+                >
+                    {error}
+                </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+                <div>
+                    <label htmlFor="scan-login-id" className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">
+                        ID Akun
+                    </label>
+                    <input
+                        id="scan-login-id"
+                        type="text"
+                        value={employeeId}
+                        onChange={e => setEmployeeId(e.target.value)}
+                        required
+                        placeholder="Contoh: WIG002"
+                        className="form-input"
+                    />
+                </div>
+                <div>
+                    <label htmlFor="scan-login-password" className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider mb-1 block">
+                        Kata Sandi
+                    </label>
+                    <input
+                        id="scan-login-password"
+                        type="password"
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                        required
+                        placeholder="Masukkan kata sandi"
+                        className="form-input"
+                    />
+                </div>
+                <button
+                    type="submit"
+                    disabled={loading}
+                    className="mt-2 w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                    {loading ? <><Loader2 size={15} className="animate-spin" /> Memverifikasi...</> : <><LogIn size={15} /> Masuk</>}
+                </button>
+            </form>
+        </AccessibleModal>
     );
 }
 
@@ -206,6 +246,9 @@ function InspectionSheet({
     const [notes, setNotes] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const hasTopDialogOpen = () =>
+        typeof document !== "undefined" &&
+        document.querySelectorAll('[role="dialog"][aria-modal="true"]').length > 1;
 
     const toggleItem = (key: string) => {
         setChecklist(prev => ({ ...prev, [key]: !prev[key] }));
@@ -215,7 +258,7 @@ function InspectionSheet({
         setSubmitting(true);
         setError(null);
         try {
-            const res = await fetch(`/api/assets/${asset.id}/inspect`, {
+            const res = await fetch(`/api/assets/${encodeURIComponent(asset.id)}/inspect`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ kondisiSaat: kondisi, checklist, notes: notes.trim() || null }),
@@ -250,118 +293,132 @@ function InspectionSheet({
     };
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-end justify-center">
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !submitting && onClose()} />
-            <div className="relative w-full max-w-lg bg-[var(--card)] border border-[var(--border)] rounded-t-2xl shadow-xl flex flex-col max-h-[90vh] animate-in slide-in-from-bottom duration-200">
-                <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between flex-shrink-0">
-                    <div>
-                        <h3 className="text-sm font-bold text-[var(--text-primary)]">Formulir Inspeksi Fisik</h3>
-                        <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                            {asset.assetCode} - {asset.name}
-                        </p>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        disabled={submitting}
-                        aria-label="Tutup formulir inspeksi"
-                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                    >
-                        <X size={18} />
-                    </button>
+        <AccessibleModal
+            ariaLabel={`Formulir inspeksi fisik ${asset.name}`}
+            onClose={() => !submitting && !hasTopDialogOpen() && onClose()}
+            disableClose={submitting}
+            className="w-full max-w-lg !p-0 rounded-t-2xl sm:rounded-xl flex flex-col max-h-[90vh] overflow-hidden"
+            overlayClassName="items-end sm:items-center !p-0 sm:!p-5"
+        >
+            <div className="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between flex-shrink-0">
+                <div>
+                    <h3 className="text-sm font-bold text-[var(--text-primary)]">Formulir Inspeksi Fisik</h3>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        {asset.assetCode} - {asset.name}
+                    </p>
                 </div>
-
-                <form id="asset-inspection-form" onSubmit={handleSubmit} className="overflow-y-auto flex-1 p-5 space-y-5">
-                    <div>
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
-                            Daftar Periksa Komponen
-                        </span>
-                        <div className="space-y-2">
-                            {checklistItems.map(item => (
-                                <button
-                                    key={item.key}
-                                    type="button"
-                                    onClick={() => toggleItem(item.key)}
-                                    className={`w-full flex items-center justify-between px-3.5 py-3 rounded-lg border text-sm font-medium transition-colors ${
-                                        checklist[item.key]
-                                            ? "bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success)]"
-                                            : "bg-[var(--destructive-bg)] border-[var(--destructive-border)] text-[var(--destructive-text)]"
-                                    }`}
-                                >
-                                    <span>{item.label}</span>
-                                    {checklist[item.key] ? (
-                                        <CheckCircle size={16} className="text-[var(--success)]" />
-                                    ) : (
-                                        <AlertCircle size={16} className="text-[var(--destructive-text)]" />
-                                    )}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    <div>
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
-                            Penilaian Kondisi
-                        </span>
-                        <div className="flex gap-2">
-                            {(["BAIK", "KURANG_BAIK", "RUSAK"] as AssetCondition[]).map(k => {
-                                const cfg = ASSET_KONDISI_META[k];
-                                const selected = kondisi === k;
-                                return (
-                                    <button
-                                        key={k}
-                                        type="button"
-                                        onClick={() => setKondisi(k)}
-                                        className={`flex-1 py-2.5 rounded-lg text-xs font-semibold border-2 transition-colors ${
-                                            selected
-                                                ? "text-white shadow-sm"
-                                                : "bg-[var(--card)] text-[var(--text-secondary)] border-[var(--border)]"
-                                        }`}
-                                        style={selected ? { backgroundColor: cfg.color, borderColor: cfg.color } : undefined}
-                                    >
-                                        {cfg.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    <div>
-                        <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
-                            Catatan Tambahan
-                        </span>
-                        <textarea
-                            value={notes}
-                            onChange={e => setNotes(e.target.value)}
-                            placeholder="Opsional. Tuliskan temuan fisik atau saran perawatan."
-                            rows={3}
-                            className="form-textarea resize-none"
-                        />
-                    </div>
-
-                    {error && (
-                        <FeedbackMessage variant="error">
-                            {error}
-                        </FeedbackMessage>
-                    )}
-                </form>
-
-                <div className="p-5 border-t border-[var(--border)] flex-shrink-0 bg-[var(--secondary)]">
-                    <button
-                        type="submit"
-                        form="asset-inspection-form"
-                        disabled={submitting}
-                        className="w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
-                    >
-                        {submitting ? (
-                            <><Loader2 size={16} className="animate-spin" /> Menyimpan...</>
-                        ) : (
-                            <><ClipboardCheck size={16} /> Simpan Inspeksi</>
-                        )}
-                    </button>
-                </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={submitting}
+                    aria-label="Tutup formulir inspeksi"
+                    className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] disabled:opacity-50"
+                >
+                    <X size={18} />
+                </button>
             </div>
-        </div>
+
+            <form id="asset-inspection-form" onSubmit={handleSubmit} className="overflow-y-auto flex-1 p-5 space-y-5">
+                <div>
+                    <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
+                        Daftar Periksa Komponen
+                    </span>
+                    <div className="space-y-2">
+                        {checklistItems.map(item => (
+                            <button
+                                key={item.key}
+                                type="button"
+                                aria-pressed={Boolean(checklist[item.key])}
+                                onClick={() => toggleItem(item.key)}
+                                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-lg border text-sm font-medium transition-colors ${
+                                    checklist[item.key]
+                                        ? "bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success)]"
+                                        : "bg-[var(--destructive-bg)] border-[var(--destructive-border)] text-[var(--destructive-text)]"
+                                }`}
+                            >
+                                <span>{item.label}</span>
+                                {checklist[item.key] ? (
+                                    <CheckCircle size={16} className="text-[var(--success)]" />
+                                ) : (
+                                    <AlertCircle size={16} className="text-[var(--destructive-text)]" />
+                                )}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <div>
+                    <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider block mb-3">
+                        Penilaian Kondisi
+                    </span>
+                    <div className="flex gap-2">
+                        {(["BAIK", "KURANG_BAIK", "RUSAK"] as AssetCondition[]).map(k => {
+                            const cfg = ASSET_KONDISI_META[k];
+                            const selected = kondisi === k;
+                            return (
+                                <button
+                                    key={k}
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => setKondisi(k)}
+                                    className={`flex-1 py-2.5 rounded-lg text-xs font-bold border-2 transition-all ${
+                                        selected
+                                            ? "shadow-sm"
+                                            : "bg-[var(--card)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--secondary)]"
+                                    }`}
+                                    style={
+                                        selected
+                                            ? { backgroundColor: cfg.bg, color: cfg.color, borderColor: cfg.color }
+                                            : undefined
+                                    }
+                                >
+                                    {cfg.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                <div>
+                    <div className="flex items-center justify-between mb-2">
+                        <label htmlFor="scan-inspection-notes" className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
+                            Catatan Tambahan
+                        </label>
+                        <span className="text-[11px] text-[var(--text-muted)]">{notes.length}/500</span>
+                    </div>
+                    <textarea
+                        id="scan-inspection-notes"
+                        value={notes}
+                        maxLength={500}
+                        onChange={e => setNotes(e.target.value)}
+                        placeholder="Opsional. Tuliskan temuan fisik atau saran perawatan."
+                        rows={3}
+                        className="form-textarea resize-none"
+                    />
+                </div>
+
+                {error && (
+                    <FeedbackMessage variant="error">
+                        {error}
+                    </FeedbackMessage>
+                )}
+            </form>
+
+            <div className="p-5 border-t border-[var(--border)] flex-shrink-0 bg-[var(--secondary)]">
+                <button
+                    type="submit"
+                    form="asset-inspection-form"
+                    disabled={submitting}
+                    className="w-full py-2.5 bg-[var(--primary)] text-white rounded-lg text-sm font-semibold hover:bg-[var(--primary-light)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                    {submitting ? (
+                        <><Loader2 size={16} className="animate-spin" /> Menyimpan...</>
+                    ) : (
+                        <><ClipboardCheck size={16} /> Simpan Inspeksi</>
+                    )}
+                </button>
+            </div>
+        </AccessibleModal>
     );
 }
 
@@ -370,60 +427,101 @@ function ScanPageInner({ id }: { id: string }) {
     const router = useRouter();
     const [asset, setAsset] = useState<PublicAssetInfo | null>(null);
     const [loading, setLoading] = useState(true);
+    const [notFound, setNotFound] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [showLogin, setShowLogin] = useState(false);
+    const [loginIntent, setLoginIntent] = useState<PostLoginIntent>("inspect");
     const [showSheet, setShowSheet] = useState(false);
     const [isSuccess, setIsSuccess] = useState(false);
 
-    const loadAsset = useCallback(async () => {
-        setLoading(true);
-        setLoadError(null);
+    const loadAsset = useCallback(async (options?: { silent?: boolean }) => {
+        const silent = options?.silent ?? false;
+        if (!silent) {
+            setLoading(true);
+            setNotFound(false);
+            setLoadError(null);
+        }
         try {
-            const res = await fetch(`/api/public/assets/${id}`);
+            const res = await fetch(`/api/public/assets/${encodeURIComponent(id)}`, { cache: "no-store" });
+            if (res.status === 404) {
+                if (!silent) {
+                    setAsset(null);
+                    setNotFound(true);
+                }
+                return;
+            }
             if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Kode QR ini tidak terhubung ke aset aktif mana pun."));
+                throw new Error(await getResponseErrorMessage(res, "Informasi aset belum dapat dimuat."));
             }
             setAsset(await res.json());
+            setNotFound(false);
+            setLoadError(null);
         } catch (error) {
             reportClientError("PublicAssetScanPage", "Gagal memuat data aset publik", error, { assetId: id });
-            setAsset(null);
-            setLoadError(
-                getFriendlyClientErrorMessage(
-                    error,
-                    "Informasi aset belum dapat dimuat. Periksa koneksi lalu muat ulang halaman."
-                )
-            );
+            if (!silent) {
+                setAsset(null);
+                setLoadError(
+                    getFriendlyClientErrorMessage(
+                        error,
+                        "Informasi aset belum dapat dimuat. Periksa koneksi lalu coba lagi."
+                    )
+                );
+            }
         } finally {
-            setLoading(false);
+            if (!silent) {
+                setLoading(false);
+            }
         }
     }, [id]);
 
     useEffect(() => {
-        void loadAsset();
+        void loadAsset({ silent: false });
     }, [loadAsset]);
 
     const handleInspect = useCallback(async () => {
         try {
-            const res = await fetch("/api/auth/me");
+            const res = await fetch("/api/auth/me", { cache: "no-store" });
             const data = res.ok ? await res.json() : null;
-            if (data?.permissions?.includes("ga.manage")) {
+            if (isGaOperatorPermissions(data?.permissions)) {
                 setShowSheet(true);
             } else {
+                setLoginIntent("inspect");
                 setShowLogin(true);
             }
         } catch (error) {
             reportClientError("PublicAssetScanPage", "Gagal memeriksa sesi GA sebelum inspeksi", error, { assetId: asset?.id ?? id });
+            setLoginIntent("inspect");
             setShowLogin(true);
         }
     }, [asset?.id, id]);
 
+    const handleOpenDetail = useCallback(async () => {
+        if (!asset) return;
+        try {
+            const res = await fetch("/api/auth/me", { cache: "no-store" });
+            const data = res.ok ? await res.json() : null;
+            if (data?.permissions?.includes("ga.manage")) {
+                router.push(`/ga/assets/${asset.id}`);
+            } else {
+                setLoginIntent("detail");
+                setShowLogin(true);
+            }
+        } catch {
+            setLoginIntent("detail");
+            setShowLogin(true);
+        }
+    }, [asset, router]);
+
+    // Trigger ?inspect=true maksimal satu kali per halaman agar tidak membuka ulang setelah submit
+    const autoInspectHandledRef = useRef<string | null>(null);
     useEffect(() => {
         if (searchParams.get("inspect") !== "true" || !asset) return;
-        const timer = setTimeout(() => {
-            void handleInspect();
-        }, 0);
-        return () => clearTimeout(timer);
-    }, [searchParams, asset, handleInspect]);
+        if (autoInspectHandledRef.current === id) return;
+        autoInspectHandledRef.current = id;
+
+        router.replace(`/scan/${encodeURIComponent(id)}`, { scroll: false });
+        void handleInspect();
+    }, [searchParams, asset, id, router, handleInspect]);
 
     if (loading) {
         return (
@@ -438,18 +536,22 @@ function ScanPageInner({ id }: { id: string }) {
             <div className="min-h-screen bg-[var(--card)] flex flex-col items-center justify-center p-6 text-center">
                 <Package size={40} className="text-[var(--text-muted)] opacity-40 mb-4" />
                 <h1 className="text-lg font-bold text-[var(--text-primary)]">
-                    {loadError ? "Data Aset Belum Dapat Dimuat" : "Aset Tidak Ditemukan"}
+                    {notFound ? "Aset Tidak Ditemukan" : "Data Aset Belum Dapat Dimuat"}
                 </h1>
                 <p className="text-sm text-[var(--text-secondary)] mt-1 max-w-xs">
-                    {loadError || "Kode QR ini tidak terhubung ke aset aktif mana pun."}
+                    {notFound
+                        ? "Kode QR ini tidak terhubung ke aset aktif mana pun."
+                        : loadError || "Informasi aset belum dapat dimuat. Periksa koneksi lalu coba lagi."}
                 </p>
-                <button
-                    type="button"
-                    onClick={() => void loadAsset()}
-                    className="mt-4 px-4 py-2 rounded-lg bg-[var(--primary)] text-white text-xs font-semibold hover:bg-[var(--primary-light)] transition-colors"
-                >
-                    Coba Lagi
-                </button>
+                {!notFound && (
+                    <button
+                        type="button"
+                        onClick={() => void loadAsset({ silent: false })}
+                        className="mt-4 px-4 py-2 rounded-lg bg-[var(--primary)] text-white text-xs font-semibold hover:bg-[var(--primary-light)] transition-colors"
+                    >
+                        Coba Lagi
+                    </button>
+                )}
             </div>
         );
     }
@@ -487,8 +589,8 @@ function ScanPageInner({ id }: { id: string }) {
                     </div>
 
                     <div className="px-5 py-3 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--secondary)]">
-                        <Badge label={sts.label} color={sts.color} bg={sts.bg} />
-                        <Badge label={knd.label} color={knd.color} bg={knd.bg} />
+                        <Badge label={sts.label} color={sts.color} bg={sts.bg} border={sts.border} />
+                        <Badge label={knd.label} color={knd.color} bg={knd.bg} border={knd.border} />
                     </div>
 
                     <div className="px-5 py-2">
@@ -517,38 +619,38 @@ function ScanPageInner({ id }: { id: string }) {
                         <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">Aksi</span>
                     </div>
 
-                    {!isSuccess ? (
-                        <button
-                            type="button"
-                            onClick={() => void handleInspect()}
-                            className="w-full px-5 py-3.5 border-t border-[var(--border)] flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
-                        >
-                            <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 bg-[var(--category-1-bg)] rounded-lg flex items-center justify-center border border-[color-mix(in_srgb,var(--category-1)_25%,transparent)]">
-                                    <ClipboardCheck size={15} className="text-[var(--category-1)]" />
-                                </div>
-                                <div className="text-left">
-                                    <span className="text-sm font-semibold text-[var(--text-primary)] block">Inspeksi Fisik</span>
-                                    <span className="text-[11px] text-[var(--text-secondary)]">Khusus akun Admin GA</span>
-                                </div>
-                            </div>
-                            <ChevronRight size={16} className="text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors" />
-                        </button>
-                    ) : (
-                        <div className="px-5 py-3.5 border-t border-[var(--border)] flex items-center gap-3">
-                            <div className="w-8 h-8 bg-[var(--success-bg)] rounded-lg flex items-center justify-center border border-[var(--success-border)]">
-                                <CheckCircle size={15} className="text-[var(--success)]" />
-                            </div>
+                    {isSuccess && (
+                        <div className="px-5 py-3 border-t border-[var(--border)] bg-[var(--success-bg)] flex items-center gap-3">
+                            <CheckCircle size={16} className="text-[var(--success)] shrink-0" />
                             <div>
-                                <span className="text-sm font-semibold text-[var(--success)] block">Inspeksi Tersimpan</span>
-                                <span className="text-[11px] text-[var(--text-secondary)]">Hasil pemeriksaan fisik sudah tercatat</span>
+                                <span className="text-xs font-semibold text-[var(--success)] block">Inspeksi Tersimpan</span>
+                                <span className="text-[11px] text-[var(--text-secondary)]">Hasil pemeriksaan fisik terbaru sudah tercatat.</span>
                             </div>
                         </div>
                     )}
 
                     <button
                         type="button"
-                        onClick={() => router.push(`/ga/assets/${asset.id}`)}
+                        onClick={() => void handleInspect()}
+                        className="w-full px-5 py-3.5 border-t border-[var(--border)] flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
+                    >
+                        <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 bg-[var(--category-1-bg)] rounded-lg flex items-center justify-center border border-[color-mix(in_srgb,var(--category-1)_25%,transparent)]">
+                                <ClipboardCheck size={15} className="text-[var(--category-1)]" />
+                            </div>
+                            <div className="text-left">
+                                <span className="text-sm font-semibold text-[var(--text-primary)] block">
+                                    {isSuccess ? "Catat Inspeksi Lagi" : "Inspeksi Fisik"}
+                                </span>
+                                <span className="text-[11px] text-[var(--text-secondary)]">Khusus akun Admin GA</span>
+                            </div>
+                        </div>
+                        <ChevronRight size={16} className="text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors" />
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => void handleOpenDetail()}
                         className="w-full px-5 py-3.5 border-t border-[var(--border)] flex items-center justify-between hover:bg-[var(--secondary)] transition-colors group"
                     >
                         <div className="flex items-center gap-3">
@@ -567,14 +669,22 @@ function ScanPageInner({ id }: { id: string }) {
 
             <div className="bg-[var(--card)] border-t border-[var(--border)] px-5 py-3 text-center">
                 <p className="text-[10px] text-[var(--text-muted)] font-medium">
-                    WITS - Wijaya Integrated Talent System · Sistem Manajemen Aset 2026
+                    WITS - Wijaya Integrated Talent System · Sistem Manajemen Aset {new Date().getFullYear()}
                 </p>
             </div>
 
             {showLogin && (
                 <LoginModal
+                    intent={loginIntent}
                     onClose={() => setShowLogin(false)}
-                    onSuccess={() => { setShowLogin(false); setShowSheet(true); }}
+                    onSuccess={() => {
+                        setShowLogin(false);
+                        if (loginIntent === "detail") {
+                            router.push(`/ga/assets/${asset.id}`);
+                        } else {
+                            setShowSheet(true);
+                        }
+                    }}
                 />
             )}
             {showSheet && (
@@ -584,7 +694,7 @@ function ScanPageInner({ id }: { id: string }) {
                     onSuccess={async () => {
                         setShowSheet(false);
                         setIsSuccess(true);
-                        await loadAsset();
+                        await loadAsset({ silent: true });
                     }}
                 />
             )}

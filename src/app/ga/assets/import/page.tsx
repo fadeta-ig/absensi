@@ -1,14 +1,15 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, UploadCloud, FileSpreadsheet, CheckCircle, AlertCircle, Trash2, Send } from "lucide-react";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import { generateBulkImportTemplate } from "@/lib/utils/excelTemplateGenerator";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { KondisiBadge } from "@/features/ga/components/badges/AssetBadges";
+import { getCategoryVisualKind } from "@/features/ga/lib/assetLabels";
 import { useConfirm } from "@/components/ConfirmModal";
 import { useToast } from "@/components/Toast";
 
@@ -26,6 +27,13 @@ type BulkPayload = {
     keterangan: string;
 };
 
+const VALID_KONDISI_MAP: Record<string, string> = {
+    BAIK: "BAIK",
+    KURANG_BAIK: "KURANG_BAIK",
+    "KURANG BAIK": "KURANG_BAIK",
+    RUSAK: "RUSAK",
+};
+
 export default function BulkImportPage() {
     const router = useRouter();
     const confirm = useConfirm();
@@ -40,23 +48,30 @@ export default function BulkImportPage() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [successCount, setSuccessCount] = useState<number | null>(null);
 
+    const [loadingCategories, setLoadingCategories] = useState(true);
     const [validPrefixes, setValidPrefixes] = useState<Set<string>>(new Set());
     const [categoryList, setCategoryList] = useState<{ prefix: string; name: string }[]>([]);
     const [categoryLoadError, setCategoryLoadError] = useState("");
 
     useEffect(() => {
+        const controller = new AbortController();
         const loadCategories = async () => {
+            setLoadingCategories(true);
             try {
-                const res = await fetch("/api/assets/categories");
+                const res = await fetch("/api/assets/categories", { signal: controller.signal });
                 if (!res.ok) {
                     throw new Error(await getResponseErrorMessage(res, "Daftar kategori belum dapat dimuat."));
                 }
 
-                const data = (await res.json()) as { prefix: string; name: string }[];
-                setCategoryList(data);
-                setValidPrefixes(new Set(data.map(c => c.prefix.toUpperCase())));
+                const rawData = (await res.json()) as { prefix: string; name: string }[];
+                if (controller.signal.aborted) return;
+
+                const nonSimCategories = rawData.filter(c => getCategoryVisualKind(c.prefix, c.name) !== "sim");
+                setCategoryList(nonSimCategories);
+                setValidPrefixes(new Set(nonSimCategories.map(c => c.prefix.toUpperCase())));
                 setCategoryLoadError("");
             } catch (err) {
+                if (err instanceof DOMException && err.name === "AbortError") return;
                 reportClientError("GaAssetImportPage", "Gagal memuat kategori impor aset", err);
                 setCategoryList([]);
                 setValidPrefixes(new Set());
@@ -66,19 +81,33 @@ export default function BulkImportPage() {
                         "Daftar kategori belum dapat dimuat. Muat ulang halaman sebelum mengunduh templat."
                     )
                 );
+            } finally {
+                if (!controller.signal.aborted) {
+                    setLoadingCategories(false);
+                }
             }
         };
 
         void loadCategories();
+        return () => controller.abort();
     }, []);
 
     const downloadTemplate = async () => {
-        if (categoryLoadError) {
-            setErrors([`${categoryLoadError} Muat ulang halaman lalu coba lagi.`]);
+        if (loadingCategories) {
+            toast("Menunggu daftar kategori selesai dimuat...", "info");
             return;
         }
-        await generateBulkImportTemplate(categoryList);
-        toast("Templat Excel berhasil diunduh.", "success");
+        if (categoryLoadError) {
+            setErrors([categoryLoadError]);
+            return;
+        }
+        try {
+            await generateBulkImportTemplate(categoryList);
+            toast("Templat Excel berhasil diunduh.", "success");
+        } catch (err) {
+            reportClientError("GaAssetImportPage", "Gagal membuat templat impor", err);
+            toast("Templat Excel gagal dibuat. Coba ulangi beberapa saat lagi.", "error");
+        }
     };
 
     const processFile = (f: File) => {
@@ -98,7 +127,7 @@ export default function BulkImportPage() {
         const reader = new FileReader();
         reader.onload = (e) => {
             try {
-                const data = new Uint8Array(e.target!.result as ArrayBuffer);
+                const data = new Uint8Array(e.target?.result as ArrayBuffer);
                 const wb = XLSX.read(data, { type: "array" });
                 const wsName = wb.SheetNames[0];
                 const ws = wb.Sheets[wsName];
@@ -109,6 +138,10 @@ export default function BulkImportPage() {
                 setErrors(["Berkas Excel gagal dibaca. Pastikan berkas tidak rusak dan memakai templat resmi."]);
                 setIsParsing(false);
             }
+        };
+        reader.onerror = () => {
+            setErrors(["Berkas tidak dapat dibaca oleh peramban. Pastikan berkas tidak sedang terbuka di aplikasi lain lalu coba lagi."]);
+            setIsParsing(false);
         };
         reader.readAsArrayBuffer(targetFile);
     };
@@ -135,6 +168,13 @@ export default function BulkImportPage() {
         const currentErrors: string[] = [];
         const payloads: BulkPayload[] = [];
 
+        if (validPrefixes.size === 0) {
+            setErrors(["Daftar kategori belum termuat. Muat ulang halaman lalu unggah berkas kembali."]);
+            setFile(f);
+            setIsParsing(false);
+            return;
+        }
+
         const firstRow = rows[0] || {};
         const keys = Object.keys(firstRow);
         const prefixKey =
@@ -156,12 +196,10 @@ export default function BulkImportPage() {
             const name = String(row[nameKey] || "").trim();
             const kondisiRaw = String(row[kondisiKey] || "").trim().toUpperCase();
 
-            if (!prefix && !name) return;
+            if (!prefix && !name && !kondisiRaw) return;
 
             if (!prefix) {
                 currentErrors.push(`Baris ${rowNum}: Kode awalan kategori masih kosong.`);
-            } else if (validPrefixes.size === 0) {
-                currentErrors.push("Daftar kategori belum termuat. Muat ulang halaman lalu unggah lagi.");
             } else if (!validPrefixes.has(prefix)) {
                 currentErrors.push(`Baris ${rowNum}: Kode awalan "${prefix}" tidak terdaftar. Lihat lembar Panduan & Referensi pada templat.`);
             }
@@ -170,14 +208,17 @@ export default function BulkImportPage() {
                 currentErrors.push(`Baris ${rowNum}: Nama aset masih kosong.`);
             }
 
-            let kondisi = "BAIK";
-            if (kondisiRaw.includes("KURANG")) kondisi = "KURANG_BAIK";
-            if (kondisiRaw.includes("RUSAK")) kondisi = "RUSAK";
+            const mappedKondisi = VALID_KONDISI_MAP[kondisiRaw];
+            if (!mappedKondisi) {
+                currentErrors.push(
+                    `Baris ${rowNum}: Nilai kondisi "${kondisiRaw || "(kosong)"}" tidak dikenali. Gunakan BAIK, KURANG_BAIK, atau RUSAK.`
+                );
+            }
 
             payloads.push({
                 categoryPrefix: prefix,
                 name,
-                kondisi,
+                kondisi: mappedKondisi ?? "BAIK",
                 manufacturer: String(row[mfgKey] || "").trim(),
                 modelName: String(row[modelKey] || "").trim(),
                 serialNumber: String(row[snKey] || "").trim(),
@@ -207,7 +248,7 @@ export default function BulkImportPage() {
         if (isValid && f) {
             processFile(f);
         } else {
-            setErrors(["Format berkas tidak didukung. Gunakan berkas Excel (.xlsx) atau CSV (.csv)."]);
+            setErrors(["Format berkas tidak didukung. Gunakan berkas Excel (.xlsx/.xls) atau CSV (.csv)."]);
         }
     };
 
@@ -313,27 +354,27 @@ export default function BulkImportPage() {
             {/* Header */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div className="flex items-center gap-4">
-                    <button
-                        type="button"
-                        onClick={() => router.back()}
-                        aria-label="Kembali ke halaman sebelumnya"
+                    <Link
+                        href="/ga/assets"
+                        aria-label="Kembali ke daftar aset"
                         className="p-2 border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] rounded-lg hover:bg-[var(--secondary)] transition-colors"
                     >
                         <ArrowLeft size={18} />
-                    </button>
+                    </Link>
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Impor Aset Massal</h1>
                         <p className="text-sm text-[var(--text-secondary)] mt-1">
-                            Daftarkan banyak aset sekaligus ke Stok GA menggunakan berkas Excel (.xlsx) atau CSV.
+                            Daftarkan banyak aset sekaligus ke Stok GA menggunakan berkas Excel (.xlsx, .xls) atau CSV (.csv).
                         </p>
                     </div>
                 </div>
                 <button
                     type="button"
+                    disabled={loadingCategories}
                     onClick={() => void downloadTemplate()}
-                    className="flex items-center gap-2 bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity"
+                    className="flex items-center gap-2 bg-[var(--success-bg)] text-[var(--success)] border border-[var(--success-border)] px-4 py-2 rounded-lg text-sm font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity"
                 >
-                    <FileSpreadsheet size={16} /> Unduh Templat (.xlsx)
+                    <FileSpreadsheet size={16} /> {loadingCategories ? "Menyiapkan Templat..." : "Unduh Templat (.xlsx)"}
                 </button>
             </div>
 
@@ -356,7 +397,7 @@ export default function BulkImportPage() {
                     <div className="flex items-center gap-2 text-[var(--destructive-text)] font-bold mb-3">
                         <AlertCircle size={18} /> Periksa Kembali Isi Berkas
                     </div>
-                    <ul className="list-disc pl-5 text-sm text-[var(--destructive-text)] space-y-1">
+                    <ul className="list-disc pl-5 text-sm text-[var(--destructive-text)] space-y-1 max-h-60 overflow-y-auto">
                         {errors.map((e, i) => <li key={i}>{e}</li>)}
                     </ul>
                     <button
@@ -372,21 +413,32 @@ export default function BulkImportPage() {
             {/* Area Unggah */}
             {!file && errors.length === 0 && (
                 <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Pilih atau tarik berkas Excel atau CSV untuk diimpor"
                     onDragOver={e => e.preventDefault()}
                     onDrop={handleFileDrop}
-                    className="border-2 border-dashed border-[var(--border)] rounded-2xl bg-[var(--secondary)] flex flex-col items-center justify-center p-12 hover:border-[var(--primary)] transition-colors cursor-pointer"
                     onClick={() => fileInputRef.current?.click()}
+                    onKeyDown={e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            fileInputRef.current?.click();
+                        }
+                    }}
+                    className="border-2 border-dashed border-[var(--border)] rounded-2xl bg-[var(--secondary)] flex flex-col items-center justify-center p-12 hover:border-[var(--accent-foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)] transition-colors cursor-pointer"
                 >
-                    <UploadCloud size={48} className="text-[var(--primary)] mb-4" />
+                    <UploadCloud size={48} className="text-[var(--accent-foreground)] mb-4" />
                     <h3 className="text-lg font-bold text-[var(--text-primary)]">Tarik &amp; Lepas Berkas di Sini</h3>
                     <p className="text-sm text-[var(--text-secondary)] mt-2 mb-1">
-                        Mendukung format <span className="font-semibold text-[var(--text-primary)]">.xlsx</span> (disarankan) atau <span className="font-semibold text-[var(--text-primary)]">.csv</span>
+                        Mendukung format <span className="font-semibold text-[var(--text-primary)]">.xlsx</span> (disarankan),{" "}
+                        <span className="font-semibold text-[var(--text-primary)]">.xls</span>, atau{" "}
+                        <span className="font-semibold text-[var(--text-primary)]">.csv</span>
                     </p>
                     <p className="text-xs text-[var(--text-muted)] mb-6">Maksimal 300 baris aset dalam satu kali impor.</p>
                     <div className="px-6 py-2 bg-[var(--primary)] text-white text-sm font-semibold rounded-lg shadow-sm">
                         Pilih Berkas dari Komputer
                     </div>
-                    <input type="file" accept=".csv,.xlsx,.xls" className="hidden" ref={fileInputRef} onChange={handleFileSelect} />
+                    <input type="file" accept=".csv,.xlsx,.xls" className="sr-only" ref={fileInputRef} onChange={handleFileSelect} />
                 </div>
             )}
 
@@ -417,40 +469,40 @@ export default function BulkImportPage() {
                             </button>
                         </div>
                         <div className="max-h-[500px] overflow-auto">
-                            <Table className="whitespace-nowrap">
-                                <TableHeader className="sticky top-0 z-10 shadow-sm">
-                                    <TableRow>
-                                        <TableHead>No.</TableHead>
-                                        <TableHead>Kode Awalan</TableHead>
-                                        <TableHead>Nama Aset</TableHead>
-                                        <TableHead>Nomor Seri (S/N)</TableHead>
-                                        <TableHead>Kondisi</TableHead>
-                                        <TableHead>Status Awal</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
+                            <table className="w-full caption-bottom text-sm text-left border-collapse whitespace-nowrap">
+                                <thead className="sticky top-0 z-10 bg-[var(--secondary)] text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] shadow-sm">
+                                    <tr className="border-b border-[var(--border)]">
+                                        <th className="px-4 py-3">No.</th>
+                                        <th className="px-4 py-3">Kode Awalan</th>
+                                        <th className="px-4 py-3">Nama Aset</th>
+                                        <th className="px-4 py-3">Nomor Seri (S/N)</th>
+                                        <th className="px-4 py-3">Kondisi</th>
+                                        <th className="px-4 py-3">Status Awal</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border)]">
                                     {parsedData.map((row, idx) => (
-                                        <TableRow key={idx}>
-                                            <TableCell className="text-[var(--text-muted)] text-xs font-mono">{idx + 1}</TableCell>
-                                            <TableCell>
+                                        <tr key={idx} className="hover:bg-[var(--secondary)] transition-colors">
+                                            <td className="px-4 py-3 text-[var(--text-muted)] text-xs font-mono">{idx + 1}</td>
+                                            <td className="px-4 py-3">
                                                 <span className="text-xs font-bold font-mono text-[var(--category-1)] bg-[var(--category-1-bg)] px-2 py-0.5 rounded">
                                                     {row.categoryPrefix}
                                                 </span>
-                                            </TableCell>
-                                            <TableCell className="font-medium text-[var(--text-primary)]">{row.name}</TableCell>
-                                            <TableCell className="text-xs font-mono text-[var(--text-secondary)]">
+                                            </td>
+                                            <td className="px-4 py-3 font-medium text-[var(--text-primary)]">{row.name}</td>
+                                            <td className="px-4 py-3 text-xs font-mono text-[var(--text-secondary)]">
                                                 {row.serialNumber || "-"}
-                                            </TableCell>
-                                            <TableCell>
+                                            </td>
+                                            <td className="px-4 py-3">
                                                 <KondisiBadge kondisi={row.kondisi} />
-                                            </TableCell>
-                                            <TableCell className="text-xs text-[var(--text-secondary)] font-medium">
+                                            </td>
+                                            <td className="px-4 py-3 text-xs text-[var(--text-secondary)] font-medium">
                                                 Stok GA (Tersedia)
-                                            </TableCell>
-                                        </TableRow>
+                                            </td>
+                                        </tr>
                                     ))}
-                                </TableBody>
-                            </Table>
+                                </tbody>
+                            </table>
                         </div>
                         <div className="p-5 border-t border-[var(--border)] bg-[var(--secondary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="text-sm text-[var(--text-secondary)]">

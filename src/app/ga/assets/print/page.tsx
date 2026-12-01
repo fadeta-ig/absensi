@@ -1,51 +1,64 @@
 "use client";
 
-import { Suspense, useEffect, useState, useCallback } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, useCallback, useMemo, useRef } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Printer, CheckSquare, Square, Search, Filter, AlertCircle, Loader2, X } from "lucide-react";
 import QRCode from "react-qr-code";
 import { AssetWithHistory } from "@/lib/types/asset";
 import { formatCategoryBadgeName, getCategoryPrintColor } from "@/features/ga/lib/assetLabels";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useConfirm } from "@/components/ConfirmModal";
+import { useToast } from "@/components/Toast";
 
 function PrintLabelsContent() {
-    const router = useRouter();
     const searchParams = useSearchParams();
     const confirm = useConfirm();
+    const toast = useToast();
 
     const preselectedAssetId = searchParams.get("assetId");
 
     const [assets, setAssets] = useState<AssetWithHistory[]>([]);
     const [categories, setCategories] = useState<{ id: string; name: string; prefix: string }[]>([]);
     const [loading, setLoading] = useState(true);
-    const [selectedIds, setSelectedIds] = useState<Set<string>>(() =>
-        preselectedAssetId ? new Set([preselectedAssetId]) : new Set()
-    );
+    const [selectedMap, setSelectedMap] = useState<Map<string, AssetWithHistory>>(() => new Map());
     const [loadError, setLoadError] = useState("");
 
     const [search, setSearch] = useState("");
     const [categoryFilter, setCategoryFilter] = useState("ALL");
 
+    const assetsAbortRef = useRef<AbortController | null>(null);
+    const isFirstFetchRef = useRef(true);
+
     useEffect(() => {
+        const controller = new AbortController();
         const loadCategories = async () => {
             try {
-                const res = await fetch("/api/assets/categories");
+                const res = await fetch("/api/assets/categories", { signal: controller.signal });
                 if (!res.ok) {
                     throw new Error(await getResponseErrorMessage(res, "Daftar kategori aset belum dapat dimuat."));
                 }
                 const data = await res.json();
-                setCategories(Array.isArray(data) ? data : []);
+                if (!controller.signal.aborted) {
+                    setCategories(Array.isArray(data) ? data : []);
+                }
             } catch (err) {
+                if (err instanceof DOMException && err.name === "AbortError") return;
                 reportClientError("PrintLabelsPage", "Gagal memuat kategori aset untuk cetak label", err);
                 setCategories([]);
+                toast("Daftar kategori gagal dimuat. Filter kategori sementara tidak tersedia.", "warning");
             }
         };
 
         void loadCategories();
-    }, []);
+        return () => controller.abort();
+    }, [toast]);
 
     const fetchAssets = useCallback(async () => {
+        assetsAbortRef.current?.abort();
+        const controller = new AbortController();
+        assetsAbortRef.current = controller;
+
         setLoading(true);
         setLoadError("");
         try {
@@ -53,12 +66,13 @@ function PrintLabelsContent() {
             if (search.trim()) params.set("search", search.trim());
             if (categoryFilter !== "ALL") params.set("category", categoryFilter);
 
-            const res = await fetch(`/api/assets?${params.toString()}`);
+            const res = await fetch(`/api/assets?${params.toString()}`, { signal: controller.signal });
             if (!res.ok) {
                 throw new Error(await getResponseErrorMessage(res, "Daftar aset untuk cetak label belum dapat dimuat."));
             }
 
             const parsed = await res.json();
+            if (controller.signal.aborted) return;
             const list: AssetWithHistory[] = Array.isArray(parsed?.data)
                 ? parsed.data
                 : Array.isArray(parsed)
@@ -66,6 +80,7 @@ function PrintLabelsContent() {
                     : [];
             setAssets(list);
         } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") return;
             reportClientError("PrintLabelsPage", "Gagal memuat aset untuk cetak label", err, { search, categoryFilter });
             setAssets([]);
             setLoadError(
@@ -75,59 +90,107 @@ function PrintLabelsContent() {
                 )
             );
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
         }
     }, [search, categoryFilter]);
 
     useEffect(() => {
+        if (isFirstFetchRef.current) {
+            isFirstFetchRef.current = false;
+            void fetchAssets();
+            return () => assetsAbortRef.current?.abort();
+        }
         const timer = setTimeout(() => {
             void fetchAssets();
         }, 300);
-        return () => clearTimeout(timer);
+        return () => {
+            clearTimeout(timer);
+            assetsAbortRef.current?.abort();
+        };
     }, [fetchAssets]);
 
-    const toggleSelection = (id: string) => {
-        setSelectedIds(prev => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
+    // Sinkronisasi ?assetId=... agar langsung masuk ke daftar cetak terpilih
+    const preselectSyncedRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (!preselectedAssetId || preselectSyncedRef.current === preselectedAssetId) return;
+
+        const matchInList = assets.find(a => a.id === preselectedAssetId);
+        if (matchInList) {
+            preselectSyncedRef.current = preselectedAssetId;
+            setSelectedMap(prev => {
+                const next = new Map(prev);
+                next.set(matchInList.id, matchInList);
+                return next;
+            });
+            return;
+        }
+
+        if (loading) return;
+
+        const controller = new AbortController();
+        fetch(`/api/assets/${encodeURIComponent(preselectedAssetId)}`, { signal: controller.signal })
+            .then(async res => (res.ok ? ((await res.json()) as AssetWithHistory) : null))
+            .then(asset => {
+                if (asset && !controller.signal.aborted) {
+                    preselectSyncedRef.current = preselectedAssetId;
+                    setSelectedMap(prev => {
+                        const next = new Map(prev);
+                        next.set(asset.id, asset);
+                        return next;
+                    });
+                }
+            })
+            .catch(() => {
+                // Abaikan bila gagal atau dibatalkan
+            });
+
+        return () => controller.abort();
+    }, [preselectedAssetId, assets, loading]);
+
+    const toggleSelection = (asset: AssetWithHistory) => {
+        setSelectedMap(prev => {
+            const next = new Map(prev);
+            if (next.has(asset.id)) next.delete(asset.id);
+            else next.set(asset.id, asset);
             return next;
         });
     };
 
-    const allVisibleSelected = assets.length > 0 && assets.every(a => selectedIds.has(a.id));
+    const allVisibleSelected = assets.length > 0 && assets.every(a => selectedMap.has(a.id));
 
     const toggleAll = () => {
         if (allVisibleSelected) {
-            setSelectedIds(prev => {
-                const next = new Set(prev);
+            setSelectedMap(prev => {
+                const next = new Map(prev);
                 assets.forEach(a => next.delete(a.id));
                 return next;
             });
         } else {
-            setSelectedIds(prev => {
-                const next = new Set(prev);
-                assets.forEach(a => next.add(a.id));
+            setSelectedMap(prev => {
+                const next = new Map(prev);
+                assets.forEach(a => next.set(a.id, a));
                 return next;
             });
         }
     };
 
+    const selectedAssets = useMemo(() => Array.from(selectedMap.values()), [selectedMap]);
+
     const handleClearSelection = () => {
-        if (selectedIds.size === 0) return;
+        if (selectedAssets.length === 0) return;
         confirm({
             title: "Kosongkan pilihan label?",
-            message: `${selectedIds.size} aset yang sudah dipilih akan dibatalkan dari daftar cetak.`,
+            message: `${selectedAssets.length} aset yang sudah dipilih akan dibatalkan dari daftar cetak.`,
             confirmLabel: "Kosongkan Pilihan",
             cancelLabel: "Batal",
             variant: "warning",
             onConfirm: () => {
-                setSelectedIds(new Set());
+                setSelectedMap(new Map());
             },
         });
     };
-
-    const selectedAssets = assets.filter(a => selectedIds.has(a.id));
 
     const handlePrint = () => {
         if (selectedAssets.length === 0) return;
@@ -144,20 +207,19 @@ function PrintLabelsContent() {
     };
 
     return (
-        <div className="max-w-5xl mx-auto flex flex-col gap-6">
+        <div className="max-w-5xl mx-auto flex flex-col gap-6 print:max-w-none print:m-0 print:p-0">
             {/* Tampilan Layar (Disembunyikan Saat Cetak) */}
             <div className="print:hidden flex flex-col gap-6">
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-4">
-                        <button
-                            type="button"
-                            onClick={() => router.back()}
-                            aria-label="Kembali ke halaman sebelumnya"
+                        <Link
+                            href="/ga/assets"
+                            aria-label="Kembali ke daftar aset"
                             className="p-2 border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] rounded-lg hover:bg-[var(--secondary)] transition-colors"
                         >
                             <ArrowLeft size={18} />
-                        </button>
+                        </Link>
                         <div>
                             <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Cetak Label QR</h1>
                             <p className="text-sm text-[var(--text-secondary)] mt-1">
@@ -190,7 +252,7 @@ function PrintLabelsContent() {
                 {loadError && (
                     <div
                         role="alert"
-                        className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
+                        className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
                     >
                         <div className="flex items-start gap-2">
                             <AlertCircle size={18} className="shrink-0 mt-0.5" />
@@ -217,13 +279,13 @@ function PrintLabelsContent() {
                                 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50"
                             >
                                 {allVisibleSelected ? (
-                                    <CheckSquare size={16} className="text-[var(--primary)]" />
+                                    <CheckSquare size={16} className="text-[var(--accent-foreground)]" />
                                 ) : (
                                     <Square size={16} />
                                 )}
                                 Pilih Semua ({assets.length})
                             </button>
-                            <span className="text-xs font-bold text-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] border border-[color-mix(in_srgb,var(--primary)_30%,transparent)] px-2.5 py-1 rounded-full whitespace-nowrap">
+                            <span className="text-xs font-bold text-[var(--accent-foreground)] bg-[var(--accent)] border border-[var(--border)] px-2.5 py-1 rounded-full whitespace-nowrap">
                                 {selectedAssets.length} Terpilih
                             </span>
                         </div>
@@ -248,7 +310,7 @@ function PrintLabelsContent() {
                                 >
                                     <option value="ALL">Semua Kategori</option>
                                     {categories.map(c => (
-                                        <option key={c.id} value={c.prefix}>{c.name} ({c.prefix})</option>
+                                        <option key={c.id} value={c.prefix}>{formatCategoryBadgeName(c.name)} ({c.prefix})</option>
                                     ))}
                                 </select>
                             </div>
@@ -258,7 +320,7 @@ function PrintLabelsContent() {
                     <div className="overflow-y-auto p-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 bg-[var(--secondary)]">
                         {loading ? (
                             <div className="col-span-full p-10 text-center text-[var(--text-muted)] flex flex-col items-center gap-2" role="status">
-                                <Loader2 className="w-6 h-6 animate-spin text-[var(--primary)]" />
+                                <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-foreground)]" />
                                 <p className="text-sm font-medium">Memuat daftar aset...</p>
                             </div>
                         ) : loadError ? (
@@ -272,19 +334,19 @@ function PrintLabelsContent() {
                             </div>
                         ) : (
                             assets.map(asset => {
-                                const isSelected = selectedIds.has(asset.id);
+                                const isSelected = selectedMap.has(asset.id);
                                 return (
                                     <button
                                         key={asset.id}
                                         type="button"
-                                        onClick={() => toggleSelection(asset.id)}
+                                        onClick={() => toggleSelection(asset)}
                                         className={`text-left flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-all ${
                                             isSelected
-                                                ? "bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))] border-[var(--primary)] shadow-sm"
+                                                ? "bg-[var(--accent)] border-[var(--accent-foreground)] shadow-sm"
                                                 : "bg-[var(--card)] border-[var(--border)] hover:bg-[var(--muted)]"
                                         }`}
                                     >
-                                        <div className={isSelected ? "text-[var(--primary)]" : "text-[var(--text-muted)]"}>
+                                        <div className={isSelected ? "text-[var(--accent-foreground)]" : "text-[var(--text-muted)]"}>
                                             {isSelected ? <CheckSquare size={16} /> : <Square size={16} />}
                                         </div>
                                         <div className="flex flex-col overflow-hidden">
@@ -311,7 +373,10 @@ function PrintLabelsContent() {
                                 <QrLabel key={`preview-${asset.id}`} asset={asset} />
                             ))}
                             {selectedAssets.length > 4 && (
-                                <div className="w-[148px] h-[205px] border-2 border-dashed border-[var(--border)] rounded-xl flex items-center justify-center text-[var(--text-muted)] text-sm font-semibold">
+                                <div
+                                    style={{ width: "4.6cm", height: "6.4cm" }}
+                                    className="border-2 border-dashed border-[var(--border)] rounded-xl flex items-center justify-center text-[var(--text-muted)] text-sm font-semibold"
+                                >
                                     +{selectedAssets.length - 4} lainnya
                                 </div>
                             )}
@@ -326,17 +391,48 @@ function PrintLabelsContent() {
                     <style
                         dangerouslySetInnerHTML={{
                             __html: `
+                        @page {
+                            size: A4 portrait;
+                            margin: 6mm;
+                        }
                         @media print {
-                            body * { visibility: hidden; }
-                            .print-area, .print-area * { visibility: visible; }
-                            .print-area { position: absolute; left: 0; top: 0; width: 100%; padding: 8mm; box-sizing: border-box; }
-                            @page { margin: 8mm; size: A4; }
+                            html, body {
+                                background: #ffffff !important;
+                                color: #000000 !important;
+                                margin: 0 !important;
+                                padding: 0 !important;
+                                -webkit-print-color-adjust: exact !important;
+                                print-color-adjust: exact !important;
+                            }
+                            aside, header, nav {
+                                display: none !important;
+                            }
+                            main {
+                                margin: 0 !important;
+                                padding: 0 !important;
+                                max-width: none !important;
+                                background: #ffffff !important;
+                            }
+                            .print-area {
+                                display: block !important;
+                                position: static !important;
+                                width: 100% !important;
+                                padding: 0 !important;
+                                margin: 0 !important;
+                                background: #ffffff !important;
+                            }
+                            .print-grid {
+                                display: grid !important;
+                                grid-template-columns: repeat(4, 4.6cm) !important;
+                                gap: 4mm !important;
+                                justify-content: start !important;
+                            }
                         }
                     `,
                         }}
                     />
                     <div className="print-area hidden print:block">
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "6mm" }}>
+                        <div className="print-grid">
                             {selectedAssets.map(asset => (
                                 <QrLabel key={`print-${asset.id}`} asset={asset} />
                             ))}
@@ -350,12 +446,17 @@ function PrintLabelsContent() {
 
 function QrLabel({ asset }: { asset: AssetWithHistory }) {
     const accentColor = getCategoryPrintColor(asset.category?.prefix, asset.category?.name);
+    const appOrigin = (
+        process.env.NEXT_PUBLIC_APP_URL ||
+        (typeof window !== "undefined" ? window.location.origin : "")
+    ).replace(/\/+$/, "");
+    const qrValue = appOrigin ? `${appOrigin}/scan/${encodeURIComponent(asset.id)}` : `/scan/${encodeURIComponent(asset.id)}`;
 
     return (
         <div
             style={{
-                width: "4.8cm",
-                height: "6.6cm",
+                width: "4.6cm",
+                height: "6.4cm",
                 background: "#ffffff",
                 border: `2px solid ${accentColor}`,
                 borderRadius: "10px",
@@ -365,7 +466,9 @@ function QrLabel({ asset }: { asset: AssetWithHistory }) {
                 justifyContent: "space-between",
                 padding: "6px 6px 8px",
                 overflow: "hidden",
+                boxSizing: "border-box",
                 breakInside: "avoid",
+                pageBreakInside: "avoid",
                 boxShadow: "0 2px 8px rgba(0,0,0,0.08)",
                 fontFamily: "system-ui, sans-serif",
             }}
@@ -385,7 +488,7 @@ function QrLabel({ asset }: { asset: AssetWithHistory }) {
                 <img
                     src="/assets/wits.png"
                     alt="WITS"
-                    style={{ height: "22px", width: "auto", objectFit: "contain", borderRadius: "4px" }}
+                    style={{ height: "20px", width: "auto", objectFit: "contain", borderRadius: "4px" }}
                 />
                 <span
                     style={{
@@ -416,12 +519,12 @@ function QrLabel({ asset }: { asset: AssetWithHistory }) {
                 }}
             >
                 <QRCode
-                    value={typeof window !== "undefined" ? `${window.location.origin}/scan/${asset.id}` : ""}
-                    size={98}
+                    value={qrValue}
+                    size={96}
                     level="M"
                     fgColor="#000000"
                     bgColor="#f8fafc"
-                    style={{ width: "2.8cm", height: "2.8cm", display: "block" }}
+                    style={{ width: "2.7cm", height: "2.7cm", display: "block" }}
                 />
             </div>
 

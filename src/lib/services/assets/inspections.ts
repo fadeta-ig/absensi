@@ -3,7 +3,8 @@ import logger from "@/lib/logger";
 import { Prisma } from "@prisma/client";
 import { AssetCondition, AssetStatus, HolderType } from "@/lib/types/asset";
 import { PublicAssetInfo, InspectionResult, InspectionChecklist, AssetDomainError } from "./types";
-import type { AuditActor } from "@/lib/services/auditService";
+import { logAction, type AuditActor } from "@/lib/services/auditService";
+import { isCompanyOwnedAsset } from "./access";
 
 /** Tipe Prisma untuk baris checklist inspeksi */
 type ChecklistItemRow = { itemName: string; isPass: boolean };
@@ -17,7 +18,7 @@ function buildChecklist(items: ChecklistItemRow[]): InspectionChecklist {
 }
 
 /**
- * Mengambil informasi publik aset (hanya field aman).
+ * Mengambil informasi publik aset (hanya field aman; menyembunyikan aset COMPANY_OWNED).
  */
 export async function getPublicAssetById(id: string): Promise<PublicAssetInfo | null> {
     const row = await prisma.asset.findUnique({
@@ -40,8 +41,8 @@ export async function getPublicAssetById(id: string): Promise<PublicAssetInfo | 
             },
         },
     });
-    
-    if (!row || row.status === "COMPANY_OWNED") return null;
+
+    if (!row || isCompanyOwnedAsset(row)) return null;
 
     const last = row.inspections[0] ?? null;
     return {
@@ -63,7 +64,7 @@ export async function getPublicAssetById(id: string): Promise<PublicAssetInfo | 
 }
 
 /**
- * Mencatat hasil inspeksi fisik oleh GA.
+ * Mencatat hasil inspeksi fisik oleh GA secara atomik bersama pembaruan kondisi aset.
  */
 export async function createAssetInspection(data: {
     assetId: string;
@@ -72,33 +73,40 @@ export async function createAssetInspection(data: {
     notes?: string | null;
     performedBy: AuditActor;
 }): Promise<InspectionResult> {
-    const asset = await prisma.asset.findUnique({ where: { id: data.assetId } });
-    if (!asset) throw new AssetDomainError("Aset tidak ditemukan.", 404);
-
     const itemsPayload = Object.entries(data.checklist).map(([key, val]) => ({
-        itemName: key,
-        isPass: val
+        itemName: key.trim(),
+        isPass: val,
     }));
 
-    const inspection = await prisma.assetInspection.create({
-        data: {
-            assetId: data.assetId,
-            kondisiSaat: data.kondisiSaat as never,
-            notes: data.notes ?? null,
-            performedBy: data.performedBy.identifier,
-            performedByUserId: data.performedBy.userId ?? null,
-            checklistItems: {
-                create: itemsPayload
-            }
-        },
-        include: { checklistItems: true }
+    const { asset, inspection } = await prisma.$transaction(async (tx) => {
+        const found = await tx.asset.findUnique({ where: { id: data.assetId } });
+        if (!found) throw new AssetDomainError("Aset tidak ditemukan.", 404);
+
+        const created = await tx.assetInspection.create({
+            data: {
+                assetId: data.assetId,
+                kondisiSaat: data.kondisiSaat as never,
+                notes: data.notes?.trim() || null,
+                performedBy: data.performedBy.identifier,
+                performedByUserId: data.performedBy.userId ?? null,
+                checklistItems: {
+                    create: itemsPayload,
+                },
+            },
+            include: { checklistItems: true },
+        });
+
+        if (found.kondisi !== data.kondisiSaat) {
+            await tx.asset.update({
+                where: { id: data.assetId },
+                data: { kondisi: data.kondisiSaat as never },
+            });
+        }
+
+        return { asset: found, inspection: created };
     });
 
     if (asset.kondisi !== data.kondisiSaat) {
-        await prisma.asset.update({
-            where: { id: data.assetId },
-            data: { kondisi: data.kondisiSaat as never },
-        });
         logger.info("Kondisi aset diperbarui via inspeksi", {
             assetCode: asset.assetCode,
             from: asset.kondisi,
@@ -106,6 +114,14 @@ export async function createAssetInspection(data: {
             performedBy: data.performedBy.identifier,
         });
     }
+
+    await logAction(
+        "INSPECT_ASSET",
+        "ASSET",
+        data.performedBy,
+        asset.assetCode,
+        { assetId: data.assetId, kondisiSaat: data.kondisiSaat, itemCount: itemsPayload.length }
+    ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
 
     return {
         id: inspection.id,
@@ -125,7 +141,7 @@ export async function getAssetInspections(assetId: string): Promise<InspectionRe
     const rows = await prisma.assetInspection.findMany({
         where: { assetId },
         orderBy: { inspectedAt: "desc" },
-        include: { checklistItems: true }
+        include: { checklistItems: true },
     });
     type InspectionRow = Prisma.AssetInspectionGetPayload<{ include: { checklistItems: true } }>;
     return rows.map((r: InspectionRow) => ({

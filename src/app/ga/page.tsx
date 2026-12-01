@@ -1,15 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
     Package, Smartphone, Laptop, Phone, Monitor, Tablet, Mouse,
-    CheckCircle, AlertCircle, Wrench, TrendingUp, Clock, AlertTriangle, RefreshCw,
+    CheckCircle, AlertCircle, Wrench, TrendingUp, Clock, AlertTriangle, RefreshCw, Plus,
 } from "lucide-react";
 import Link from "next/link";
 import { AssetWithHistory } from "@/lib/types/asset";
 import { StatCard, CategoryStat } from "@/features/ga/components/AssetStatCards";
 import { CategoryBadge } from "@/features/ga/components/badges/AssetBadges";
-import { getCategoryVisualKind, getHolderTypeLabel } from "@/features/ga/lib/assetLabels";
+import { formatCategoryBadgeName, getCategoryVisualKind, getHolderTypeLabel } from "@/features/ga/lib/assetLabels";
 import { formatRupiah } from "@/lib/utils/formatters";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -50,15 +50,26 @@ export default function GaDashboard() {
     const [stats, setStats] = useState<AssetStats | null>(null);
     const [recent, setRecent] = useState<AssetWithHistory[]>([]);
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
     const [loadError, setLoadError] = useState("");
+    const abortRef = useRef<AbortController | null>(null);
 
-    const loadDashboard = useCallback(async () => {
-        setLoading(true);
+    const loadDashboard = useCallback(async (isRefresh = false) => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        if (isRefresh) {
+            setRefreshing(true);
+        } else {
+            setLoading(true);
+        }
         setLoadError("");
+
         try {
             const [statsRes, recentRes] = await Promise.all([
-                fetch("/api/assets/stats"),
-                fetch("/api/assets?status=AVAILABLE&limit=8"),
+                fetch("/api/assets/stats?excludeCategory=NUM", { signal: controller.signal }),
+                fetch("/api/assets?status=AVAILABLE&excludeCategory=NUM&limit=8", { signal: controller.signal }),
             ]);
 
             if (!statsRes.ok) {
@@ -70,13 +81,18 @@ export default function GaDashboard() {
 
             const statsData = (await statsRes.json()) as AssetStats;
             const recentData = await recentRes.json();
+            if (controller.signal.aborted) return;
+
             const list = Array.isArray(recentData?.data) ? recentData.data : Array.isArray(recentData) ? recentData : [];
             setStats(statsData);
             setRecent(list.slice(0, 8));
         } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") return;
             reportClientError("GaDashboard", "Gagal memuat dasbor GA", err);
-            setStats(null);
-            setRecent([]);
+            if (!isRefresh) {
+                setStats(null);
+                setRecent([]);
+            }
             setLoadError(
                 getFriendlyClientErrorMessage(
                     err,
@@ -84,12 +100,16 @@ export default function GaDashboard() {
                 )
             );
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     }, []);
 
     useEffect(() => {
-        void loadDashboard();
+        void loadDashboard(false);
+        return () => abortRef.current?.abort();
     }, [loadDashboard]);
 
     if (loading) {
@@ -115,12 +135,13 @@ export default function GaDashboard() {
                     </span>
                     <button
                         type="button"
-                        onClick={() => void loadDashboard()}
-                        className="p-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] hover:bg-[var(--secondary)] transition-colors"
+                        disabled={refreshing}
+                        onClick={() => void loadDashboard(true)}
+                        className="p-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] hover:bg-[var(--secondary)] disabled:opacity-50 transition-colors"
                         title="Muat ulang data dasbor"
                         aria-label="Muat ulang data dasbor"
                     >
-                        <RefreshCw size={15} />
+                        <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
                     </button>
                 </div>
             </div>
@@ -128,7 +149,7 @@ export default function GaDashboard() {
             {loadError && (
                 <div
                     role="alert"
-                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
+                    className="rounded-xl border border-[var(--destructive-border)] bg-[var(--destructive-bg)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--destructive-text)]"
                 >
                     <div className="flex items-start gap-2">
                         <AlertCircle size={18} className="shrink-0 mt-0.5" />
@@ -136,7 +157,7 @@ export default function GaDashboard() {
                     </div>
                     <button
                         type="button"
-                        onClick={() => void loadDashboard()}
+                        onClick={() => void loadDashboard(Boolean(stats))}
                         className="shrink-0 px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--destructive-border)] text-xs font-semibold hover:opacity-90 transition-opacity"
                     >
                         Coba Lagi
@@ -148,10 +169,10 @@ export default function GaDashboard() {
             {stats && (stats.expiringNomor > 0 || stats.expiringWarranty > 0) && (
                 <div className="flex flex-col gap-3">
                     {stats.expiringNomor > 0 && (
-                        <div className="bg-[var(--warning-bg)] border border-[var(--warning-border)] rounded-xl px-4 py-3 flex items-center gap-3">
+                        <div className="bg-[var(--warning-bg)] border border-[var(--warning-border)] rounded-xl px-4 py-3 flex flex-wrap items-center gap-3">
                             <AlertTriangle size={18} className="text-[var(--warning)] shrink-0" />
                             <span className="text-sm text-[var(--warning)] font-medium">
-                                {stats.expiringNomor} kartu SIM sudah atau akan kedaluwarsa dalam 30 hari ke depan.
+                                {stats.expiringNomor.toLocaleString("id-ID")} kartu SIM sudah atau akan kedaluwarsa dalam 30 hari ke depan.
                             </span>
                             <Link
                                 href="/ga/sim"
@@ -162,10 +183,10 @@ export default function GaDashboard() {
                         </div>
                     )}
                     {stats.expiringWarranty > 0 && (
-                        <div className="bg-[var(--destructive-bg)] border border-[var(--destructive-border)] rounded-xl px-4 py-3 flex items-center gap-3">
+                        <div className="bg-[var(--destructive-bg)] border border-[var(--destructive-border)] rounded-xl px-4 py-3 flex flex-wrap items-center gap-3">
                             <AlertCircle size={18} className="text-[var(--destructive-text)] shrink-0" />
                             <span className="text-sm text-[var(--destructive-text)] font-medium">
-                                {stats.expiringWarranty} aset akan habis masa garansinya dalam 30 hari ke depan.
+                                {stats.expiringWarranty.toLocaleString("id-ID")} aset akan habis masa garansinya dalam 30 hari ke depan.
                             </span>
                             <Link
                                 href="/ga/assets"
@@ -180,12 +201,12 @@ export default function GaDashboard() {
 
             {/* Kartu Statistik Utama */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                <StatCard icon={<Package />} label="Total Aset" value={stats?.total ?? 0} bg="var(--category-1-bg)" color="var(--category-1)" />
+                <StatCard icon={<Package />} label="Total Aset" value={(stats?.total ?? 0).toLocaleString("id-ID")} bg="var(--category-1-bg)" color="var(--category-1)" />
                 <StatCard icon={<TrendingUp />} label="Total Nilai Aset" value={formatRupiah(stats?.totalNilai ?? 0)} bg="var(--info-bg)" color="var(--info)" />
-                <StatCard icon={<CheckCircle />} label="Tersedia" value={stats?.available ?? 0} bg="var(--success-bg)" color="var(--success)" />
-                <StatCard icon={<Clock />} label="Digunakan" value={stats?.inUse ?? 0} bg="var(--info-bg)" color="var(--info)" />
-                <StatCard icon={<Wrench />} label="Perbaikan" value={stats?.maintenance ?? 0} bg="var(--warning-bg)" color="var(--warning)" />
-                <StatCard icon={<AlertCircle />} label="Kondisi Rusak" value={stats?.rusak ?? 0} bg="var(--destructive-bg)" color="var(--destructive-text)" />
+                <StatCard icon={<CheckCircle />} label="Tersedia (Stok GA)" value={(stats?.available ?? 0).toLocaleString("id-ID")} bg="var(--success-bg)" color="var(--success)" />
+                <StatCard icon={<Clock />} label="Digunakan" value={(stats?.inUse ?? 0).toLocaleString("id-ID")} bg="var(--info-bg)" color="var(--info)" />
+                <StatCard icon={<Wrench />} label="Perbaikan" value={(stats?.maintenance ?? 0).toLocaleString("id-ID")} bg="var(--warning-bg)" color="var(--warning)" />
+                <StatCard icon={<AlertCircle />} label="Kondisi Rusak" value={(stats?.rusak ?? 0).toLocaleString("id-ID")} bg="var(--destructive-bg)" color="var(--destructive-text)" />
             </div>
 
             {/* Ringkasan per Kategori */}
@@ -198,7 +219,7 @@ export default function GaDashboard() {
                                 key={`${cat.prefix}-${cat.name}`}
                                 icon={icon}
                                 color={color}
-                                label={cat.name}
+                                label={formatCategoryBadgeName(cat.name)}
                                 count={cat.count}
                             />
                         );
@@ -208,13 +229,13 @@ export default function GaDashboard() {
 
             {/* Tabel Stok Tersedia */}
             <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-sm">
-                <div className="px-5 py-4 border-b border-[var(--border)] flex justify-between items-center">
+                <div className="px-5 py-4 border-b border-[var(--border)] flex justify-between items-center gap-3">
                     <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Aset Tersedia di Stok GA</h2>
                     <Link
                         href="/ga/assets?status=AVAILABLE"
-                        className="text-[13px] font-semibold text-[var(--primary)] hover:underline"
+                        className="text-[13px] font-semibold text-[var(--accent-foreground)] hover:underline whitespace-nowrap"
                     >
-                        Lihat semua &rarr;
+                        Lihat Semua &rarr;
                     </Link>
                 </div>
                 <Table className="whitespace-nowrap">
@@ -231,7 +252,13 @@ export default function GaDashboard() {
                         {recent.length === 0 ? (
                             <TableRow>
                                 <TableCell colSpan={5} className="text-center py-8 text-[var(--text-muted)]">
-                                    Belum ada aset berstatus tersedia di Stok GA saat ini.
+                                    <p className="mb-3">Belum ada aset berstatus tersedia di Stok GA saat ini.</p>
+                                    <Link
+                                        href="/ga/assets/create"
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--primary)] text-white hover:bg-[var(--primary-light)] transition-colors"
+                                    >
+                                        <Plus size={14} /> Tambah Aset Baru
+                                    </Link>
                                 </TableCell>
                             </TableRow>
                         ) : (
@@ -252,7 +279,7 @@ export default function GaDashboard() {
                                     <TableCell className="text-right">
                                         <Link
                                             href={`/ga/assets/${asset.id}`}
-                                            className="text-xs font-semibold text-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] hover:opacity-90 px-3 py-1.5 rounded-lg transition-opacity"
+                                            className="text-xs font-semibold text-[var(--accent-foreground)] bg-[var(--accent)] hover:opacity-90 px-3 py-1.5 rounded-lg transition-opacity"
                                         >
                                             Lihat Detail
                                         </Link>

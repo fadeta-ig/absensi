@@ -4,8 +4,7 @@ import { serverErrorResponse } from "@/lib/middleware/apiGuard";
 
 /**
  * GET /api/public/assets/[id]
- * Public endpoint — NO auth required.
- * Returns limited, safe fields only (no financial data, no personal details).
+ * Endpoint publik (tanpa login) — hanya mengembalikan field aman tanpa data finansial atau PII sensitif.
  */
 export async function GET(
     request: NextRequest,
@@ -24,8 +23,7 @@ export async function GET(
 
         return NextResponse.json(asset, {
             headers: {
-                // Cache ringan 60 detik — data publik tidak terlalu sering berubah
-                "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120",
+                "Cache-Control": "no-store",
             },
         });
     } catch (err: unknown) {

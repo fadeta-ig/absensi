@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LayoutDashboard, Phone, Package, QrCode, Ticket, CalendarCheck, ClipboardCheck, CalendarClock, MessageSquareText } from "lucide-react";
 import AppShell, { AppShellLoading, NavItem } from "@/components/layout/AppShell";
@@ -31,7 +31,7 @@ const GA_NAV_ITEMS: NavItem[] = [
         label: "Data Master",
         subItems: [
             { href: "/ga/categories", label: "Master Kategori" },
-            { href: "/ga/assets", label: "Master Aset" },
+            { href: "/ga/assets", label: "Manajemen Aset" },
         ],
     },
     {
@@ -39,17 +39,17 @@ const GA_NAV_ITEMS: NavItem[] = [
         label: "Operasional QR",
         subItems: [
             { href: "/ga/scan", label: "Pindai QR" },
-            { href: "/ga/assets/print", label: "Cetak Label QR" },
+            { href: "/ga/assets/print", label: "Cetak Label" },
         ],
     },
     { href: "/ga/tickets", icon: Ticket, label: "Tiket Aset" },
     { href: "/ga/sim", icon: Phone, label: "Manajemen SIM" },
     {
         icon: CalendarClock,
-        label: "Meeting & Ruang Meeting",
+        label: "Rapat & Ruang Rapat",
         subItems: [
-            { href: "/ga/appointments/incoming", label: "Pemantauan Meeting" },
-            { href: "/ga/appointments/settings", label: "Ruang Meeting" },
+            { href: "/ga/appointments/incoming", label: "Pemantauan Rapat" },
+            { href: "/ga/appointments/settings", label: "Ruang Rapat" },
         ],
     },
     {
@@ -75,20 +75,27 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
     const [loading, setLoading] = useState(true);
     const [loggingOut, setLoggingOut] = useState(false);
     const fetchedRef = useRef(false);
+    const authAbortRef = useRef<AbortController | null>(null);
 
     const checkAuth = useCallback(async () => {
+        authAbortRef.current?.abort();
+        const controller = new AbortController();
+        authAbortRef.current = controller;
+
         setLoading(true);
         setUser(null);
         setCanTopViewEquipment(false);
 
         try {
-            const res = await fetch("/api/auth/me");
+            const res = await fetch("/api/auth/me", { signal: controller.signal });
             if (!res.ok) {
                 storeAuthRedirectMessage("Sesi Anda telah berakhir. Silakan masuk kembali.");
                 router.replace("/");
                 return;
             }
             const data = await res.json();
+            if (controller.signal.aborted) return;
+
             if (!data.permissions?.includes("ga.manage")) {
                 storeAuthRedirectMessage("Halaman dialihkan sesuai hak akses akun Anda.");
                 router.replace(
@@ -102,17 +109,28 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
             }
             setUser(data);
             if (data.username !== "WIG002" && data.employeeId && data.permissions?.includes("employee.self")) {
-                fetch("/api/employee/equipment/capabilities")
+                fetch("/api/employee/equipment/capabilities", { signal: controller.signal })
                     .then((capRes) => (capRes.ok ? capRes.json() : null))
-                    .then((capJson) => setCanTopViewEquipment(capJson?.data?.canTopView === true))
-                    .catch(() => setCanTopViewEquipment(false));
+                    .then((capJson) => {
+                        if (!controller.signal.aborted) {
+                            setCanTopViewEquipment(capJson?.data?.canTopView === true);
+                        }
+                    })
+                    .catch((err) => {
+                        if (!(err instanceof DOMException && err.name === "AbortError")) {
+                            setCanTopViewEquipment(false);
+                        }
+                    });
             }
         } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") return;
             reportClientError("GaLayout", "Gagal memverifikasi sesi GA", error);
             storeAuthRedirectMessage("Sesi tidak dapat diverifikasi. Periksa koneksi lalu masuk kembali.");
             router.replace("/");
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
         }
     }, [router]);
 
@@ -120,10 +138,14 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         if (fetchedRef.current) return;
         fetchedRef.current = true;
         void checkAuth();
+        return () => {
+            authAbortRef.current?.abort();
+        };
     }, [checkAuth]);
 
     useEffect(() => subscribeAuthChanged((event) => {
         if (event.reason === "logout") {
+            authAbortRef.current?.abort();
             setUser(null);
             setLoading(false);
             router.replace("/");
@@ -165,35 +187,38 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         });
     }, [confirm, executeLogout, loggingOut]);
 
-    if (loading || !user) return <AppShellLoading message="Memuat portal GA..." />;
+    const isWig002User = user?.username === "WIG002";
 
-    const isWig002User = user.username === "WIG002";
-    const filteredNavItems: NavItem[] = isWig002User
-        ? GA_NAV_ITEMS
-        : GA_NAV_ITEMS.map((item) => {
-              if (!item.subItems) return item;
-              const subItems = item.subItems.filter((sub) => {
-                  if (sub.href === "/ga/outsource-users") return false;
-                  if (sub.href === "/ga/equipment/settings") return false;
-                  if (sub.href === "/ga/equipment/recap") return canTopViewEquipment;
-                  return true;
+    const navItems = useMemo<NavItem[]>(() => {
+        const filteredNavItems: NavItem[] = isWig002User
+            ? GA_NAV_ITEMS
+            : GA_NAV_ITEMS.map((item) => {
+                  if (!item.subItems) return item;
+                  const subItems = item.subItems.filter((sub) => {
+                      if (sub.href === "/ga/outsource-users") return false;
+                      if (sub.href === "/ga/equipment/settings") return false;
+                      if (sub.href === "/ga/equipment/recap") return canTopViewEquipment;
+                      return true;
+                  });
+                  return { ...item, subItems };
               });
-              return { ...item, subItems };
-          });
 
-    const navItems: NavItem[] = isWig002User
-        ? [
-              ...filteredNavItems,
-              {
-                  icon: MessageSquareText,
-                  label: "Sapaan Beranda",
-                  subItems: [
-                      { href: "/ga/greeting-settings", label: "Aturan Sapaan" },
-                      { href: "/ga/greeting-settings?tab=quotes", label: "Kutipan Karyawan" },
-                  ],
-              },
-          ]
-        : filteredNavItems;
+        return isWig002User
+            ? [
+                  ...filteredNavItems,
+                  {
+                      icon: MessageSquareText,
+                      label: "Sapaan Beranda",
+                      subItems: [
+                          { href: "/ga/greeting-settings", label: "Aturan Sapaan" },
+                          { href: "/ga/greeting-settings?tab=quotes", label: "Kutipan Karyawan" },
+                      ],
+                  },
+              ]
+            : filteredNavItems;
+    }, [isWig002User, canTopViewEquipment]);
+
+    if (loading || !user) return <AppShellLoading message="Memuat portal GA..." />;
 
     return (
         <AppShell

@@ -4,6 +4,7 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse, parseFormData } from "@/lib/middleware/apiGuard";
 import { canManageGa, canManageHr } from "@/lib/permissions";
+import { canAccessAssetRecord } from "@/lib/services/assetService";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
@@ -30,16 +31,27 @@ export async function POST(request: NextRequest) {
         const parsedForm = await parseFormData(request, "BASTUploadPOST");
         if ("error" in parsedForm) return parsedForm.error;
         const formData = parsedForm.data;
-        const file = formData.get("file") as File | null;
-        const historyId = formData.get("historyId") as string | null;
+        const rawFile = formData.get("file");
+        const rawHistoryId = formData.get("historyId");
 
-        if (!file || !historyId) {
+        if (!(rawFile instanceof File) || typeof rawHistoryId !== "string" || !rawHistoryId.trim()) {
             return NextResponse.json({ error: "Berkas BAST atau data riwayat mutasi belum lengkap." }, { status: 400 });
         }
 
-        const history = await prisma.assetHistory.findUnique({ where: { id: historyId } });
+        const file = rawFile;
+        const historyId = rawHistoryId.trim();
+
+        const history = await prisma.assetHistory.findUnique({
+            where: { id: historyId },
+            include: { asset: { select: { status: true, holderType: true } } },
+        });
         if (!history) {
             return NextResponse.json({ error: "Riwayat mutasi aset tidak ditemukan." }, { status: 404 });
+        }
+
+        const relatedAsset = (history as { asset?: { status?: string | null; holderType?: string | null } | null }).asset;
+        if (relatedAsset && !canAccessAssetRecord(session, relatedAsset)) {
+            return forbiddenResponse();
         }
 
         const allowedTypes = [
@@ -105,7 +117,7 @@ export async function POST(request: NextRequest) {
         await logAction("UPLOAD_BAST", "ASSET_HISTORY", actorFromSession(session), historyId, {
             fileName: file.name,
             mimeType: file.type,
-        });
+        }).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
 
         const { fileData, ...responseDoc } = bastDoc;
         void fileData;

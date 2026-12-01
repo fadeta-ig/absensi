@@ -1,19 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { canManageGa } from "@/lib/permissions";
+import { isGaOperator } from "@/lib/services/assetService";
 import { prisma } from "@/lib/prisma";
+import logger from "@/lib/logger";
+import { actorFromSession, logAction } from "@/lib/services/auditService";
 import { z } from "zod";
 
 const categoryUpdateSchema = z.object({
-    name: z.string().trim().min(1, "Nama kategori wajib diisi.").optional(),
+    name: z.string().trim().min(1, "Nama kategori wajib diisi.").max(191, "Nama kategori maksimal 191 karakter.").optional(),
     prefix: z
         .string()
         .trim()
         .min(1, "Kode awalan wajib diisi.")
-        .max(5, "Kode awalan maksimal 5 huruf.")
-        .regex(/^[A-Za-z]+$/, "Kode awalan hanya boleh berisi huruf A sampai Z.")
+        .max(5, "Kode awalan maksimal 5 karakter.")
+        .regex(/^[A-Za-z0-9]+$/, "Kode awalan hanya boleh berisi huruf dan angka.")
         .optional(),
 });
+
+function getPrismaCode(err: unknown): string | null {
+    if (err !== null && typeof err === "object" && "code" in err && typeof (err as { code: unknown }).code === "string") {
+        return (err as { code: string }).code;
+    }
+    return null;
+}
 
 export async function PUT(
     request: NextRequest,
@@ -21,7 +30,7 @@ export async function PUT(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session)) return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
@@ -63,8 +72,26 @@ export async function PUT(
             },
         });
 
+        await logAction(
+            "UPDATE_ASSET_CATEGORY",
+            "ASSET_CATEGORY",
+            actorFromSession(session),
+            category.id,
+            { name: category.name, prefix: category.prefix }
+        ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+
         return NextResponse.json(category);
     } catch (err: unknown) {
+        const code = getPrismaCode(err);
+        if (code === "P2002") {
+            return NextResponse.json(
+                { error: "Kategori dengan nama atau kode awalan tersebut sudah terdaftar. Gunakan nama dan kode awalan lain." },
+                { status: 400 }
+            );
+        }
+        if (code === "P2025") {
+            return NextResponse.json({ error: "Kategori tidak ditemukan." }, { status: 404 });
+        }
         return serverErrorResponse("CategoriesPUT", err);
     }
 }
@@ -75,7 +102,7 @@ export async function DELETE(
 ) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!canManageGa(session)) return forbiddenResponse();
+    if (!isGaOperator(session)) return forbiddenResponse();
 
     try {
         const { id } = await params;
@@ -100,8 +127,26 @@ export async function DELETE(
             where: { id },
         });
 
+        await logAction(
+            "DELETE_ASSET_CATEGORY",
+            "ASSET_CATEGORY",
+            actorFromSession(session),
+            existingCat.id,
+            { name: existingCat.name, prefix: existingCat.prefix }
+        ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+
         return NextResponse.json({ success: true, message: "Kategori berhasil dihapus." });
     } catch (err: unknown) {
+        const code = getPrismaCode(err);
+        if (code === "P2003") {
+            return NextResponse.json(
+                { error: "Kategori ini masih terhubung dengan aset aktif. Pindahkan aset terlebih dahulu." },
+                { status: 400 }
+            );
+        }
+        if (code === "P2025") {
+            return NextResponse.json({ error: "Kategori tidak ditemukan." }, { status: 404 });
+        }
         return serverErrorResponse("CategoriesDELETE", err);
     }
 }

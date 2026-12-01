@@ -1,4 +1,5 @@
 import { toWIBDateString } from "@/lib/timezone";
+import { formatCategoryBadgeName, getCategoryVisualKind } from "@/lib/services/assets/labels";
 
 type CategoryInfo = { prefix: string; name: string };
 
@@ -10,8 +11,15 @@ export async function generateBulkImportTemplate(categories: CategoryInfo[]) {
     const wb = new ExcelJS.Workbook();
     wb.creator = "WITS";
 
-    const firstPrefix = categories[0]?.prefix ?? "LP";
-    const secondPrefix = categories[1]?.prefix ?? firstPrefix;
+    const usableCategories = categories.filter(
+        c => getCategoryVisualKind(c.prefix, c.name) !== "sim"
+    );
+    const pool = usableCategories.length > 0 ? usableCategories : categories;
+
+    const laptopCat = pool.find(c => getCategoryVisualKind(c.prefix, c.name) === "laptop");
+    const phoneCat = pool.find(c => getCategoryVisualKind(c.prefix, c.name) === "phone");
+    const laptopPrefix = laptopCat?.prefix ?? pool[0]?.prefix ?? "LP";
+    const phonePrefix = phoneCat?.prefix ?? pool.find(c => c.prefix !== laptopPrefix)?.prefix ?? laptopPrefix;
 
     // ─── Sheet 1: DATA IMPOR ────────────────────────────────────────────
     const ws = wb.addWorksheet("Data Impor", {
@@ -48,11 +56,10 @@ export async function generateBulkImportTemplate(categories: CategoryInfo[]) {
         };
     });
 
-    // Baris contoh memakai kode awalan dari kategori aktif di database
     const sampleRows = [
-        [firstPrefix, "MacBook Pro M2 13 Inci", "BAIK", "Apple", "MacBook Pro 13 M2", "C02XG123JKLM", "Pembelian Q2 2025"],
-        [secondPrefix, "Samsung Galaxy S23 Ultra", "BAIK", "Samsung", "SM-S918B", "R9BT123456789", "Untuk Operasional Tim"],
-        [firstPrefix, "ThinkPad E14 Gen 4", "KURANG_BAIK", "Lenovo", "E14 Gen 4 AMD", "PF-0A12345", "Kapasitas baterai menurun"],
+        [laptopPrefix, "MacBook Pro M2 13 Inci", "BAIK", "Apple", "MacBook Pro 13 M2", "C02XG123JKLM", "Pembelian Q2 2025"],
+        [phonePrefix, "Samsung Galaxy S23 Ultra", "BAIK", "Samsung", "SM-S918B", "R9BT123456789", "Untuk Operasional Tim"],
+        [laptopPrefix, "ThinkPad E14 Gen 4", "KURANG_BAIK", "Lenovo", "E14 Gen 4 AMD", "PF-0A12345", "Kapasitas baterai menurun"],
     ];
 
     sampleRows.forEach(rowData => {
@@ -152,11 +159,11 @@ export async function generateBulkImportTemplate(categories: CategoryInfo[]) {
     addGuideRow(["REFERENSI KODE AWALAN KATEGORI", "", "", ""], "section");
     addGuideRow(["Kode Awalan", "Nama Kategori", "", ""], "labelValue");
 
-    if (categories.length === 0) {
+    if (pool.length === 0) {
         addGuideRow(["Belum ada kategori aktif", "", "", ""], "labelValue");
     } else {
-        categories.forEach(c => {
-            addGuideRow([c.prefix, c.name, "", ""], "prefix");
+        pool.forEach(c => {
+            addGuideRow([c.prefix, formatCategoryBadgeName(c.name), "", ""], "prefix");
         });
     }
 
@@ -164,7 +171,7 @@ export async function generateBulkImportTemplate(categories: CategoryInfo[]) {
     addGuideRow(["TANDA BINTANG (*)", "", "", ""], "section");
     addGuideRow(["Kolom bertanda (*)", "Wajib diisi dan tidak boleh kosong.", "", ""], "labelValue");
     addGuideRow(["", "", "", ""], "empty");
-    addGuideRow(["WITS - Portal General Affairs", "", "", ""], "normal");
+    addGuideRow(["WITS - Portal GA", "", "", ""], "normal");
 
     const buffer = await wb.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });

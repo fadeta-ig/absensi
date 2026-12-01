@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import AssetForm, { AssetFormData } from "@/features/ga/components/AssetForm";
 import { useToast } from "@/components/Toast";
@@ -18,7 +19,8 @@ export default function CreateAssetPage() {
         setError(null);
         setSaving(true);
 
-        const parsedPrice = data.purchasePrice.trim() !== "" ? parseFloat(data.purchasePrice) : null;
+        const trimmedPrice = data.purchasePrice.trim();
+        const parsedPrice = trimmedPrice !== "" ? Number(trimmedPrice) : null;
         const payload = {
             name: data.name.trim(),
             categoryId: data.categoryId,
@@ -32,7 +34,7 @@ export default function CreateAssetPage() {
             manufacturer: data.manufacturer.trim() || null,
             modelName: data.modelName.trim() || null,
             purchaseDate: data.purchaseDate || null,
-            purchasePrice: parsedPrice !== null && !Number.isNaN(parsedPrice) ? parsedPrice : null,
+            purchasePrice: parsedPrice !== null && Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : null,
             warrantyExpiry: data.warrantyExpiry || null,
         };
 
@@ -46,15 +48,16 @@ export default function CreateAssetPage() {
 
             toast("Aset baru berhasil disimpan.", "success");
             router.push("/ga/assets");
+            router.refresh();
             return true;
         } catch (err: unknown) {
             reportClientError("CreateAssetPage", "Gagal membuat aset GA", err, { name: data.name, categoryId: data.categoryId });
-            setError(
-                getFriendlyClientErrorMessage(
-                    err,
-                    "Aset belum tersimpan. Periksa kembali isian formulir lalu coba lagi."
-                )
+            const message = getFriendlyClientErrorMessage(
+                err,
+                "Aset belum tersimpan. Periksa kembali isian formulir lalu coba lagi."
             );
+            setError(message);
+            toast(message, "error");
             return false;
         } finally {
             setSaving(false);
@@ -64,14 +67,13 @@ export default function CreateAssetPage() {
     return (
         <div className="max-w-4xl mx-auto flex flex-col gap-6">
             <div className="flex items-center gap-4">
-                <button
-                    type="button"
-                    onClick={() => router.back()}
-                    aria-label="Kembali ke halaman sebelumnya"
+                <Link
+                    href="/ga/assets"
+                    aria-label="Kembali ke daftar aset"
                     className="p-2 border border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] rounded-lg hover:bg-[var(--secondary)] transition-colors"
                 >
                     <ArrowLeft size={18} />
-                </button>
+                </Link>
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Tambah Aset Baru</h1>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">Daftarkan aset baru ke inventaris perusahaan.</p>
@@ -84,7 +86,7 @@ export default function CreateAssetPage() {
                 </FeedbackMessage>
             )}
 
-            <AssetForm mode="create" onSubmit={handleSubmit} saving={saving} />
+            <AssetForm mode="create" onSubmit={handleSubmit} saving={saving} cancelHref="/ga/assets" />
         </div>
     );
 }
