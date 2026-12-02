@@ -15,11 +15,14 @@ import {
     Save,
     Trash2,
     UserCheck,
-    X,
 } from "lucide-react";
 import { useConfirm } from "@/components/ConfirmModal";
 import { useToast } from "@/components/Toast";
 import DraftNotice from "@/components/ui/DraftNotice";
+import ResponsiveSheet from "@/components/ui/ResponsiveSheet";
+import StatusBadge from "@/components/ui/StatusBadge";
+import StateCard from "@/components/ui/StateCard";
+import EmptyState from "@/components/ui/EmptyState";
 import { useEmployeeDraftOwner } from "@/components/employee/EmployeeDraftContext";
 import GreetingQuotesTab from "@/components/greeting/GreetingQuotesTab";
 import { useEmployeeDraft } from "@/hooks/useEmployeeDraft";
@@ -248,7 +251,7 @@ export default function GreetingSettingsPanel({
         onRestore: (draft) => setForm({ ...draft, authorName: draft.authorName ?? null }),
     });
 
-    // Pulihkan editor sapaan terakhir bila refresh saat formulir masih terbuka.
+    // Pulihkan editor sapaan terakhir bila refresh saat modal formulir masih terbuka.
     useEffect(() => {
         if (loading || activeEditorRestored || !draftOwner) return;
         setActiveEditorRestored(true);
@@ -324,9 +327,10 @@ export default function GreetingSettingsPanel({
     }, []);
 
     const closeForm = useCallback(() => {
+        if (saving) return;
         setEditingId(null);
         setForm(null);
-    }, []);
+    }, [saving]);
 
     const updateForm = useCallback((patch: Partial<GreetingRuleInput>) => {
         setForm((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -366,7 +370,8 @@ export default function GreetingSettingsPanel({
             toast(editingId ? "Sapaan diperbarui." : "Sapaan ditambahkan.", "success");
             clearRuleDraft();
             removeEmployeeDraft(draftOwner, "greeting:active-editor");
-            closeForm();
+            setEditingId(null);
+            setForm(null);
             await fetchRules();
         } catch (err) {
             const message = err instanceof Error ? err.message : "Gagal menyimpan sapaan.";
@@ -375,109 +380,181 @@ export default function GreetingSettingsPanel({
         } finally {
             setSaving(false);
         }
-    }, [clearRuleDraft, closeForm, draftOwner, editingId, fetchRules, form, saving, toast]);
+    }, [clearRuleDraft, draftOwner, editingId, fetchRules, form, saving, toast]);
 
-    const toggleActive = useCallback(async (rule: GreetingRuleView) => {
-        if (busyId) return;
-        setBusyId(rule.id);
-        try {
-            const res = await fetch(`/api/ga/greeting-settings/${rule.id}`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...toRuleInput(rule), isActive: !rule.isActive }),
-            });
-            if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Gagal mengubah status sapaan."));
-            }
-            toast(rule.isActive ? "Sapaan dinonaktifkan." : "Sapaan diaktifkan.", "success");
-            await fetchRules();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Gagal mengubah status sapaan.";
-            toast(message, "error");
-            reportClientError("GreetingSettingsPanel", "Gagal mengubah status sapaan", err);
-        } finally {
-            setBusyId(null);
-        }
-    }, [busyId, fetchRules, toast]);
+    const handleFormSubmit = useCallback(
+        (e: React.FormEvent) => {
+            e.preventDefault();
+            void saveRule();
+        },
+        [saveRule]
+    );
 
-    const requestDelete = useCallback((rule: GreetingRuleView) => {
-        confirm({
-            title: "Hapus sapaan?",
-            message: `Sapaan "${rule.name}" akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.`,
-            confirmLabel: "Hapus",
-            variant: "danger",
-            onConfirm: async () => {
-                try {
-                    const res = await fetch(`/api/ga/greeting-settings/${rule.id}`, { method: "DELETE" });
-                    if (!res.ok) {
-                        throw new Error(await getResponseErrorMessage(res, "Gagal menghapus sapaan."));
+    const requestToggleActive = useCallback(
+        (rule: GreetingRuleView) => {
+            if (busyId) return;
+            const nextActive = !rule.isActive;
+            confirm({
+                title: nextActive ? "Aktifkan aturan sapaan?" : "Nonaktifkan aturan sapaan?",
+                message: nextActive
+                    ? `Sapaan "${rule.name}" akan kembali aktif sesuai jadwal (${formatGreetingWindow(rule.startTime, rule.endTime)}). Perubahan berlaku maksimal 60 detik.`
+                    : `Sapaan "${rule.name}" tidak akan ditampilkan di beranda karyawan selama dinonaktifkan. Perubahan berlaku maksimal 60 detik.`,
+                confirmLabel: nextActive ? "Aktifkan" : "Nonaktifkan",
+                cancelLabel: "Batal",
+                variant: nextActive ? "info" : "warning",
+                onConfirm: async () => {
+                    setBusyId(rule.id);
+                    try {
+                        const res = await fetch(`/api/ga/greeting-settings/${rule.id}`, {
+                            method: "PUT",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ ...toRuleInput(rule), isActive: nextActive }),
+                        });
+                        if (!res.ok) {
+                            throw new Error(
+                                await getResponseErrorMessage(res, "Gagal mengubah status sapaan.")
+                            );
+                        }
+                        toast(nextActive ? "Sapaan diaktifkan." : "Sapaan dinonaktifkan.", "success");
+                        await fetchRules();
+                    } catch (err) {
+                        const message =
+                            err instanceof Error ? err.message : "Gagal mengubah status sapaan.";
+                        toast(message, "error");
+                        reportClientError("GreetingSettingsPanel", "Gagal mengubah status sapaan", err);
+                    } finally {
+                        setBusyId(null);
                     }
-                    toast("Sapaan dihapus.", "success");
-                    removeEmployeeDraft(draftOwner, `greeting:edit:${rule.id}`);
-                    if (editingId === rule.id) {
-                        clearRuleDraft();
-                        removeEmployeeDraft(draftOwner, "greeting:active-editor");
-                        closeForm();
-                    }
-                    await fetchRules();
-                } catch (err) {
-                    const message = err instanceof Error ? err.message : "Gagal menghapus sapaan.";
-                    toast(message, "error");
-                    reportClientError("GreetingSettingsPanel", "Gagal menghapus sapaan", err);
-                }
-            },
-        });
-    }, [clearRuleDraft, closeForm, confirm, draftOwner, editingId, fetchRules, toast]);
-
-    const saveEditor = useCallback(async (employeeId: string | null) => {
-        if (savingEditor) return;
-        setSavingEditor(true);
-        try {
-            const res = await fetch("/api/ga/greeting-settings/editor", {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ employeeId }),
+                },
             });
-            if (!res.ok) {
-                throw new Error(await getResponseErrorMessage(res, "Gagal menyimpan karyawan editor."));
-            }
-            const json = await res.json();
-            const nextEditor = (json.data?.editor ?? null) as EditorInfo | null;
-            setEditor(nextEditor);
-            setSelectedEditor(nextEditor?.employeeId ?? "");
-            toast(
-                employeeId ? "Karyawan editor sapaan tersimpan." : "Penunjukan karyawan editor dikosongkan.",
-                "success"
-            );
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Gagal menyimpan karyawan editor.";
-            toast(message, "error");
-            reportClientError("GreetingSettingsPanel", "Gagal menyimpan karyawan editor", err);
-        } finally {
-            setSavingEditor(false);
-        }
-    }, [savingEditor, toast]);
+        },
+        [busyId, confirm, fetchRules, toast]
+    );
+
+    const requestDelete = useCallback(
+        (rule: GreetingRuleView) => {
+            confirm({
+                title: "Hapus sapaan?",
+                message: `Sapaan "${rule.name}" akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.`,
+                confirmLabel: "Hapus",
+                cancelLabel: "Batal",
+                variant: "danger",
+                onConfirm: async () => {
+                    try {
+                        const res = await fetch(`/api/ga/greeting-settings/${rule.id}`, {
+                            method: "DELETE",
+                        });
+                        if (!res.ok) {
+                            throw new Error(
+                                await getResponseErrorMessage(res, "Gagal menghapus sapaan.")
+                            );
+                        }
+                        toast("Sapaan dihapus.", "success");
+                        removeEmployeeDraft(draftOwner, `greeting:edit:${rule.id}`);
+                        if (editingId === rule.id) {
+                            clearRuleDraft();
+                            removeEmployeeDraft(draftOwner, "greeting:active-editor");
+                            setEditingId(null);
+                            setForm(null);
+                        }
+                        await fetchRules();
+                    } catch (err) {
+                        const message =
+                            err instanceof Error ? err.message : "Gagal menghapus sapaan.";
+                        toast(message, "error");
+                        reportClientError("GreetingSettingsPanel", "Gagal menghapus sapaan", err);
+                    }
+                },
+            });
+        },
+        [clearRuleDraft, confirm, draftOwner, editingId, fetchRules, toast]
+    );
+
+    const requestSaveEditor = useCallback(
+        (employeeId: string | null) => {
+            if (savingEditor) return;
+            const candidate = employeeId
+                ? options.find((opt) => opt.employeeId === employeeId) ?? null
+                : null;
+            confirm({
+                title: employeeId
+                    ? "Simpan penunjukan karyawan editor?"
+                    : "Kosongkan penunjukan karyawan editor?",
+                message: employeeId
+                    ? `${candidate ? `${candidate.name} (${candidate.employeeId})` : employeeId} akan mendapat akses mengelola Aturan Sapaan dan Kurasi Quotes dari portal karyawan.`
+                    : `Akses edit sapaan untuk ${editor?.name ?? editor?.employeeId ?? "karyawan saat ini"} akan dicabut segera.`,
+                confirmLabel: employeeId ? "Simpan Karyawan" : "Kosongkan",
+                cancelLabel: "Batal",
+                variant: employeeId ? "info" : "warning",
+                onConfirm: async () => {
+                    setSavingEditor(true);
+                    try {
+                        const res = await fetch("/api/ga/greeting-settings/editor", {
+                            method: "PUT",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ employeeId }),
+                        });
+                        if (!res.ok) {
+                            throw new Error(
+                                await getResponseErrorMessage(
+                                    res,
+                                    "Gagal menyimpan karyawan editor."
+                                )
+                            );
+                        }
+                        const json = await res.json();
+                        const nextEditor = (json.data?.editor ?? null) as EditorInfo | null;
+                        setEditor(nextEditor);
+                        setSelectedEditor(nextEditor?.employeeId ?? "");
+                        toast(
+                            employeeId
+                                ? "Karyawan editor sapaan tersimpan."
+                                : "Penunjukan karyawan editor dikosongkan.",
+                            "success"
+                        );
+                    } catch (err) {
+                        const message =
+                            err instanceof Error
+                                ? err.message
+                                : "Gagal menyimpan karyawan editor.";
+                        toast(message, "error");
+                        reportClientError(
+                            "GreetingSettingsPanel",
+                            "Gagal menyimpan karyawan editor",
+                            err
+                        );
+                    } finally {
+                        setSavingEditor(false);
+                    }
+                },
+            });
+        },
+        [confirm, editor, options, savingEditor, toast]
+    );
 
     return (
         <div className="space-y-5">
-            {/* ── Sub-Menu Tab Bar ──────────────────────────────────── */}
+            {/* ── Segmented Sub-Menu Tab Bar (seragam dengan modul WITS lainnya) ── */}
             <div
                 role="tablist"
                 aria-label="Sub menu Sapaan Beranda"
-                className="flex flex-wrap gap-1.5 border-b border-[var(--border)] pb-2.5"
+                className="bg-[var(--secondary)] p-1.5 rounded-xl border border-[var(--border)] flex items-center gap-1 overflow-x-auto no-scrollbar"
             >
                 <button
                     type="button"
                     role="tab"
                     aria-selected={activeTab === "rules"}
                     onClick={() => handleTabChange("rules")}
-                    className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap ${
                         activeTab === "rules"
-                            ? "bg-[var(--primary)] text-white shadow-sm"
-                            : "bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--secondary)]"
+                            ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm border border-[var(--border)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--card)]/60"
                     }`}
                 >
-                    <MessageSquareText className="h-3.5 w-3.5" />
+                    <MessageSquareText
+                        className={`w-4 h-4 shrink-0 ${activeTab === "rules" ? "text-[var(--primary)]" : ""}`}
+                        aria-hidden="true"
+                    />
                     <span>Aturan Sapaan</span>
                 </button>
                 <button
@@ -485,24 +562,21 @@ export default function GreetingSettingsPanel({
                     role="tab"
                     aria-selected={activeTab === "quotes"}
                     onClick={() => handleTabChange("quotes")}
-                    className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 text-xs sm:text-sm font-semibold rounded-lg transition-all whitespace-nowrap ${
                         activeTab === "quotes"
-                            ? "bg-[var(--primary)] text-white shadow-sm"
-                            : "bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--secondary)]"
+                            ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm border border-[var(--border)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--card)]/60"
                     }`}
                 >
-                    <Quote className="h-3.5 w-3.5" />
+                    <Quote
+                        className={`w-4 h-4 shrink-0 ${activeTab === "quotes" ? "text-[var(--primary)]" : ""}`}
+                        aria-hidden="true"
+                    />
                     <span>Quotes Karyawan</span>
                     {pendingQuotesCount > 0 && (
-                        <span
-                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                                activeTab === "quotes"
-                                    ? "bg-white/20 text-white"
-                                    : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
-                            }`}
-                        >
+                        <StatusBadge tone="warning" className="tabular-nums">
                             {pendingQuotesCount} menunggu
-                        </span>
+                        </StatusBadge>
                     )}
                 </button>
             </div>
@@ -510,25 +584,30 @@ export default function GreetingSettingsPanel({
             {activeTab === "quotes" ? (
                 <GreetingQuotesTab onPendingCountChange={setPendingQuotesCount} />
             ) : loading ? (
-                <div className="flex items-center justify-center py-12">
-                    <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
-                </div>
+                <StateCard variant="loading" title="Memuat daftar aturan sapaan..." />
             ) : loadError ? (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 text-center">
-                    <AlertTriangle className="mx-auto mb-2 h-5 w-5 text-[var(--destructive-text)]" />
-                    <p className="text-sm text-[var(--destructive-text)]">{loadError}</p>
-                    <button type="button" onClick={() => void fetchRules()} className="mt-3 text-sm font-semibold text-[var(--primary)] underline">
-                        Coba lagi
-                    </button>
-                </div>
+                <StateCard
+                    variant="error"
+                    title="Gagal memuat daftar sapaan"
+                    description={loadError}
+                    action={
+                        <button
+                            type="button"
+                            onClick={() => void fetchRules()}
+                            className="btn btn-secondary btn-sm"
+                        >
+                            Coba Lagi
+                        </button>
+                    }
+                />
             ) : (
                 <div className="space-y-5">
-                    <p className="text-xs text-[var(--text-muted)]">
-                        Buat aturan sapaan khusus sesuai jam, hari, atau tanggal tertentu. Aturan dengan prioritas tertinggi
-                        yang cocok selalu tampil lebih dulu. Bila tidak ada aturan khusus yang cocok, beranda mengambil
-                        quotes karyawan yang disetujui untuk slot jam WIB aktif (berotasi tiap hari), lalu sapaan bawaan.
-                        Perubahan berlaku maksimal 60 detik setelah disimpan.
-                    </p>
+                    <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_45%,transparent)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+                        Buat aturan sapaan khusus sesuai jam, hari, atau tanggal tertentu. Aturan dengan
+                        prioritas tertinggi yang cocok selalu tampil lebih dulu. Bila tidak ada aturan khusus
+                        yang cocok, beranda mengambil quotes karyawan yang disetujui untuk slot jam WIB aktif
+                        (berotasi tiap hari), lalu sapaan bawaan. Perubahan berlaku maksimal 60 detik.
+                    </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-sm font-semibold text-[var(--text-primary)]">
@@ -540,276 +619,54 @@ export default function GreetingSettingsPanel({
                         </button>
                     </div>
 
-                    {form && (
-                        <section className="rounded-xl border border-[var(--primary)]/40 bg-[var(--card)] p-4 space-y-3">
-                            <div className="flex items-start justify-between gap-3">
-                                <div>
-                                    <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                                        {editingId ? "Ubah Sapaan" : "Sapaan Baru"}
-                                    </h2>
-                                    <p className="text-[11px] text-[var(--text-muted)]">
-                                        Isi teks, nama pengirim bila perlu, jendela jam, lalu pilih ulangan mingguan atau satu tanggal.
-                                    </p>
-                                </div>
+                    {rules.length === 0 ? (
+                        <EmptyState
+                            icon={MessageSquareText}
+                            title="Belum ada aturan sapaan"
+                            description="Beranda memakai quotes karyawan yang disetujui (bila ada) atau sapaan bawaan. Tambahkan aturan untuk jadwal khusus."
+                            action={
                                 <button
                                     type="button"
-                                    onClick={closeForm}
-                                    aria-label="Tutup formulir"
-                                    className="text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                                    onClick={startCreate}
+                                    className="btn btn-primary btn-sm"
                                 >
-                                    <X className="h-4 w-4" />
+                                    <Plus className="h-4 w-4" />
+                                    Tambah Sapaan
                                 </button>
-                            </div>
-
-                            <DraftNotice
-                                compact
-                                visible={ruleDraftRestored}
-                                onDiscard={() => {
-                                    discardRuleDraft();
-                                    removeEmployeeDraft(draftOwner, "greeting:active-editor");
-                                    setForm(editingServerRule ? toRuleInput(editingServerRule) : emptyRule());
-                                }}
-                            />
-
-                            <div className="form-group !mb-0">
-                                <label className="form-label" htmlFor="greeting-rule-name">Nama sapaan</label>
-                                <input
-                                    id="greeting-rule-name"
-                                    type="text"
-                                    className="form-input"
-                                    value={form.name}
-                                    maxLength={MAX_GREETING_NAME_LENGTH}
-                                    placeholder="Contoh: Sapaan Pagi, Sapaan Libur, Ulang Tahun Perusahaan"
-                                    onChange={(e) => updateForm({ name: e.target.value })}
-                                />
-                            </div>
-
-                            <div className="form-group !mb-0">
-                                <label className="form-label" htmlFor="greeting-rule-greeting">Teks sapaan</label>
-                                <input
-                                    id="greeting-rule-greeting"
-                                    type="text"
-                                    className="form-input"
-                                    value={form.greeting}
-                                    maxLength={MAX_GREETING_LENGTH}
-                                    placeholder="Contoh: Selamat Pagi!"
-                                    onChange={(e) => updateForm({ greeting: e.target.value })}
-                                />
-                                <p className="mt-1 text-right text-[10px] text-[var(--text-muted)]">
-                                    {form.greeting.length}/{MAX_GREETING_LENGTH}
-                                </p>
-                            </div>
-
-                            <div className="form-group !mb-0">
-                                <label className="form-label" htmlFor="greeting-rule-sub">Teks pendukung</label>
-                                <textarea
-                                    id="greeting-rule-sub"
-                                    className="form-input min-h-[72px] resize-y"
-                                    value={form.subGreeting}
-                                    maxLength={MAX_SUB_GREETING_LENGTH}
-                                    placeholder="Contoh: Awali hari dengan semangat dan senyuman."
-                                    onChange={(e) => updateForm({ subGreeting: e.target.value })}
-                                />
-                                <p className="mt-1 text-right text-[10px] text-[var(--text-muted)]">
-                                    {form.subGreeting.length}/{MAX_SUB_GREETING_LENGTH}
-                                </p>
-                            </div>
-
-                            <div className="form-group !mb-0">
-                                <label className="form-label" htmlFor="greeting-rule-author">
-                                    Nama pengirim / penulis (opsional)
-                                </label>
-                                <input
-                                    id="greeting-rule-author"
-                                    type="text"
-                                    className="form-input"
-                                    value={form.authorName ?? ""}
-                                    maxLength={MAX_GREETING_AUTHOR_LENGTH}
-                                    placeholder="Contoh: Daffa Fakhuddin (kosongkan bila tanpa atribusi nama)"
-                                    onChange={(e) => updateForm({ authorName: e.target.value || null })}
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="form-group !mb-0">
-                                    <label className="form-label" htmlFor="greeting-rule-start">Jam mulai</label>
-                                    <input
-                                        id="greeting-rule-start"
-                                        type="time"
-                                        className="form-input"
-                                        value={form.startTime}
-                                        onChange={(e) => updateForm({ startTime: e.target.value })}
-                                    />
-                                </div>
-                                <div className="form-group !mb-0">
-                                    <label className="form-label" htmlFor="greeting-rule-end">Jam selesai</label>
-                                    <input
-                                        id="greeting-rule-end"
-                                        type="time"
-                                        className="form-input"
-                                        value={form.endTime}
-                                        onChange={(e) => updateForm({ endTime: e.target.value })}
-                                    />
-                                </div>
-                            </div>
-                            <p className="-mt-1 text-[10px] text-[var(--text-muted)]">
-                                Jam selesai lebih kecil dari jam mulai berarti jendela lintas hari, mis. 22.00–02.00.
-                            </p>
-
-                            <label className="flex items-start gap-2 text-sm text-[var(--text-primary)]">
-                                <input
-                                    type="checkbox"
-                                    className="mt-0.5"
-                                    checked={form.repeatWeekly}
-                                    onChange={(e) =>
-                                        updateForm({
-                                            repeatWeekly: e.target.checked,
-                                            ...(e.target.checked && form.daysOfWeek.length === 0
-                                                ? { daysOfWeek: [1, 2, 3, 4, 5] }
-                                                : {}),
-                                        })
-                                    }
-                                />
-                                <span>
-                                    Ulangi setiap minggu
-                                    <span className="block text-[11px] text-[var(--text-muted)]">
-                                        Matikan untuk sapaan satu tanggal saja.
-                                    </span>
-                                </span>
-                            </label>
-
-                            {form.repeatWeekly ? (
-                                <div className="space-y-2">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-xs font-semibold text-[var(--text-secondary)]">Hari</span>
-                                        <button
-                                            type="button"
-                                            className="text-[11px] font-semibold text-[var(--primary)] underline"
-                                            onClick={() => updateForm({ daysOfWeek: [0, 1, 2, 3, 4, 5, 6] })}
-                                        >
-                                            Semua hari
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="text-[11px] font-semibold text-[var(--primary)] underline"
-                                            onClick={() => updateForm({ daysOfWeek: [1, 2, 3, 4, 5] })}
-                                        >
-                                            Hari kerja
-                                        </button>
-                                    </div>
-                                    <div className="flex flex-wrap gap-1.5">
-                                        {GREETING_DAYS.map((day) => {
-                                            const checked = form.daysOfWeek.includes(day.value);
-                                            return (
-                                                <label
-                                                    key={day.value}
-                                                    className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[var(--primary)] ${
-                                                        checked
-                                                            ? "border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]"
-                                                            : "border-[var(--border)] text-[var(--text-secondary)]"
-                                                    }`}
-                                                >
-                                                    <input
-                                                        type="checkbox"
-                                                        className="sr-only"
-                                                        checked={checked}
-                                                        onChange={() => toggleDay(day.value)}
-                                                    />
-                                                    {day.short}
-                                                </label>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="form-group !mb-0">
-                                    <label className="form-label" htmlFor="greeting-rule-date">Tanggal</label>
-                                    <input
-                                        id="greeting-rule-date"
-                                        type="date"
-                                        className="form-input"
-                                        value={form.specificDate ?? ""}
-                                        onChange={(e) => updateForm({ specificDate: e.target.value || null })}
-                                    />
-                                </div>
-                            )}
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="form-group !mb-0">
-                                    <label className="form-label" htmlFor="greeting-rule-priority">Prioritas</label>
-                                    <input
-                                        id="greeting-rule-priority"
-                                        type="number"
-                                        min={0}
-                                        max={MAX_GREETING_PRIORITY}
-                                        className="form-input"
-                                        value={form.priority}
-                                        onChange={(e) => updateForm({ priority: Number(e.target.value) })}
-                                    />
-                                    <p className="mt-1 text-[10px] text-[var(--text-muted)]">Angka lebih besar menang.</p>
-                                </div>
-                                <label className="flex items-start gap-2 self-start pt-6 text-sm text-[var(--text-primary)]">
-                                    <input
-                                        type="checkbox"
-                                        className="mt-0.5"
-                                        checked={form.isActive}
-                                        onChange={(e) => updateForm({ isActive: e.target.checked })}
-                                    />
-                                    Aktif
-                                </label>
-                            </div>
-
-                            <div className="flex flex-wrap justify-end gap-2">
-                                <button type="button" onClick={closeForm} disabled={saving} className="btn btn-sm border border-[var(--border)] text-[var(--text-secondary)] disabled:opacity-50">
-                                    Batal
-                                </button>
-                                <button type="button" onClick={() => void saveRule()} disabled={saving} className="btn btn-primary btn-sm disabled:opacity-50">
-                                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                                    {editingId ? "Simpan Perubahan" : "Simpan Sapaan"}
-                                </button>
-                            </div>
-                        </section>
-                    )}
-
-                    {rules.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] p-6 text-center">
-                            <p className="text-sm font-semibold text-[var(--text-primary)]">Belum ada aturan sapaan.</p>
-                            <p className="mt-1 text-xs text-[var(--text-muted)]">
-                                Beranda memakai quotes karyawan yang disetujui (bila ada) atau sapaan bawaan. Tambahkan aturan untuk jadwal khusus.
-                            </p>
-                        </div>
+                            }
+                        />
                     ) : (
                         <div className="space-y-3">
                             {rules.map((rule) => (
-                                <article key={rule.id} className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+                                <article key={rule.id} className="card p-4">
                                     <div className="flex items-start justify-between gap-3">
                                         <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <h2 className="text-sm font-bold text-[var(--text-primary)]">{rule.name}</h2>
-                                                <span
-                                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                                                        rule.isActive
-                                                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                                                            : "bg-[var(--secondary)] text-[var(--text-muted)]"
-                                                    }`}
-                                                >
+                                                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                                                    {rule.name}
+                                                </h2>
+                                                <StatusBadge tone={rule.isActive ? "success" : "neutral"}>
                                                     {rule.isActive ? "Aktif" : "Nonaktif"}
-                                                </span>
+                                                </StatusBadge>
                                             </div>
-                                            <p className="mt-1 truncate text-sm font-semibold text-[var(--text-primary)]">{rule.greeting}</p>
-                                            <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-secondary)]">{rule.subGreeting}</p>
+                                            <p className="mt-1 truncate text-sm font-semibold text-[var(--text-primary)]">
+                                                {rule.greeting}
+                                            </p>
+                                            <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-secondary)]">
+                                                {rule.subGreeting}
+                                            </p>
                                             {rule.authorName && (
                                                 <p className="mt-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                                                     — {rule.authorName}
                                                 </p>
                                             )}
                                         </div>
-                                        <span className="shrink-0 rounded-lg bg-[var(--secondary)] px-2 py-1 text-[10px] font-bold text-[var(--text-secondary)]">
+                                        <span className="shrink-0 rounded-lg bg-[var(--secondary)] border border-[var(--border)] px-2 py-1 text-[10px] font-bold text-[var(--text-secondary)] tabular-nums">
                                             P{rule.priority}
                                         </span>
                                     </div>
 
-                                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                                    <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-muted)]">
                                         <span className="inline-flex items-center gap-1">
                                             <Clock className="h-3 w-3" />
                                             {formatGreetingWindow(rule.startTime, rule.endTime)}
@@ -822,28 +679,32 @@ export default function GreetingSettingsPanel({
                                         </span>
                                     </div>
 
-                                    <div className="mt-3 flex flex-wrap justify-end gap-2">
+                                    <div className="mt-3 pt-3 border-t border-[var(--border)]/60 flex flex-wrap justify-end gap-2">
                                         <button
                                             type="button"
                                             onClick={() => startEdit(rule)}
-                                            className="btn btn-sm border border-[var(--border)] text-[var(--text-secondary)]"
+                                            className="btn btn-secondary btn-sm"
                                         >
                                             <Pencil className="h-3.5 w-3.5" />
                                             Ubah
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => void toggleActive(rule)}
+                                            onClick={() => requestToggleActive(rule)}
                                             disabled={busyId === rule.id}
-                                            className="btn btn-sm border border-[var(--border)] text-[var(--text-secondary)] disabled:opacity-50"
+                                            className="btn btn-secondary btn-sm"
                                         >
-                                            {busyId === rule.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Power className="h-3.5 w-3.5" />}
+                                            {busyId === rule.id ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                                <Power className="h-3.5 w-3.5" />
+                                            )}
                                             {rule.isActive ? "Nonaktifkan" : "Aktifkan"}
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => requestDelete(rule)}
-                                            className="btn btn-sm border border-[var(--destructive)]/40 text-[var(--destructive-text)]"
+                                            className="btn btn-sm border border-[var(--destructive-border)] bg-[var(--destructive-bg)]/50 text-[var(--destructive-text)] hover:bg-[var(--destructive-bg)]"
                                         >
                                             <Trash2 className="h-3.5 w-3.5" />
                                             Hapus
@@ -855,29 +716,37 @@ export default function GreetingSettingsPanel({
                     )}
 
                     {canManageEditor && (
-                        <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
+                        <section className="card p-4 space-y-3">
                             <div>
-                                <h2 className="text-sm font-bold text-[var(--text-primary)]">Karyawan yang boleh ikut mengedit</h2>
-                                <p className="text-[11px] text-[var(--text-muted)]">
-                                    Selain WIG001 dan WIG002, tunjuk satu karyawan internal aktif. Aksesnya mati sendiri bila karyawan dinonaktifkan.
+                                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                                    Karyawan yang boleh ikut mengedit
+                                </h2>
+                                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                                    Selain WIG001 dan WIG002, tunjuk satu karyawan internal aktif. Aksesnya
+                                    mati sendiri bila karyawan dinonaktifkan.
                                 </p>
                             </div>
 
                             {editor ? (
-                                <div className="rounded-lg bg-[color-mix(in_srgb,var(--secondary)_60%,transparent)] px-3 py-2">
+                                <div className="rounded-xl bg-[color-mix(in_srgb,var(--secondary)_60%,transparent)] border border-[var(--border)] px-3.5 py-2.5">
                                     <p className="text-sm font-semibold text-[var(--text-primary)]">
                                         {editor.name ?? editor.employeeId}{" "}
-                                        <span className="font-mono text-xs text-[var(--text-muted)]">{editor.employeeId}</span>
+                                        <span className="font-mono text-xs text-[var(--text-muted)]">
+                                            {editor.employeeId}
+                                        </span>
                                     </p>
                                     {!editor.isActive && (
-                                        <p className="mt-1 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                                        <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-[var(--warning)]">
                                             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                            Karyawan nonaktif — akses edit sapaan mati sendiri. Tunjuk pengganti.
+                                            Karyawan nonaktif — akses edit sapaan mati sendiri. Tunjuk
+                                            pengganti.
                                         </p>
                                     )}
                                 </div>
                             ) : (
-                                <p className="text-xs text-[var(--text-muted)]">Belum ada karyawan yang ditunjuk.</p>
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    Belum ada karyawan yang ditunjuk.
+                                </p>
                             )}
 
                             <div className="form-group !mb-0">
@@ -899,24 +768,32 @@ export default function GreetingSettingsPanel({
                                 </select>
                             </div>
 
-                            <div className="flex flex-wrap justify-end gap-2">
+                            <div className="flex flex-wrap justify-end gap-2 pt-1">
                                 {editor && (
                                     <button
                                         type="button"
-                                        onClick={() => void saveEditor(null)}
+                                        onClick={() => requestSaveEditor(null)}
                                         disabled={savingEditor}
-                                        className="btn btn-sm border border-[var(--border)] text-[var(--text-secondary)] disabled:opacity-50"
+                                        className="btn btn-secondary btn-sm"
                                     >
                                         Kosongkan
                                     </button>
                                 )}
                                 <button
                                     type="button"
-                                    onClick={() => void saveEditor(selectedEditor || null)}
-                                    disabled={savingEditor || !selectedEditor || selectedEditor === editor?.employeeId}
-                                    className="btn btn-primary btn-sm disabled:opacity-50"
+                                    onClick={() => requestSaveEditor(selectedEditor || null)}
+                                    disabled={
+                                        savingEditor ||
+                                        !selectedEditor ||
+                                        selectedEditor === editor?.employeeId
+                                    }
+                                    className="btn btn-primary btn-sm"
                                 >
-                                    {savingEditor ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserCheck className="h-4 w-4" />}
+                                    {savingEditor ? (
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                    ) : (
+                                        <UserCheck className="h-4 w-4" />
+                                    )}
                                     Simpan Karyawan
                                 </button>
                             </div>
@@ -924,6 +801,284 @@ export default function GreetingSettingsPanel({
                     )}
                 </div>
             )}
+
+            {/* ── Sheet / Modal Popup: Tambah & Ubah Sapaan (seragam dengan Quotes Karyawan) ── */}
+            <ResponsiveSheet
+                isOpen={Boolean(form)}
+                onClose={closeForm}
+                title={editingId ? "Ubah Aturan Sapaan" : "Tambah Aturan Sapaan"}
+                description="Isi teks sapaan, nama pengirim bila perlu, jendela jam WIB, lalu pilih ulangan mingguan atau satu tanggal."
+                size="lg"
+                closeOnBackdrop={false}
+                disableClose={saving}
+                closeLabel="Tutup formulir sapaan"
+                footer={
+                    <div className="flex items-center justify-end gap-2">
+                        <button
+                            type="button"
+                            onClick={closeForm}
+                            disabled={saving}
+                            className="btn btn-secondary min-h-[42px] px-4"
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            form="greeting-rule-form"
+                            disabled={saving}
+                            className="btn btn-primary min-h-[42px] px-4 inline-flex items-center gap-1.5"
+                        >
+                            {saving ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                                <Save className="h-4 w-4" />
+                            )}
+                            {editingId ? "Simpan Perubahan" : "Simpan Sapaan"}
+                        </button>
+                    </div>
+                }
+            >
+                {form && (
+                    <form id="greeting-rule-form" onSubmit={handleFormSubmit} className="space-y-4">
+                        <DraftNotice
+                            compact
+                            visible={ruleDraftRestored}
+                            onDiscard={() => {
+                                discardRuleDraft();
+                                removeEmployeeDraft(draftOwner, "greeting:active-editor");
+                                setForm(editingServerRule ? toRuleInput(editingServerRule) : emptyRule());
+                            }}
+                        />
+
+                        {/* Pratinjau mini tampilan di beranda — seragam dengan GreetingQuotesTab */}
+                        <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_40%,transparent)] p-3.5">
+                            <p className="emp-eyebrow mb-2">Pratinjau di Beranda Karyawan</p>
+                            <figure className="border-l-2 border-[var(--primary)] pl-3 py-0.5">
+                                <blockquote className="text-[13px] font-semibold italic leading-snug text-[var(--text-primary)]">
+                                    {form.greeting.trim() || "Teks sapaan akan tampil di sini."}
+                                </blockquote>
+                                <figcaption className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                                    {form.subGreeting.trim() || "Teks pendukung akan tampil di sini."}
+                                </figcaption>
+                                {form.authorName?.trim() && (
+                                    <p className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
+                                        — {form.authorName.trim()}
+                                    </p>
+                                )}
+                            </figure>
+                        </div>
+
+                        <div className="form-group !mb-0">
+                            <label className="form-label" htmlFor="greeting-rule-name">
+                                Nama sapaan
+                            </label>
+                            <input
+                                id="greeting-rule-name"
+                                type="text"
+                                className="form-input"
+                                value={form.name}
+                                maxLength={MAX_GREETING_NAME_LENGTH}
+                                placeholder="Contoh: Sapaan Pagi, Sapaan Libur, Ulang Tahun Perusahaan"
+                                onChange={(e) => updateForm({ name: e.target.value })}
+                            />
+                        </div>
+
+                        <div className="form-group !mb-0">
+                            <label className="form-label" htmlFor="greeting-rule-greeting">
+                                Teks sapaan
+                            </label>
+                            <input
+                                id="greeting-rule-greeting"
+                                type="text"
+                                className="form-input"
+                                value={form.greeting}
+                                maxLength={MAX_GREETING_LENGTH}
+                                placeholder="Contoh: Selamat Pagi!"
+                                onChange={(e) => updateForm({ greeting: e.target.value })}
+                            />
+                            <p className="mt-1 text-right text-[10px] text-[var(--text-muted)]">
+                                {form.greeting.length}/{MAX_GREETING_LENGTH}
+                            </p>
+                        </div>
+
+                        <div className="form-group !mb-0">
+                            <label className="form-label" htmlFor="greeting-rule-sub">
+                                Teks pendukung
+                            </label>
+                            <textarea
+                                id="greeting-rule-sub"
+                                className="form-input min-h-[72px] resize-y"
+                                value={form.subGreeting}
+                                maxLength={MAX_SUB_GREETING_LENGTH}
+                                placeholder="Contoh: Awali hari dengan semangat dan senyuman."
+                                onChange={(e) => updateForm({ subGreeting: e.target.value })}
+                            />
+                            <p className="mt-1 text-right text-[10px] text-[var(--text-muted)]">
+                                {form.subGreeting.length}/{MAX_SUB_GREETING_LENGTH}
+                            </p>
+                        </div>
+
+                        <div className="form-group !mb-0">
+                            <label className="form-label" htmlFor="greeting-rule-author">
+                                Nama pengirim / penulis (opsional)
+                            </label>
+                            <input
+                                id="greeting-rule-author"
+                                type="text"
+                                className="form-input"
+                                value={form.authorName ?? ""}
+                                maxLength={MAX_GREETING_AUTHOR_LENGTH}
+                                placeholder="Contoh: Daffa Fakhuddin (kosongkan bila tanpa atribusi nama)"
+                                onChange={(e) => updateForm({ authorName: e.target.value || null })}
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="form-group !mb-0">
+                                <label className="form-label" htmlFor="greeting-rule-start">
+                                    Jam mulai
+                                </label>
+                                <input
+                                    id="greeting-rule-start"
+                                    type="time"
+                                    className="form-input"
+                                    value={form.startTime}
+                                    onChange={(e) => updateForm({ startTime: e.target.value })}
+                                />
+                            </div>
+                            <div className="form-group !mb-0">
+                                <label className="form-label" htmlFor="greeting-rule-end">
+                                    Jam selesai
+                                </label>
+                                <input
+                                    id="greeting-rule-end"
+                                    type="time"
+                                    className="form-input"
+                                    value={form.endTime}
+                                    onChange={(e) => updateForm({ endTime: e.target.value })}
+                                />
+                            </div>
+                        </div>
+                        <p className="-mt-2 text-[10px] text-[var(--text-muted)]">
+                            Jam selesai lebih kecil dari jam mulai berarti jendela lintas hari, mis.
+                            22.00–02.00.
+                        </p>
+
+                        <label className="flex items-start gap-2 text-sm text-[var(--text-primary)] cursor-pointer">
+                            <input
+                                type="checkbox"
+                                className="mt-0.5"
+                                checked={form.repeatWeekly}
+                                onChange={(e) =>
+                                    updateForm({
+                                        repeatWeekly: e.target.checked,
+                                        ...(e.target.checked && form.daysOfWeek.length === 0
+                                            ? { daysOfWeek: [1, 2, 3, 4, 5] }
+                                            : {}),
+                                    })
+                                }
+                            />
+                            <span>
+                                Ulangi setiap minggu
+                                <span className="block text-[11px] text-[var(--text-muted)]">
+                                    Matikan untuk sapaan satu tanggal saja.
+                                </span>
+                            </span>
+                        </label>
+
+                        {form.repeatWeekly ? (
+                            <div className="space-y-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                                        Hari
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="text-[11px] font-semibold text-[var(--accent-foreground)] underline"
+                                        onClick={() => updateForm({ daysOfWeek: [0, 1, 2, 3, 4, 5, 6] })}
+                                    >
+                                        Semua hari
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="text-[11px] font-semibold text-[var(--accent-foreground)] underline"
+                                        onClick={() => updateForm({ daysOfWeek: [1, 2, 3, 4, 5] })}
+                                    >
+                                        Hari kerja
+                                    </button>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {GREETING_DAYS.map((day) => {
+                                        const checked = form.daysOfWeek.includes(day.value);
+                                        return (
+                                            <label
+                                                key={day.value}
+                                                className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-within:ring-2 focus-within:ring-[var(--primary)] ${
+                                                    checked
+                                                        ? "border-[var(--primary)] bg-[var(--accent)] text-[var(--accent-foreground)]"
+                                                        : "border-[var(--border)] bg-[var(--card)] text-[var(--text-secondary)] hover:bg-[var(--secondary)]"
+                                                }`}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    className="sr-only"
+                                                    checked={checked}
+                                                    onChange={() => toggleDay(day.value)}
+                                                />
+                                                {day.short}
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="form-group !mb-0">
+                                <label className="form-label" htmlFor="greeting-rule-date">
+                                    Tanggal
+                                </label>
+                                <input
+                                    id="greeting-rule-date"
+                                    type="date"
+                                    className="form-input"
+                                    value={form.specificDate ?? ""}
+                                    onChange={(e) =>
+                                        updateForm({ specificDate: e.target.value || null })
+                                    }
+                                />
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="form-group !mb-0">
+                                <label className="form-label" htmlFor="greeting-rule-priority">
+                                    Prioritas
+                                </label>
+                                <input
+                                    id="greeting-rule-priority"
+                                    type="number"
+                                    min={0}
+                                    max={MAX_GREETING_PRIORITY}
+                                    className="form-input"
+                                    value={form.priority}
+                                    onChange={(e) => updateForm({ priority: Number(e.target.value) })}
+                                />
+                                <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                                    Angka lebih besar menang.
+                                </p>
+                            </div>
+                            <label className="flex items-start gap-2 self-start pt-6 text-sm text-[var(--text-primary)] cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    className="mt-0.5"
+                                    checked={form.isActive}
+                                    onChange={(e) => updateForm({ isActive: e.target.checked })}
+                                />
+                                Aktif
+                            </label>
+                        </div>
+                    </form>
+                )}
+            </ResponsiveSheet>
         </div>
     );
 }

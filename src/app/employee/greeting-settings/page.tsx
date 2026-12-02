@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
+import { MessageSquareText } from "lucide-react";
 import { getActiveSession } from "@/lib/auth";
+import PageHeader from "@/components/ui/PageHeader";
 import GreetingSettingsPanel from "@/components/greeting/GreetingSettingsPanel";
 import { canManageGreeting } from "@/lib/services/greetingSettingsService";
 
@@ -22,14 +24,12 @@ export default async function EmployeeGreetingSettingsPage({
     const initialTab = tab === "quotes" ? "quotes" : "rules";
 
     return (
-        <div className="max-w-4xl mx-auto px-4 py-6 space-y-4">
-            <div>
-                <h1 className="text-xl font-extrabold tracking-tight text-[var(--text-primary)]">Sapaan Beranda</h1>
-                <p className="text-xs text-[var(--text-secondary)] mt-1">
-                    Atur aturan sapaan beranda serta kurasi quotes kiriman karyawan dari Stressmeter
-                    untuk slot Pagi, Siang, Sore, dan Malam. Perubahan berlaku maksimal 60 detik setelah disimpan.
-                </p>
-            </div>
+        <div className="space-y-4">
+            <PageHeader
+                icon={MessageSquareText}
+                title="Sapaan Beranda"
+                subtitle="Atur aturan sapaan beranda serta kurasi quotes kiriman karyawan dari Stressmeter untuk slot Pagi, Siang, Sore, dan Malam. Perubahan berlaku maksimal 60 detik."
+            />
             <GreetingSettingsPanel
                 initialTab={initialTab}
                 basePath="/employee/greeting-settings"
