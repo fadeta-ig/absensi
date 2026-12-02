@@ -168,6 +168,7 @@ Endpoint Inspeksi Harian memakai boundary yang lebih sempit: administrasi GA mem
 | `/api/ga/cleaning/settings/top-viewer` | `GET`, `PUT` | WIG002 + `ga.manage` | Penunjukan tunggal LEGACY (fallback baca). |
 | `/api/ga/cleaning/settings/top-viewers` | `GET`, `POST`, `DELETE` | WIG002 + `ga.manage` | Daftar atasan tertinggi max 5 (POST set penuh, duplikat/ke-6 ditolak, nonaktif/outsource 422; DELETE `?id=`). |
 | `/api/ga/cleaning/overview` | `GET` | WIG002 / reviewer / topViewer | Baca agregat pantauan semua ruangan (read-only). |
+| `/api/ga/inspections/summary` | `GET` | `ga.manage` + guard per domain (WIG002 / topViewer Ruangan / topViewer Peralatan) | Agregat read-only harian & bulanan untuk hub `/ga/inspections` (Inspeksi Ruangan, Inspeksi Peralatan, dan cakupan Akun Outsource; seksi yang tidak diotorisasi dikembalikan `null`). |
 | `/api/cleaning/rooms` | `GET` | `cleaning.execute` | Daftar ruangan yang efektif untuk petugas pada tanggal WIB hari ini. |
 | `/api/cleaning/checklists` | `GET`, `POST` | `cleaning.execute` | Membaca atau membuat snapshot checklist harian ruangan yang ditugaskan. |
 | `/api/cleaning/checklist-items/[id]` | `PATCH` | `cleaning.execute` | Mengubah status item checklist pada tanggal WIB hari ini; tepat satu dari `{isComplete}` / `{isUnavailable}` (tri-state Belum/Selesai/Tidak ada). |

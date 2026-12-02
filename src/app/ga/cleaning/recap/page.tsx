@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { ChevronLeft, ChevronRight, Loader2, AlertTriangle, CheckCircle2, Circle, Clock, FileCheck2, FileDown, PenLine, X, CalendarOff, Ban } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, AlertTriangle, CheckCircle2, Circle, Clock, FileDown, PenLine, X, CalendarOff, Ban } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { CleaningEvidencePanel } from "@/components/cleaning/CleaningEvidencePanel";
+import InspectionPageHeader from "@/features/ga/components/inspections/InspectionPageHeader";
 import { reportClientError, getResponseErrorMessage } from "@/lib/clientErrors";
 // exportCleaningPdf (jspdf) dimuat dinamis saat tombol diklik agar tidak
 // membebani bundle halaman.
@@ -340,27 +340,12 @@ export default function CleaningRecapPage() {
     const canGoNext = month < getCurrentMonth();
 
     return (
-        <div className="max-w-full mx-auto px-4 py-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-                <div>
-                    <h1 className="text-2xl font-semibold text-foreground mb-1">Rekap Inspeksi</h1>
-                    <p className="text-sm text-muted-foreground">Matriks bulanan per ruangan.</p>
-                </div>
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                    <Link
-                        href="/ga/cleaning/holidays"
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-border bg-card hover:bg-accent text-sm font-medium text-foreground transition-colors"
-                    >
-                        <CalendarOff className="h-4 w-4 text-amber-600" /> Libur
-                    </Link>
-                    <Link
-                        href="/ga/cleaning/approvals"
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-border bg-card hover:bg-accent text-sm font-medium text-foreground transition-colors"
-                    >
-                        <FileCheck2 className="h-4 w-4 text-red-600" /> Tanda Tangan Bulanan
-                    </Link>
-                </div>
-            </div>
+        <div className="space-y-6">
+            <InspectionPageHeader
+                domain="cleaning"
+                title="Rekap Inspeksi Ruangan"
+                description="Matriks kelengkapan kebersihan harian dan paraf ruangan per bulan. Klik sel tanggal untuk melihat detail checklist, bukti foto, atau paraf."
+            />
 
             {/* Month selector */}
             <div className="flex items-center gap-3 mb-6">

@@ -56,12 +56,38 @@ const GA_NAV_ITEMS: NavItem[] = [
         icon: ClipboardCheck,
         label: "Inspeksi",
         subItems: [
-            { href: "/ga/outsource-users", label: "Akun Outsource" },
-            { href: "/ga/cleaning/settings", label: "Pengaturan" },
-            { href: "/ga/cleaning/recap", label: "Rekap Bulanan" },
-            { href: "/ga/cleaning/approvals", label: "Tanda Tangan Bulanan" },
-            { href: "/ga/equipment/settings", label: "Peralatan" },
-            { href: "/ga/equipment/recap", label: "Rekap Peralatan" },
+            { href: "/ga/inspections", label: "Ringkasan Inspeksi" },
+            {
+                href: "/ga/cleaning/recap",
+                label: "Rekap Ruangan",
+                group: "Ruangan & Kebersihan",
+            },
+            {
+                href: "/ga/cleaning/approvals",
+                label: "Tanda Tangan Bulanan",
+                group: "Ruangan & Kebersihan",
+            },
+            {
+                href: "/ga/cleaning/settings",
+                label: "Pengaturan Ruangan",
+                group: "Ruangan & Kebersihan",
+                alsoMatchPaths: ["/ga/cleaning/holidays"],
+            },
+            {
+                href: "/ga/equipment/recap",
+                label: "Rekap Peralatan",
+                group: "Alat Produksi",
+            },
+            {
+                href: "/ga/equipment/settings",
+                label: "Pengaturan Peralatan",
+                group: "Alat Produksi",
+            },
+            {
+                href: "/ga/outsource-users",
+                label: "Akun Outsource",
+                group: "Lintas Inspeksi",
+            },
         ],
     },
 ];

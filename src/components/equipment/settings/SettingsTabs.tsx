@@ -28,6 +28,8 @@ interface SettingsTabsProps {
     visibleTabs?: SettingsTab[];
     subtitle?: string;
     backHref?: string;
+    /** Sembunyikan blok judul internal saat dibungkus oleh InspectionPageHeader di portal GA. */
+    hideTitle?: boolean;
 }
 
 const DEFAULT_TABS: SettingsTab[] = ["templates", "units", "produk", "assignments", "atasan"];
@@ -48,6 +50,7 @@ export default function SettingsTabs({
     visibleTabs = DEFAULT_TABS,
     subtitle = "Atur standar inspeksi, daftar alat, produk, penugasan petugas, dan hak akses.",
     backHref,
+    hideTitle = false,
 }: SettingsTabsProps) {
     const badgeFor = (tab: SettingsTab): string | null => {
         switch (tab) {
@@ -68,23 +71,29 @@ export default function SettingsTabs({
 
     return (
         <>
-            <div className="mb-4">
-                {backHref && (
-                    <Link
-                        href={backHref}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground mb-2 min-h-[36px]"
-                    >
-                        <ArrowLeft className="h-3.5 w-3.5" />
-                        Kembali ke Beranda
-                    </Link>
-                )}
-                <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                    Pengaturan Peralatan
-                </h1>
-                <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>
-            </div>
+            {!hideTitle && (
+                <div className="mb-4">
+                    {backHref && (
+                        <Link
+                            href={backHref}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground mb-2 min-h-[36px]"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            Kembali ke Beranda
+                        </Link>
+                    )}
+                    <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+                        Pengaturan Peralatan
+                    </h1>
+                    <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>
+                </div>
+            )}
 
-            <div className="sticky top-0 z-10 bg-background/95 backdrop-blur -mx-4 px-4 border-b border-border">
+            <div
+                className={`sticky top-0 z-10 bg-[var(--background)]/95 backdrop-blur border-b border-[var(--border)] ${
+                    hideTitle ? "" : "-mx-4 px-4"
+                }`}
+            >
                 <div
                     role="tablist"
                     aria-label="Bagian Pengaturan Peralatan"
