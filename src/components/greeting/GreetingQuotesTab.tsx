@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-    AlertTriangle,
     CalendarDays,
     Check,
     ChevronLeft,
@@ -21,6 +20,9 @@ import {
 import { useConfirm } from "@/components/ConfirmModal";
 import { useToast } from "@/components/Toast";
 import ResponsiveSheet from "@/components/ui/ResponsiveSheet";
+import StatusBadge, { type StatusTone } from "@/components/ui/StatusBadge";
+import StateCard from "@/components/ui/StateCard";
+import EmptyState from "@/components/ui/EmptyState";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import {
     DEFAULT_GREETING_COPY,
@@ -59,6 +61,17 @@ function formatShiftDate(wibDate: string): string {
         month: "short",
         year: "numeric",
     });
+}
+
+function getQuoteStatusTone(status: GreetingQuoteStatusValue): StatusTone {
+    switch (status) {
+        case "APPROVED":
+            return "success";
+        case "PENDING":
+            return "warning";
+        case "REJECTED":
+            return "neutral";
+    }
 }
 
 function getPreviewHeadline(slot: GreetingQuoteSlotValue, customGreeting: string): string {
@@ -172,43 +185,69 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
         setActiveItem(null);
     }, [savingEdit]);
 
-    const quickUpdateStatus = useCallback(
-        async (item: EmployeeGreetingQuoteView, nextStatus: GreetingQuoteStatusValue) => {
+    const requestQuickUpdateStatus = useCallback(
+        (item: EmployeeGreetingQuoteView, nextStatus: GreetingQuoteStatusValue) => {
             if (busyId) return;
-            setBusyId(item.id);
-            try {
-                const res = await fetch(`/api/ga/greeting-settings/quotes/${encodeURIComponent(item.id)}`, {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        quote: item.quote,
-                        greeting: item.greeting,
-                        authorName: item.authorName,
-                        slot: item.slot,
-                        status: nextStatus,
-                    }),
-                });
-                if (!res.ok) {
-                    throw new Error(
-                        await getResponseErrorMessage(res, "Gagal memperbarui status quotes.")
-                    );
-                }
-                toast(
-                    nextStatus === "APPROVED"
-                        ? "Quotes ditampilkan di rotasi beranda karyawan."
-                        : "Quotes ditandai tidak ditampilkan.",
-                    "success"
-                );
-                await fetchQuotes();
-            } catch (err) {
-                const message = err instanceof Error ? err.message : "Gagal memperbarui status quotes.";
-                toast(message, "error");
-                reportClientError("GreetingQuotesTab", "Gagal mengubah status quotes", err);
-            } finally {
-                setBusyId(null);
-            }
+            const isApprove = nextStatus === "APPROVED";
+            const hideLabel = item.status === "APPROVED" ? "Sembunyikan" : "Tidak Tampilkan";
+            confirm({
+                title: isApprove
+                    ? "Tampilkan quotes di beranda karyawan?"
+                    : `${hideLabel} quotes ini?`,
+                message: isApprove
+                    ? `Quotes dari "${item.submitterName}" akan masuk ke rotasi sapaan beranda karyawan pada slot ${getGreetingQuoteSlotMeta(item.slot).shortLabel}. Perubahan berlaku maksimal 60 detik.`
+                    : `Quotes dari "${item.submitterName}" tidak akan ditampilkan di beranda karyawan. Anda tetap bisa mengubahnya lagi nanti.`,
+                confirmLabel: isApprove ? "Tampilkan" : hideLabel,
+                cancelLabel: "Batal",
+                variant: isApprove ? "info" : "warning",
+                onConfirm: async () => {
+                    setBusyId(item.id);
+                    try {
+                        const res = await fetch(
+                            `/api/ga/greeting-settings/quotes/${encodeURIComponent(item.id)}`,
+                            {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                    quote: item.quote,
+                                    greeting: item.greeting,
+                                    authorName: item.authorName,
+                                    slot: item.slot,
+                                    status: nextStatus,
+                                }),
+                            }
+                        );
+                        if (!res.ok) {
+                            throw new Error(
+                                await getResponseErrorMessage(
+                                    res,
+                                    "Gagal memperbarui status quotes."
+                                )
+                            );
+                        }
+                        toast(
+                            isApprove
+                                ? "Quotes ditampilkan di rotasi beranda karyawan."
+                                : "Quotes ditandai tidak ditampilkan.",
+                            "success"
+                        );
+                        await fetchQuotes();
+                    } catch (err) {
+                        const message =
+                            err instanceof Error ? err.message : "Gagal memperbarui status quotes.";
+                        toast(message, "error");
+                        reportClientError(
+                            "GreetingQuotesTab",
+                            "Gagal mengubah status quotes",
+                            err
+                        );
+                    } finally {
+                        setBusyId(null);
+                    }
+                },
+            });
         },
-        [busyId, fetchQuotes, toast]
+        [busyId, confirm, fetchQuotes, toast]
     );
 
     const handleSaveEdit = async (e: React.FormEvent) => {
@@ -378,31 +417,28 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
 
             {/* ── List Content ────────────────────────────────────────── */}
             {loading && !data ? (
-                <div className="flex items-center justify-center py-12">
-                    <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
-                </div>
+                <StateCard variant="loading" title="Memuat quotes karyawan..." />
             ) : loadError ? (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 text-center">
-                    <AlertTriangle className="mx-auto mb-2 h-5 w-5 text-[var(--destructive-text)]" />
-                    <p className="text-sm text-[var(--destructive-text)]">{loadError}</p>
-                    <button
-                        type="button"
-                        onClick={() => void fetchQuotes()}
-                        className="mt-3 text-sm font-semibold text-[var(--primary)] underline"
-                    >
-                        Coba lagi
-                    </button>
-                </div>
+                <StateCard
+                    variant="error"
+                    title="Gagal memuat quotes karyawan"
+                    description={loadError}
+                    action={
+                        <button
+                            type="button"
+                            onClick={() => void fetchQuotes()}
+                            className="btn btn-secondary btn-sm"
+                        >
+                            Coba Lagi
+                        </button>
+                    }
+                />
             ) : items.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] p-6 text-center">
-                    <Quote className="mx-auto mb-2 h-6 w-6 text-[var(--text-muted)]" />
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">
-                        Belum ada quotes karyawan yang sesuai filter.
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--text-muted)]">
-                        Quotes baru akan muncul otomatis saat karyawan menuliskannya setelah mengisi bintang Stressmeter.
-                    </p>
-                </div>
+                <EmptyState
+                    icon={Quote}
+                    title="Belum ada quotes karyawan yang sesuai filter"
+                    description="Quotes baru akan muncul otomatis saat karyawan menuliskannya setelah mengisi bintang Stressmeter."
+                />
             ) : (
                 <div className="space-y-3">
                     {loading && (
@@ -418,21 +454,15 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                         const isBusy = busyId === item.id;
 
                         return (
-                            <article
-                                key={item.id}
-                                className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3"
-                            >
+                            <article key={item.id} className="card p-4 space-y-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                        <span
-                                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusMeta.badgeClass}`}
-                                        >
+                                        <StatusBadge tone={getQuoteStatusTone(item.status)}>
                                             {statusMeta.label}
-                                        </span>
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 px-2 py-0.5 text-[10px] font-semibold">
-                                            <Clock className="h-2.5 w-2.5" />
+                                        </StatusBadge>
+                                        <StatusBadge tone="info" icon={Clock}>
                                             {slotMeta.shortLabel}
-                                        </span>
+                                        </StatusBadge>
                                     </div>
                                     <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                                         <CalendarDays className="h-3 w-3" />
@@ -462,7 +492,7 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                                     )}
                                 </div>
 
-                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border)]/60">
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]/60">
                                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
                                         <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
                                             <UserRound className="h-3 w-3 text-[var(--text-muted)]" />
@@ -480,8 +510,8 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                                             <button
                                                 type="button"
                                                 disabled={isBusy}
-                                                onClick={() => void quickUpdateStatus(item, "APPROVED")}
-                                                className="btn btn-sm bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                                                onClick={() => requestQuickUpdateStatus(item, "APPROVED")}
+                                                className="btn btn-primary btn-sm"
                                             >
                                                 {isBusy ? (
                                                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -495,8 +525,8 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                                             <button
                                                 type="button"
                                                 disabled={isBusy}
-                                                onClick={() => void quickUpdateStatus(item, "REJECTED")}
-                                                className="btn btn-sm border border-[var(--border)] text-[var(--text-secondary)] disabled:opacity-50"
+                                                onClick={() => requestQuickUpdateStatus(item, "REJECTED")}
+                                                className="btn btn-secondary btn-sm"
                                             >
                                                 {isBusy ? (
                                                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -509,7 +539,7 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                                         <button
                                             type="button"
                                             onClick={() => openEditSheet(item)}
-                                            className="btn btn-sm border border-[var(--border)] text-[var(--text-secondary)]"
+                                            className="btn btn-secondary btn-sm"
                                         >
                                             <Pencil className="h-3.5 w-3.5" />
                                             Olah
@@ -517,7 +547,7 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                                         <button
                                             type="button"
                                             onClick={() => requestDelete(item)}
-                                            className="btn btn-sm border border-[var(--destructive)]/40 text-[var(--destructive-text)]"
+                                            className="btn btn-sm border border-[var(--destructive-border)] bg-[var(--destructive-bg)]/50 text-[var(--destructive-text)] hover:bg-[var(--destructive-bg)]"
                                         >
                                             <Trash2 className="h-3.5 w-3.5" />
                                             Hapus
@@ -569,6 +599,7 @@ export default function GreetingQuotesTab({ onPendingCountChange }: GreetingQuot
                         : undefined
                 }
                 size="lg"
+                closeOnBackdrop={false}
                 disableClose={savingEdit}
                 closeLabel="Tutup kurasi"
                 footer={
