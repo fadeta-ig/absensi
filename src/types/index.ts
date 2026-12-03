@@ -20,6 +20,20 @@ export type Employee = {
     probationEndDate?: string | null;
     totalLeave: number;
     usedLeave: number;
+    leaveBalance?: {
+        totalLeave: number;
+        usedLeave: number;
+        pendingAnnualDays: number;
+        remainingLeave: number;
+        availableAnnualLeave: number;
+        nonAnnualApprovedDays?: number;
+        nonAnnualBreakdown?: {
+            sick: number;
+            personal: number;
+            maternity: number;
+            paternity: number;
+        };
+    };
     avatarUrl?: string | null;
     isActive: boolean;
     statusChangedAt?: string | null;
@@ -189,6 +203,7 @@ export type LeaveRequest = {
     type: "annual" | "sick" | "personal" | "maternity" | "paternity";
     startDate: string;
     endDate: string;
+    workingDays?: number | null;
     reason: string;
     status: "pending" | "approved" | "rejected";
     attachment?: string | null;

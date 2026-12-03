@@ -1,6 +1,7 @@
 import { prisma } from "../prisma";
 import logger from "@/lib/logger";
 import { AttendanceCorrection } from "@/types";
+import { getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
 import { Prisma } from "@prisma/client";
 import { getWIBHoursMinutes, toUTCDateKey, toWIBDateString, addCalendarDays } from "@/lib/timezone";
 import {
@@ -37,12 +38,7 @@ export class AttendanceCorrectionError extends Error {
 }
 
 function leaveConflictMessage(leave: { type: string; status: string }): string {
-    const typeLabel = leave.type === "annual" ? "cuti tahunan"
-        : leave.type === "sick" ? "sakit"
-        : leave.type === "maternity" ? "cuti melahirkan"
-        : leave.type === "paternity" ? "cuti ayah"
-        : leave.type === "personal" ? "izin pribadi"
-        : "cuti";
+    const typeLabel = getLeaveTypeLabel(leave.type, "lower");
     const statusLabel = leave.status === "approved" ? "disetujui" : "menunggu persetujuan";
     return `Tanggal tersebut sudah ada pengajuan ${typeLabel} yang ${statusLabel}. Koreksi presensi tidak dapat diproses.`;
 }

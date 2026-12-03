@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta rute API, struktur endpoint, dan kontrak payload HTTP.  
 > **Source of Truth**: Route Handlers di `src/app/api/**/route.ts` dan middleware `src/lib/middleware/apiGuard.ts`.  
-> **Last Verified**: 2026-09-29
+> **Last Verified**: 2026-12-03
 
 Dokumen ini mendokumentasikan konvensi antarmuka API RESTful, pola guard otorisasi, struktur envelope data, dan direktori endpoint backend platform **WITS (Wijaya Integrated Talent System)**.
 
@@ -77,7 +77,7 @@ export const POST = apiGuard(
 | `/api/auth/login` | `POST` | Publik | Otentikasi username/password, menyetel cookie `session`. |
 | `/api/auth/logout` | `POST` | Publik / Auth | Menghapus cookie `session` dan mengakhiri sesi. |
 | `/api/auth/me` | `GET` | Autentikasi | Mengambil identitas sesi, daftar role, dan daftar permissions aktif. |
-| `/api/auth/profile` | `GET`, `PUT` | Autentikasi | Membaca profil pribadi; `PUT` hanya `phone` (foto avatar dikelola HR, kirim field lain → `400`). |
+| `/api/auth/profile` | `GET`, `PUT` | Autentikasi | Membaca profil pribadi (`Cache-Control: private, no-store`) dilengkapi `leaveBalance` otoritatif paralel dari `leaveBalanceService`; `PUT` hanya `phone` (foto avatar dikelola HR, kirim field lain → `400`). |
 | `/api/auth/change-password` | `POST` | Autentikasi | Mengganti kata sandi dan menaikkan nilai `session_version`. |
 | `/api/auth/send-password` | `POST` | `users:manage` | Mengirimkan kredensial akun baru via email SMTP ke pegawai terkait. |
 | `/api/auth/passkeys/register-options` | `POST` | Autentikasi | Menerbitkan tantangan pendaftaran perangkat passkey. |
@@ -108,8 +108,8 @@ export const POST = apiGuard(
 ### C. Manajemen Karyawan (`/api/employees`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/employees` | `GET`, `POST` | `employees:read`, `create` | Katalog master karyawan dan penambahan data pegawai baru. |
-| `/api/employees/[id]` | `GET`, `PUT`, `DELETE`| `employees:manage` | Detail data lengkap, pembaruan biodata, dan arsip data karyawan. |
+| `/api/employees` | `GET`, `POST`, `PUT` | `employees:read`, `create`, `manage` | Katalog master karyawan, penambahan pegawai baru (mencatat `OPENING_BALANCE` ke `leave_balance_ledgers`), dan pembaruan profil (`PUT` tidak menerima mutasi `usedLeave` agar tidak menimpa saldo cuti dengan nilai basi; perubahan `totalLeave` mencatat `ENTITLEMENT_UPDATE`). |
+| `/api/employees/[id]` | `GET`, `PUT`, `DELETE`| `employees:manage` | Detail data lengkap (termasuk ringkasan saldo cuti otoritatif `leaveBalance` dari `getEmployeeLeaveSummary`), pembaruan biodata, dan arsip data karyawan. |
 | `/api/employees/[id]/documents`| `GET`, `POST` | `employees:documents` | Pengelolaan dokumen arsip kepegawaian (KTP, Ijazah, CV). |
 | `/api/employees/[id]/status` | `PUT` | `employees:status` | Mengubah status kerja pegawai (Permanen, Probation, Resign) & riwayat. |
 | `/api/employees/[id]/avatar` | `PUT` | WIG001 + `hr.manage` | Unggah/hapus PAS foto karyawan (`{avatarUrl: data-URL JPG/PNG/WebP \| null}`); berkas lama tidak dihapus; audit `UPDATE_AVATAR`. |
@@ -276,7 +276,7 @@ Kontrak notulen penting:
 ### H. Layanan Mandiri Karyawan (`/api/leave`, `/api/letter-requests`, `/api/todos`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/leave` | `GET`, `POST`, `PUT`, `DELETE` | `leave:read`, `create`, `hr.manage` (`DELETE`) | Pengajuan cuti (`annual`, `sick`, `personal`, `maternity`, `paternity`) dan persetujuan HR. `GET ?withBalance=1` menyertakan saldo otoritatif (`totalLeave`, `usedLeave`, `pendingAnnualDays`, `remainingLeave`, `availableAnnualLeave`). `POST` mendukung batch tanggal lepas (`dates: string[]`, 1–30 tanggal; khusus `annual` memakai `anchorDate` = tanggal terpilih pertama — jendela patokan s/d patokan+29 inklusif lintas bulan/tahun, tanggal sebelumnya terkunci di UX kalender bulan/tahun, patokan minimal H+1; tanpa `anchorDate` fallback H+1..H+30; `sick`/`personal` bebas dari patokan hanya tolak ≤ hari ini; 1 file lampiran dipakai bersama) maupun rentang `startDate`/`endDate` (maks 366 hari kalender inklusif). Tanggal libur nasional/cuti bersama (kalender global) menjadi blocker untuk `annual`/`sick`/`personal` — pengajuan yang mencakup tanggal tersebut ditolak 400 (`maternity`/`paternity` dikecualikan karena hitungan hari kalender regulasi). `PUT` mendukung pembaruan satuan (`id`) maupun aksi massal HR (`ids: string[], status: "approved" \| "rejected"`). `DELETE` (`?id=` atau JSON `{ id }`, khusus `hr.manage`) melakukan hard delete atomik pada pengajuan cuti; bila berstatus `approved` dan bertipe `annual`, kuota hari kerja efektif dikembalikan ke `employees.usedLeave` (clamped ≥ 0), lampiran di disk hanya dihapus bila tidak lagi direferensikan baris batch lain, dan mengembalikan `{ deleted, restoredAnnualDays, employeeQuota }`. |
+| `/api/leave` | `GET`, `POST`, `PUT`, `DELETE` | `leave:read`, `create`, `hr.manage` (`DELETE`) | Pengajuan cuti (`annual`, `sick`, `personal`, `maternity`, `paternity`) dan persetujuan HR. `GET` (`Cache-Control: private, no-store`) dengan `?withBalance=1` menyertakan saldo otoritatif (`totalLeave`, `usedLeave`, `pendingAnnualDays`, `remainingLeave`, `availableAnnualLeave`) serta batas unggah lampiran dinamis `maxAttachmentMb`; daftar pengajuan juga diperkaya `leaveBalance` SSoT per karyawan secara batch. `POST` menyimpan snapshot `workingDays` dan mendukung batch tanggal lepas (`dates: string[]`, 1–30 tanggal; khusus `annual` memakai `anchorDate` = tanggal terpilih pertama — jendela patokan s/d patokan+29 inklusif lintas bulan/tahun, tanggal sebelumnya terkunci di UX kalender bulan/tahun, patokan minimal H+1; tanpa `anchorDate` fallback H+1..H+30; `sick`/`personal` bebas dari patokan hanya tolak ≤ hari ini; 1 file lampiran dipakai bersama) maupun rentang `startDate`/`endDate` (maks 366 hari kalender inklusif). Tanggal libur nasional/cuti bersama (kalender global) menjadi blocker untuk `annual`/`sick`/`personal` — pengajuan yang mencakup tanggal tersebut ditolak 400 (`maternity`/`paternity` dikecualikan karena hitungan hari kalender regulasi). `PUT` mendukung pembaruan satuan (`id`) maupun aksi massal HR (`ids: string[], status: "approved" \| "rejected"`), memvalidasi batas durasi `maternity`/`paternity` saat edit tanggal, memakai snapshot `workingDays`, mengunci transisi status & saldo memakai CAS (`updateMany` → `409` bila terjadi race paralel), dan mencatat mutasi ledger (`LEAVE_APPROVED`/`LEAVE_REJECTED`/`LEAVE_ADJUSTED`) beserta aktor sesi dalam transaksi. `DELETE` (`?id=` atau JSON `{ id }`, khusus `hr.manage`) melakukan hard delete atomik pada pengajuan cuti; bila berstatus `approved` dan bertipe `annual`, kuota hari kerja efektif (dari snapshot `workingDays`) dikembalikan ke `employees.usedLeave` (clamped ≥ 0) disertai entri ledger `LEAVE_DELETED`, lampiran di disk hanya dihapus bila tidak lagi direferensikan baris batch lain, dan mengembalikan `{ deleted, restoredAnnualDays, employeeQuota }`. |
 | `/api/letter-requests` | `GET`, `POST`, `PUT` | `letters:read`, `create`| Permohonan surat keterangan resmi perusahaan (SK Kerja, Penghasilan). |
 | `/api/todos` | `GET`, `POST`, `PUT` | Autentikasi | Manajemen papan tugas personal karyawan (*personal todo list*). |
 | `/api/calendar/holidays?year=&month=` | `GET` | Autentikasi | Kalender libur global: nasional + cuti bersama (logic kalenderbali.com; hari daerah Bali dibuang). Primer data vendored `data/holidays/`, fallback upstream bila tahun belum ada. Envelope `{success, data: [{date, name, type}], year, month, source}`; tahun 1995–2100, bulan 1–12. |
@@ -299,7 +299,7 @@ Seluruh endpoint cron wajib menyertakan header otorisasi rahasia: `Authorization
 | `/api/cron/daily-greeting` | Harian 07:00 WIB | Sapaan pagi + push kedua agenda meeting hari ini (judul, jam, penyelenggara, ruangan) hanya ke yang terlibat. |
 | `/api/cron/cleanup-photos` | Mingguan | Pembersihan cache foto selfie sementara yang sudah diverifikasi dan kadaluarsa. |
 | `/api/cron/generate-payroll` | Bulanan | Otomasi kalkulasi draf rekapitulasi penggajian bulanan periode berjalan. |
-| `/api/cron/reset-leave` | Tahunan | Reset dan alokasi ulang kuota saldo cuti tahunan karyawan setiap awal tahun. |
+| `/api/cron/reset-leave` | Tahunan | Reset `usedLeave` karyawan aktif menjadi `0` secara transaksional disertai pencatatan entri `ANNUAL_RESET` pada `leave_balance_ledgers` untuk tiap karyawan yang memiliki pemakaian. |
 | `/api/cron/appointment-reminder` | Tiap 15 menit | Pengingat appointment SCHEDULED per offset dinamis bawaan (diatur WIG002); exactly-once via `AppointmentReminderLog`. |
 | `/api/cron/meeting-task-reminder` | Harian 07:00 WIB | Satu push per hari per penerima untuk task `OPEN` (termasuk overdue/sticky); `ON_PROGRESS` tidak diingatkan (menunggu verifikator); nudge `VERIFY-YYYY-MM-DD` ke pemberi bila submission `PENDING` >24 jam; task selesai/dibatalkan tidak dikirimi; exactly-once via `MeetingTaskReminderLog`. |
 | `/api/cron/daily-recap` | Harian 23:59 WIB | Rekap gabungan alat+kebersihan (tanpa foto) via email ke Top Reviewer SAJA; exactly-once via `daily_recap_email_logs`. |

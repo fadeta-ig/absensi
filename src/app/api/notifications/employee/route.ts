@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
 import { prisma } from "@/lib/prisma";
+import { getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
 import { toWIBDateString, wibDateTimeToDate } from "@/lib/timezone";
 import { stripGelar } from "@/lib/utils/formatters";
 import { getReadKeys, markNotificationsRead } from "@/lib/services/notificationReadService";
@@ -143,15 +144,13 @@ export async function GET(request: Request) {
         // ── Build notification items ──────────────────────────────────────────
 
         for (const leave of leaves) {
-            const typeLabel = leave.type === "annual" ? "tahunan" :
-                              leave.type === "sick"   ? "sakit" :
-                              leave.type === "personal" ? "pribadi" : "melahirkan";
+            const typeLabel = getLeaveTypeLabel(leave.type, "lower");
             const decidedAt = leave.updatedAt ?? leave.createdAt;
             notifications.push({
                 id:      `leave-${leave.id}`,
                 type:    "leave",
-                title:   leave.status === "approved" ? "Cuti Disetujui" : "Cuti Ditolak",
-                message: `Pengajuan cuti ${typeLabel} mulai ${new Date(leave.startDate).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" })} ${leave.status === "approved" ? "telah disetujui" : "ditolak oleh HR"}`,
+                title:   leave.status === "approved" ? "Pengajuan Cuti Disetujui" : "Pengajuan Cuti Ditolak",
+                message: `Pengajuan ${typeLabel} mulai ${new Date(leave.startDate).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" })} ${leave.status === "approved" ? "telah disetujui" : "ditolak oleh HR"}`,
                 href:    "/employee/leave",
                 time:    decidedAt.toISOString(),
                 isRead:  false,

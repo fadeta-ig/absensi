@@ -145,6 +145,7 @@ describe("leave POST dated-roster authority", () => {
             reason: "Cuti keluarga",
             status: "pending",
             attachment: null,
+            anchorDate: null,
         });
     });
 
@@ -176,7 +177,7 @@ describe("leave POST dated-roster authority", () => {
         expect(response.status).toBe(200);
         const json = await response.json();
         expect(json.succeededIds).toEqual(["leave-b1", "leave-b2"]);
-        expect(mocks.updateLeaveRequestsBulk).toHaveBeenCalledWith(["leave-b1", "leave-b2"], "approved");
+        expect(mocks.updateLeaveRequestsBulk).toHaveBeenCalledWith(["leave-b1", "leave-b2"], "approved", expect.anything());
     });
 
     it("enforces hr.manage permission on DELETE /api/leave and returns restored quota payload", async () => {
@@ -226,7 +227,7 @@ describe("leave POST dated-roster authority", () => {
         const json = await okRes.json();
         expect(json.restoredAnnualDays).toBe(4);
         expect(json.employeeQuota.remainingLeave).toBe(6);
-        expect(mocks.deleteLeaveRequest).toHaveBeenCalledWith("leave-1");
+        expect(mocks.deleteLeaveRequest).toHaveBeenCalledWith("leave-1", expect.anything());
         expect(mocks.logAction).toHaveBeenCalledWith(
             "DELETE_LEAVE",
             "LEAVE_REQUEST",

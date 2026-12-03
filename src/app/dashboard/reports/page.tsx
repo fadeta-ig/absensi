@@ -4,9 +4,9 @@ import { useState, useEffect } from "react";
 import {
     FileDown, FileSpreadsheet, Calendar,
     ClipboardList, MapPinned, Clock4, CalendarOff,
-    Loader2, AlertCircle, Download, Eye, FileText, CheckSquare
+    Loader2, AlertCircle, Eye, FileText
 } from "lucide-react";
-import { exportToExcel, exportToPdfMatrix } from "@/lib/export";
+import { exportToPdfMatrix } from "@/lib/export";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 
@@ -106,9 +106,11 @@ export default function ReportsPage() {
     const [isMatrix, setIsMatrix] = useState(true);
 
     const buildQuery = (format: string) => {
+        const useAttendanceModes = type === "attendance";
         const query: Record<string, string> = {
             type, startDate, endDate, format,
-            grouped: String(isGrouped && !isMatrix), mode: isMatrix ? "matrix" : ""
+            grouped: String(useAttendanceModes && isGrouped && !isMatrix),
+            mode: useAttendanceModes && isMatrix ? "matrix" : "",
         };
         if (divisionId) query.divisionId = divisionId;
         if (departmentId) query.departmentId = departmentId;
@@ -117,7 +119,7 @@ export default function ReportsPage() {
     };
 
     const isMatrixValid = () => {
-        if (!isMatrix) return true;
+        if (!isMatrix || type !== "attendance") return true;
         const days = (new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 3600 * 24);
         if (days >= 31) {
             setError("Rentang tanggal untuk Mode Matriks maksimal 31 hari.");
@@ -167,7 +169,10 @@ export default function ReportsPage() {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
-                a.download = `laporan_${type}_${startDate}_${endDate}_${isMatrix ? "matrix" : isGrouped ? "grouped" : "flat"}.xlsx`;
+                const modeSuffix = type === "attendance"
+                    ? (isMatrix ? "matrix" : isGrouped ? "grouped" : "flat")
+                    : "flat";
+                a.download = `laporan_${type}_${startDate}_${endDate}_${modeSuffix}.xlsx`;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
@@ -198,6 +203,7 @@ export default function ReportsPage() {
                         attendance: "LAPORAN PRESENSI KARYAWAN",
                         visits:     "LAPORAN KUNJUNGAN BISNIS",
                         overtime:   "LAPORAN LEMBUR KARYAWAN",
+                        leave:      "LAPORAN CUTI & IZIN KARYAWAN",
                     };
                     const { exportToPdfTable: expPdf } = await import("@/lib/export");
                     expPdf(
@@ -390,7 +396,7 @@ export default function ReportsPage() {
                 <FileDown className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                 <div>
                     <p className="text-xs font-bold text-blue-700">
-                        {selectedType?.label} — {formatDisplayDate(startDate)} s/d {formatDisplayDate(endDate)}
+                        {selectedType?.label}: {formatDisplayDate(startDate)} s/d {formatDisplayDate(endDate)}
                         {isGrouped && type === "attendance" && <span className="ml-2 px-1.5 py-0.5 bg-blue-600 text-white text-[9px] rounded-sm uppercase">Mode Grouped</span>}
                     </p>
                     <p className="text-[10px] text-blue-600 mt-0.5 font-medium">Format: .xlsx (Excel) atau .pdf. Pastikan periode sudah sesuai sebelum mendownload.</p>

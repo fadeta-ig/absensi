@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDisplayDate } from "@/lib/utils";
+import { LEAVE_TYPE_SHORT_LABELS } from "@/lib/constants/leaveLabels";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -19,13 +20,7 @@ interface PendingLeaveListProps {
     getEmployeeName: (empId: string) => string;
 }
 
-const TYPE_LABELS: Record<string, string> = {
-    annual: "Tahunan",
-    sick: "Sakit",
-    personal: "Pribadi",
-    maternity: "Melahirkan",
-    paternity: "Paternity (Ayah)",
-};
+const TYPE_LABELS: Record<string, string> = LEAVE_TYPE_SHORT_LABELS;
 
 const ITEMS_PER_PAGE = 5;
 

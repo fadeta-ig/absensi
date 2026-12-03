@@ -177,7 +177,11 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
         setLoading(true);
         try {
             const method = isEdit ? "PUT" : "POST";
-            const body = isEdit ? { ...form, id: initialData?.id } : form;
+            // Jangan kirim usedLeave saat edit profil agar saldo terpakai yang sudah disetujui
+            // tidak tertimpa nilai basi dari draft/form lama.
+            const { usedLeave: _omitUsedLeave, ...editableForm } = form;
+            void _omitUsedLeave;
+            const body = isEdit ? { ...editableForm, id: initialData?.id } : form;
             const res = await fetch("/api/employees", {
                 method,
                 headers: { "Content-Type": "application/json" },
@@ -307,6 +311,7 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
                         allEmployees={allEmployees}
                         shifts={shifts}
                         initialData={initialData}
+                        isEdit={isEdit}
                     />
                 </div>
 

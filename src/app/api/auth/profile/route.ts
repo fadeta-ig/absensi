@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, serverErrorResponse, validateBody } from "@/lib/middleware/apiGuard";
 import { prisma } from "@/lib/prisma";
+import { buildEmployeeLeaveBalance, countWorkingDaysAcrossRanges } from "@/lib/services/leaveBalanceService";
+import { toDateString } from "@/lib/utils";
 import { z } from "zod";
 
 /**
@@ -24,53 +26,81 @@ export async function GET() {
     }
 
     try {
-        const employee = await prisma.employee.findUnique({
-            where: { employeeId: session.employeeId },
-            select: {
-                id: true,
-                employeeId: true,
-                name: true,
-                email: true,
-                phone: true,
-                gender: true,
-                joinDate: true,
-                isActive: true,
-                avatarUrl: true,
-                totalLeave: true,
-                usedLeave: true,
-                departmentRel: { select: { name: true } },
-                divisionRel:   { select: { name: true } },
-                positionRel:   { select: { name: true } },
-                shift:         { select: { name: true } },
-                manager:       { select: { name: true, employeeId: true } },
-            },
-        });
+        const [employee, pendingAnnualRows] = await Promise.all([
+            prisma.employee.findUnique({
+                where: { employeeId: session.employeeId },
+                select: {
+                    id: true,
+                    employeeId: true,
+                    name: true,
+                    email: true,
+                    phone: true,
+                    gender: true,
+                    joinDate: true,
+                    isActive: true,
+                    avatarUrl: true,
+                    totalLeave: true,
+                    usedLeave: true,
+                    departmentRel: { select: { name: true } },
+                    divisionRel:   { select: { name: true } },
+                    positionRel:   { select: { name: true } },
+                    shift:         { select: { name: true } },
+                    manager:       { select: { name: true, employeeId: true } },
+                },
+            }),
+            prisma.leaveRequest.findMany({
+                where: {
+                    employeeId: session.employeeId,
+                    type: "annual",
+                    status: "pending",
+                },
+                select: {
+                    startDate: true,
+                    endDate: true,
+                    workingDays: true,
+                },
+            }),
+        ]);
 
         if (!employee) {
             return NextResponse.json({ error: "Data profil tidak ditemukan" }, { status: 404 });
         }
 
-        return NextResponse.json({
-            id:           employee.id,
-            employeeId:   employee.employeeId,
-            name:         employee.name,
-            email:        employee.email,
-            phone:        employee.phone,
-            gender:       employee.gender,
-            joinDate:     employee.joinDate.toISOString(),
-            isActive:     employee.isActive,
-            avatarUrl:    employee.avatarUrl ?? null,
-            role:         session.primaryRole,
-            roles:        session.roles,
-            totalLeave:   employee.totalLeave,
-            usedLeave:    employee.usedLeave,
-            department:   employee.departmentRel?.name ?? "-",
-            division:     employee.divisionRel?.name ?? "-",
-            position:     employee.positionRel?.name ?? "-",
-            shift:        employee.shift?.name ?? null,
-            managerName:  employee.manager?.name ?? null,
-            managerId:    employee.manager?.employeeId ?? null,
-        });
+        const pendingAnnualDays = await countWorkingDaysAcrossRanges(
+            employee.employeeId,
+            (pendingAnnualRows ?? []).map((item) => ({
+                startDate: item.startDate instanceof Date ? item.startDate.toISOString().split("T")[0] : toDateString(item.startDate),
+                endDate: item.endDate instanceof Date ? item.endDate.toISOString().split("T")[0] : toDateString(item.endDate),
+                workingDays: item.workingDays ?? null,
+            })),
+        );
+        const leaveBalance = buildEmployeeLeaveBalance(employee.totalLeave, employee.usedLeave, pendingAnnualDays);
+
+        return NextResponse.json(
+            {
+                id:           employee.id,
+                employeeId:   employee.employeeId,
+                name:         employee.name,
+                email:        employee.email,
+                phone:        employee.phone,
+                gender:       employee.gender,
+                joinDate:     employee.joinDate.toISOString(),
+                isActive:     employee.isActive,
+                avatarUrl:    employee.avatarUrl ?? null,
+                role:         session.primaryRole,
+                roles:        session.roles,
+                totalLeave:   employee.totalLeave,
+                usedLeave:    employee.usedLeave,
+                leaveBalance,
+                department:   employee.departmentRel?.name ?? "-",
+                division:     employee.divisionRel?.name ?? "-",
+                position:     employee.positionRel?.name ?? "-",
+                shift:        employee.shift?.name ?? null,
+                managerName:  employee.manager?.name ?? null,
+                managerId:    employee.manager?.employeeId ?? null,
+            },
+            { headers: { "Cache-Control": "private, no-store" } },
+        );
     } catch (err) {
         return serverErrorResponse("ProfileGET", err);
     }

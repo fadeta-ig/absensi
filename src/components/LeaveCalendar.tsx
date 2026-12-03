@@ -12,6 +12,7 @@ import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useGlobalHolidays } from "@/hooks/useGlobalHolidays";
 import { toDateString } from "@/lib/utils";
+import { LEAVE_TYPE_SHORT_LABELS } from "@/lib/constants/leaveLabels";
 import type { IndonesianHoliday } from "@/lib/services/holidayService";
 import {
     groupBirthdaysByDay,
@@ -42,13 +43,7 @@ const TYPE_COLORS: Record<string, string> = {
     default: "bg-[var(--secondary)] text-[var(--text-secondary)] border-[var(--border)]",
 };
 
-const TYPE_LABELS: Record<string, string> = {
-    annual: "Tahunan",
-    sick: "Sakit",
-    personal: "Pribadi",
-    maternity: "Melahirkan",
-    paternity: "Paternity",
-};
+const TYPE_LABELS: Record<string, string> = LEAVE_TYPE_SHORT_LABELS;
 
 export default function LeaveCalendar({ leaves }: LeaveCalendarProps) {
     const [currentDate, setCurrentDate] = useState(new Date());

@@ -6,6 +6,7 @@ import { toWIBDateString, wibDateTimeToDate, getWIBHoursMinutes } from "@/lib/ti
 import { toDateString } from "@/lib/utils";
 import { getReadKeys, markNotificationsRead } from "@/lib/services/notificationReadService";
 import { PERMISSIONS } from "@/lib/permissions";
+import { getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
 
 interface Notification {
     id: string;
@@ -37,8 +38,8 @@ export async function GET(request: Request) {
             notifications.push({
                 id: `leave-${l.id}`,
                 type: "leave",
-                title: "Pengajuan Cuti",
-                message: `${l.employee.name} mengajukan cuti ${l.type}`,
+                title: "Pengajuan Cuti & Izin",
+                message: `${l.employee.name} mengajukan ${getLeaveTypeLabel(l.type, "lower")}`,
                 href: "/dashboard/leave",
                 time: l.createdAt.toISOString(),
                 isRead: false,

@@ -19,6 +19,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import StateCard from "@/components/ui/StateCard";
 import StatusBadge from "@/components/ui/StatusBadge";
 import Image from "next/image";
+import Link from "next/link";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { ChangePasswordCard } from "./components/ChangePasswordCard";
 import PasskeyCard from "./components/PasskeyCard";
@@ -38,6 +39,13 @@ interface UserProfile {
     role: string;
     totalLeave: number;
     usedLeave: number;
+    leaveBalance?: {
+        totalLeave: number;
+        usedLeave: number;
+        pendingAnnualDays: number;
+        remainingLeave: number;
+        availableAnnualLeave: number;
+    };
     department: string;
     division: string;
     position: string;
@@ -143,7 +151,7 @@ export default function ProfilePage() {
     useEffect(() => {
         async function loadProfile() {
             try {
-                const response = await fetch("/api/auth/profile");
+                const response = await fetch("/api/auth/profile", { cache: "no-store" });
                 if (!response.ok) {
                     throw new Error(await getResponseErrorMessage(response, "Gagal memuat profil"));
                 }
@@ -267,7 +275,12 @@ export default function ProfilePage() {
         );
     }
 
-    const leaveRemaining = profile ? profile.totalLeave - profile.usedLeave : 0;
+    const totalLeave = profile ? (profile.leaveBalance?.totalLeave ?? profile.totalLeave) : 0;
+    const usedLeave = profile ? (profile.leaveBalance?.usedLeave ?? profile.usedLeave) : 0;
+    const pendingAnnualDays = profile ? (profile.leaveBalance?.pendingAnnualDays ?? 0) : 0;
+    const leaveAvailable = profile
+        ? (profile.leaveBalance?.availableAnnualLeave ?? Math.max(0, totalLeave - usedLeave))
+        : 0;
 
     return (
         <div className="space-y-5 animate-[fadeIn_0.5s_ease]">
@@ -334,18 +347,39 @@ export default function ProfilePage() {
                             </div>
                         </div>
 
-                        {/* Leave Balance */}
-                        <div className="mt-4 grid grid-cols-3 gap-3">
-                            {[
-                                { label: "Total Cuti", value: profile.totalLeave, color: "text-[var(--primary)]" },
-                                { label: "Terpakai", value: profile.usedLeave, color: "text-[var(--warning)]" },
-                                { label: "Sisa", value: leaveRemaining, color: leaveRemaining > 0 ? "text-[var(--success)]" : "text-[var(--destructive-text)]" },
-                            ].map(({ label, value, color }) => (
-                                <div key={label} className="bg-[var(--secondary)] rounded-xl p-3 text-center">
-                                    <p className={`text-xl font-extrabold ${color}`}>{value}</p>
-                                    <p className="text-[10px] text-[var(--text-muted)] font-semibold uppercase mt-0.5">{label}</p>
-                                </div>
-                            ))}
+                        {/* Leave Balance (SSoT) */}
+                        <div className="mt-4 space-y-2">
+                            <div className="grid grid-cols-3 gap-3">
+                                {[
+                                    { label: "Kuota Tahunan", value: totalLeave, hint: "", color: "text-[var(--primary)]" },
+                                    {
+                                        label: "Terpakai",
+                                        value: usedLeave,
+                                        hint: pendingAnnualDays > 0 ? `+${pendingAnnualDays} menunggu` : "",
+                                        color: "text-[var(--warning)]",
+                                    },
+                                    {
+                                        label: "Sisa Tersedia",
+                                        value: leaveAvailable,
+                                        hint: "",
+                                        color: leaveAvailable > 0 ? "text-[var(--success)]" : "text-[var(--destructive-text)]",
+                                    },
+                                ].map(({ label, value, hint, color }) => (
+                                    <div key={label} className="bg-[var(--secondary)] rounded-xl p-3 text-center">
+                                        <p className={`text-xl font-extrabold ${color}`}>{value}</p>
+                                        <p className="text-[10px] text-[var(--text-muted)] font-semibold uppercase mt-0.5">{label}</p>
+                                        {hint && <p className="text-[10px] text-[var(--warning)] font-medium mt-0.5">{hint}</p>}
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="flex justify-end">
+                                <Link
+                                    href="/employee/leave"
+                                    className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                                >
+                                    Kelola pengajuan cuti
+                                </Link>
+                            </div>
                         </div>
                     </div>
 
