@@ -2,9 +2,6 @@
 
 import { useMemo, useState } from "react";
 import {
-    CalendarClock,
-    ChevronDown,
-    ChevronUp,
     Clock,
     History,
     MessageSquare,
@@ -12,7 +9,6 @@ import {
     Plus,
     Search,
     Smartphone,
-    UserCheck,
     X,
 } from "lucide-react";
 import EmptyState from "@/components/ui/EmptyState";
@@ -20,7 +16,6 @@ import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import StatusBadge from "@/components/ui/StatusBadge";
 import type { EmployeeTicketWithTimelineDto } from "@/lib/services/assetTickets/employeeTimeline";
 import TicketProgressStepper from "./TicketProgressStepper";
-import TicketTimelineList from "./TicketTimelineList";
 import {
     formatWibDateTimeShort,
     getEmployeeTicketStatusMeta,
@@ -40,7 +35,7 @@ interface TicketHistoryListProps {
 
 /**
  * Daftar tiket aset & riwayat progres karyawan dengan stepper horizontal,
- * strip status aktif, toggle timeline kronologis inline, dan akses ke sheet detail penuh.
+ * strip progres terkini yang ringkas, dan satu aksi utama ke sheet detail & timeline.
  */
 export default function TicketHistoryList({
     tickets,
@@ -50,7 +45,6 @@ export default function TicketHistoryList({
     onCreateNewRequest,
 }: TicketHistoryListProps) {
     const [search, setSearch] = useState("");
-    const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
     const counts = useMemo(() => {
         let active = 0;
@@ -83,10 +77,6 @@ export default function TicketHistoryList({
             );
         });
     }, [tickets, statusFilter, search]);
-
-    const toggleInlineTimeline = (ticketId: string) => {
-        setExpandedIds((prev) => ({ ...prev, [ticketId]: !prev[ticketId] }));
-    };
 
     const filterTabs: Array<{ key: TicketFilterKey; label: string }> = [
         { key: "ALL", label: "Semua" },
@@ -188,9 +178,15 @@ export default function TicketHistoryList({
                     {filtered.map((ticket) => {
                         const statusMeta = getEmployeeTicketStatusMeta(ticket.status);
                         const typeMeta = getEmployeeTicketTypeMeta(ticket.type);
-                        const isActive = isTicketActiveStatus(ticket.status);
-                        const isExpanded = Boolean(expandedIds[ticket.id]);
                         const latestEvent = ticket.timeline[ticket.timeline.length - 1] ?? null;
+                        const hasUpdateAfterCreate =
+                            Boolean(latestEvent) && latestEvent?.timestamp !== ticket.createdAt;
+                        const titleIncludesAssetName =
+                            Boolean(ticket.asset) &&
+                            ticket.title.toLowerCase().includes(ticket.asset!.name.toLowerCase());
+                        const titleIncludesSimNumber =
+                            Boolean(ticket.simCard) &&
+                            ticket.title.includes(ticket.simCard!.phoneNumber);
 
                         return (
                             <article
@@ -214,20 +210,35 @@ export default function TicketHistoryList({
                                         <h3 className="font-bold text-sm sm:text-base text-[var(--text-primary)] leading-snug">
                                             {ticket.title}
                                         </h3>
-                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
-                                            {ticket.asset && (
-                                                <span className="inline-flex items-center gap-1">
-                                                    <Package className="w-3 h-3 text-[var(--text-muted)]" />
-                                                    {ticket.asset.name} ({ticket.asset.assetCode})
-                                                </span>
-                                            )}
-                                            {ticket.simCard && (
-                                                <span className="inline-flex items-center gap-1">
-                                                    <Smartphone className="w-3 h-3 text-[var(--text-muted)]" />
-                                                    {ticket.simCard.phoneNumber} ({ticket.simCard.provider})
-                                                </span>
-                                            )}
-                                        </div>
+                                        {(ticket.asset || ticket.simCard) && (
+                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+                                                {ticket.asset && (
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <Package className="w-3 h-3 text-[var(--text-muted)]" />
+                                                        {titleIncludesAssetName ? (
+                                                            <span>
+                                                                Kode aset:{" "}
+                                                                <strong className="font-mono font-medium text-[var(--text-primary)]">
+                                                                    {ticket.asset.assetCode}
+                                                                </strong>
+                                                            </span>
+                                                        ) : (
+                                                            <span>
+                                                                {ticket.asset.name} ({ticket.asset.assetCode})
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                )}
+                                                {ticket.simCard && (
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <Smartphone className="w-3 h-3 text-[var(--text-muted)]" />
+                                                        {titleIncludesSimNumber
+                                                            ? ticket.simCard.provider
+                                                            : `${ticket.simCard.phoneNumber} (${ticket.simCard.provider})`}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
 
                                     <StatusBadge
@@ -242,41 +253,16 @@ export default function TicketHistoryList({
                                 {/* Stepper Progres 4 Tahap */}
                                 <TicketProgressStepper steps={ticket.progressSteps} />
 
-                                {/* Strip Progres Terkini (jelas siapa yang menangani & target waktu) */}
-                                <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_45%,transparent)] px-3 py-2.5 space-y-1.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <p className="font-semibold text-[var(--text-primary)]">
-                                            {ticket.currentProgressHeadline}
-                                        </p>
-                                        {latestEvent && (
-                                            <span className="text-[10px] text-[var(--text-muted)] inline-flex items-center gap-1 tabular-nums">
-                                                <Clock className="w-3 h-3" />
-                                                Pembaruan {formatWibDateTimeShort(latestEvent.timestamp)}
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    {(ticket.delegatedTo || ticket.activeTaskSummary?.deadlineAt) && (
-                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--text-secondary)]">
-                                            {(ticket.delegatedTo?.name || ticket.activeTaskSummary?.assigneeName) && (
-                                                <span className="inline-flex items-center gap-1">
-                                                    <UserCheck className="w-3.5 h-3.5 text-[var(--primary)]" />
-                                                    Petugas:{" "}
-                                                    <strong className="text-[var(--text-primary)]">
-                                                        {ticket.delegatedTo?.name ?? ticket.activeTaskSummary?.assigneeName}
-                                                    </strong>
-                                                </span>
-                                            )}
-                                            {ticket.activeTaskSummary?.deadlineAt && (
-                                                <span className="inline-flex items-center gap-1">
-                                                    <CalendarClock className="w-3.5 h-3.5 text-[var(--primary)]" />
-                                                    Target:{" "}
-                                                    <strong className="text-[var(--text-primary)]">
-                                                        {formatWibDateTimeShort(ticket.activeTaskSummary.deadlineAt)}
-                                                    </strong>
-                                                </span>
-                                            )}
-                                        </div>
+                                {/* Strip Progres Terkini (1 baris ringkas tanpa duplikasi petugas/target) */}
+                                <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_45%,transparent)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <p className="font-semibold text-[var(--text-primary)]">
+                                        {ticket.currentProgressHeadline}
+                                    </p>
+                                    {hasUpdateAfterCreate && latestEvent && (
+                                        <span className="text-[10px] text-[var(--text-muted)] inline-flex items-center gap-1 tabular-nums">
+                                            <Clock className="w-3 h-3" />
+                                            Pembaruan {formatWibDateTimeShort(latestEvent.timestamp)}
+                                        </span>
                                     )}
                                 </div>
 
@@ -291,52 +277,20 @@ export default function TicketHistoryList({
                                     </FeedbackMessage>
                                 )}
 
-                                {/* Timeline Kronologis Inline (expandable langsung di kartu) */}
-                                {isExpanded && (
-                                    <div className="pt-2 border-t border-[var(--border)]">
-                                        <p className="emp-eyebrow mb-3 flex items-center gap-1.5">
-                                            <History className="w-3.5 h-3.5 text-[var(--primary)]" />
-                                            Riwayat Kronologis ({ticket.timeline.length} aktivitas)
-                                        </p>
-                                        <TicketTimelineList
-                                            ticket={ticket}
-                                            showLiveStatusNode={isActive}
-                                            compact
-                                        />
-                                    </div>
-                                )}
-
                                 {/* Footer aksi kartu */}
                                 <div className="pt-2.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
                                         Diajukan {formatWibDateTimeShort(ticket.createdAt)}
                                     </span>
 
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleInlineTimeline(ticket.id)}
-                                            aria-expanded={isExpanded}
-                                            className="btn btn-secondary btn-sm"
-                                        >
-                                            <History className="w-3.5 h-3.5" />
-                                            {isExpanded
-                                                ? "Sembunyikan Timeline"
-                                                : `Timeline (${ticket.timeline.length})`}
-                                            {isExpanded ? (
-                                                <ChevronUp className="w-3.5 h-3.5" />
-                                            ) : (
-                                                <ChevronDown className="w-3.5 h-3.5" />
-                                            )}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => onOpenDetail(ticket)}
-                                            className="btn btn-primary btn-sm"
-                                        >
-                                            Detail Lengkap
-                                        </button>
-                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => onOpenDetail(ticket)}
+                                        className="btn btn-primary btn-sm"
+                                    >
+                                        <History className="w-3.5 h-3.5" />
+                                        Detail &amp; Timeline ({ticket.timeline.length})
+                                    </button>
                                 </div>
                             </article>
                         );

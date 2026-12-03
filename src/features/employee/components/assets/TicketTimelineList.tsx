@@ -3,7 +3,6 @@
 import {
     CalendarClock,
     CheckCircle2,
-    Clock,
     FileText,
     Paperclip,
     RefreshCw,
@@ -20,7 +19,7 @@ import type {
     EmployeeTicketTimelineKind,
     EmployeeTicketWithTimelineDto,
 } from "@/lib/services/assetTickets/employeeTimeline";
-import { formatWibDateTimeShort, isTicketActiveStatus } from "./helpers";
+import { formatWibDateTimeShort } from "./helpers";
 
 const EVENT_ICON: Record<EmployeeTicketTimelineKind, LucideIcon> = {
     CREATED: Send,
@@ -44,24 +43,13 @@ const TONE_NODE_CLASS: Record<EmployeeTicketTimelineEvent["tone"], string> = {
 
 interface TicketTimelineListProps {
     ticket: EmployeeTicketWithTimelineDto;
-    /** Tampilkan node status aktif di bagian akhir timeline untuk tiket yang masih berjalan. */
-    showLiveStatusNode?: boolean;
-    /** Mode ringkas untuk preview inline di dalam kartu. */
-    compact?: boolean;
 }
 
 /**
  * Daftar timeline kronologis vertikal untuk tiket aset karyawan.
  * Seluruh warna mengikuti token semantik globals.css.
  */
-export default function TicketTimelineList({
-    ticket,
-    showLiveStatusNode = true,
-    compact = false,
-}: TicketTimelineListProps) {
-    const isActive = isTicketActiveStatus(ticket.status);
-    const totalNodes = ticket.timeline.length + (showLiveStatusNode && isActive ? 1 : 0);
-
+export default function TicketTimelineList({ ticket }: TicketTimelineListProps) {
     if (ticket.timeline.length === 0) {
         return (
             <p className="text-xs text-[var(--text-muted)] py-2">
@@ -74,7 +62,9 @@ export default function TicketTimelineList({
         <ol className="relative space-y-0" aria-label={`Timeline progres ${ticket.ticketCode}`}>
             {ticket.timeline.map((event, index) => {
                 const Icon = EVENT_ICON[event.kind] ?? FileText;
-                const isLastNode = index === totalNodes - 1;
+                const isLastNode = index === ticket.timeline.length - 1;
+                // Aset / SIM pada event CREATED sudah ditampilkan di bagian Rincian Pengajuan.
+                const showDetail = Boolean(event.detail) && event.kind !== "CREATED";
 
                 return (
                     <li key={event.id} className="relative flex gap-3 pb-4 last:pb-0">
@@ -94,7 +84,7 @@ export default function TicketTimelineList({
                         </span>
 
                         {/* Isi event */}
-                        <div className={`min-w-0 flex-1 ${compact ? "pt-0.5" : "pt-0.5"}`}>
+                        <div className="min-w-0 flex-1 pt-0.5">
                             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                                 <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] leading-snug">
                                     {event.title}
@@ -109,11 +99,14 @@ export default function TicketTimelineList({
 
                             {event.actorLabel && (
                                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                                    Oleh <span className="font-medium text-[var(--text-secondary)]">{event.actorLabel}</span>
+                                    Oleh{" "}
+                                    <span className="font-medium text-[var(--text-secondary)]">
+                                        {event.actorLabel}
+                                    </span>
                                 </p>
                             )}
 
-                            {event.detail && (
+                            {showDetail && (
                                 <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap break-words rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_45%,transparent)] px-3 py-2">
                                     {event.detail}
                                 </p>
@@ -130,28 +123,6 @@ export default function TicketTimelineList({
                     </li>
                 );
             })}
-
-            {/* Node status aktif (Live) untuk tiket PENDING / IN_PROGRESS */}
-            {showLiveStatusNode && isActive && (
-                <li className="relative flex gap-3 pt-0.5">
-                    <span className="relative z-10 w-8 h-8 rounded-full border border-[var(--primary)] bg-[var(--accent)] text-[var(--accent-foreground)] flex items-center justify-center shrink-0">
-                        <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0 flex-1 pt-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-xs sm:text-sm font-bold text-[var(--primary)]">
-                                Tahap Berjalan Saat Ini
-                            </p>
-                            {ticket.activeTaskSummary?.isOverdue && (
-                                <StatusBadge tone="danger">Melewati Tenggat</StatusBadge>
-                            )}
-                        </div>
-                        <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                            {ticket.currentProgressHeadline}
-                        </p>
-                    </div>
-                </li>
-            )}
         </ol>
     );
 }

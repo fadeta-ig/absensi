@@ -3,8 +3,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-    CheckCircle2,
-    Clock,
     History,
     Monitor,
     Package,
@@ -308,28 +306,20 @@ function EmployeeAssetsContent() {
 
     const summary = useMemo(() => {
         let activeTickets = 0;
-        let resolvedTickets = 0;
         for (const t of tickets) {
             if (isTicketActiveStatus(t.status)) activeTickets += 1;
-            else if (t.status === "APPROVED" || t.status === "RESOLVED") resolvedTickets += 1;
         }
         return {
             inventoryTotal: assets.length + simCards.length,
             activeTickets,
-            resolvedTickets,
         };
     }, [assets.length, simCards.length, tickets]);
-
-    const handleJumpToTickets = (filter: TicketFilterKey) => {
-        setTicketFilter(filter);
-        handleTabChange("tickets");
-    };
 
     return (
         <div className="space-y-5 animate-[fadeIn_0.3s_ease]">
             <PageHeader
                 title="Aset Saya"
-                subtitle="Pantau perangkat yang Anda pegang beserta timeline progres pengajuan dan perbaikan aset secara transparan."
+                subtitle="Pantau perangkat yang Anda pegang beserta progres pengajuan dan perbaikan aset."
                 icon={Monitor}
                 action={
                     <>
@@ -375,60 +365,6 @@ function EmployeeAssetsContent() {
                 />
             ) : (
                 <div className="space-y-5">
-                    {/* Ringkasan Cepat (Clickable KPI Cards — 100% token WITS) */}
-                    <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange("inventory")}
-                            className="emp-surface emp-surface-hover p-3 sm:p-3.5 text-left"
-                        >
-                            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] flex items-center gap-1">
-                                <Package className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
-                                <span className="truncate">Inventaris</span>
-                            </p>
-                            <p className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] mt-1 tabular-nums">
-                                {summary.inventoryTotal}
-                            </p>
-                            <p className="text-[10px] text-[var(--text-muted)] truncate">
-                                {assets.length} aset{simCards.length > 0 ? ` · ${simCards.length} SIM` : ""}
-                            </p>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => handleJumpToTickets("ACTIVE")}
-                            className="emp-surface emp-surface-hover p-3 sm:p-3.5 text-left"
-                        >
-                            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide text-[var(--info)] flex items-center gap-1">
-                                <Clock className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">Tiket Berjalan</span>
-                            </p>
-                            <p className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] mt-1 tabular-nums">
-                                {summary.activeTickets}
-                            </p>
-                            <p className="text-[10px] text-[var(--text-muted)] truncate">
-                                sedang diproses GA
-                            </p>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => handleJumpToTickets("DONE")}
-                            className="emp-surface emp-surface-hover p-3 sm:p-3.5 text-left"
-                        >
-                            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wide text-[var(--success)] flex items-center gap-1">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">Selesai</span>
-                            </p>
-                            <p className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] mt-1 tabular-nums">
-                                {summary.resolvedTickets}
-                            </p>
-                            <p className="text-[10px] text-[var(--text-muted)] truncate">
-                                dari {tickets.length} tiket
-                            </p>
-                        </button>
-                    </div>
-
                     {/* Segmented Tab Bar — seragam dengan GreetingSettingsPanel & GreenMeetingNavTabs */}
                     <div
                         role="tablist"

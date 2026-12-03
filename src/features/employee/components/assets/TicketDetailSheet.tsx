@@ -2,10 +2,8 @@
 
 import {
     CalendarClock,
-    CheckCircle2,
     Clock,
     Package,
-    Paperclip,
     Smartphone,
     UserCheck,
 } from "lucide-react";
@@ -19,7 +17,6 @@ import {
     formatWibDateTimeShort,
     getEmployeeTicketStatusMeta,
     getEmployeeTicketTypeMeta,
-    isTicketActiveStatus,
 } from "./helpers";
 
 interface TicketDetailSheetProps {
@@ -28,13 +25,23 @@ interface TicketDetailSheetProps {
 }
 
 /**
- * Sheet/Modal detail lengkap & timeline kronologis satu tiket aset karyawan.
+ * Sheet/Modal detail & timeline kronologis satu tiket aset karyawan (3 bagian ringkas, tanpa duplikasi).
  * Bottom sheet di mobile, centered modal di desktop.
  */
 export default function TicketDetailSheet({ ticket, onClose }: TicketDetailSheetProps) {
     const statusMeta = ticket ? getEmployeeTicketStatusMeta(ticket.status) : null;
     const typeMeta = ticket ? getEmployeeTicketTypeMeta(ticket.type) : null;
-    const active = ticket ? isTicketActiveStatus(ticket.status) : false;
+
+    const assigneeName =
+        ticket?.delegatedTo?.name ?? ticket?.activeTaskSummary?.assigneeName ?? null;
+    const deadlineAt = ticket?.activeTaskSummary?.deadlineAt ?? null;
+    const hasHandlingMeta = Boolean(assigneeName || deadlineAt);
+
+    // Safeguard anti-hilang: tampilkan banner Tanggapan GA hanya bila belum tercatat di salah satu event timeline.
+    const trimmedGaResponse = ticket?.gaResponse?.trim() ?? "";
+    const hasUnloggedGaResponse =
+        trimmedGaResponse.length > 0 &&
+        !(ticket?.timeline ?? []).some((ev) => ev.detail?.includes(trimmedGaResponse));
 
     return (
         <ResponsiveSheet
@@ -42,11 +49,7 @@ export default function TicketDetailSheet({ ticket, onClose }: TicketDetailSheet
             onClose={onClose}
             size="xl"
             title={ticket ? ticket.title : "Detail Tiket Aset"}
-            description={
-                ticket
-                    ? `${ticket.ticketCode} · Diajukan ${formatWibDateTimeShort(ticket.createdAt)}`
-                    : undefined
-            }
+            description={ticket ? ticket.ticketCode : undefined}
             closeLabel="Tutup detail tiket"
             footer={
                 <div className="flex justify-end">
@@ -61,82 +64,72 @@ export default function TicketDetailSheet({ ticket, onClose }: TicketDetailSheet
             }
         >
             {ticket && statusMeta && typeMeta && (
-                <div className="space-y-5">
-                    {/* Baris badge status & jenis */}
-                    <div className="flex flex-wrap items-center gap-2">
-                        <StatusBadge
-                            tone={statusMeta.tone}
-                            icon={statusMeta.icon}
-                            className={statusMeta.spinIcon ? "[&_svg]:animate-spin" : ""}
-                        >
-                            {statusMeta.label}
-                        </StatusBadge>
-                        <StatusBadge tone={typeMeta.tone} icon={typeMeta.icon}>
-                            {typeMeta.label}
-                        </StatusBadge>
-                        {ticket.activeTaskSummary?.isOverdue && (
-                            <StatusBadge tone="danger">Melewati Tenggat</StatusBadge>
-                        )}
-                    </div>
+                <div className="space-y-4">
+                    {/* 1. Progres & Penanganan */}
+                    <section className="emp-surface p-4 space-y-3" aria-label="Progres dan penanganan">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge
+                                tone={statusMeta.tone}
+                                icon={statusMeta.icon}
+                                className={statusMeta.spinIcon ? "[&_svg]:animate-spin" : ""}
+                            >
+                                {statusMeta.label}
+                            </StatusBadge>
+                            <StatusBadge tone={typeMeta.tone} icon={typeMeta.icon}>
+                                {typeMeta.label}
+                            </StatusBadge>
+                            {ticket.activeTaskSummary?.isOverdue && (
+                                <StatusBadge tone="danger">Melewati Tenggat</StatusBadge>
+                            )}
+                        </div>
 
-                    {/* Stepper Progres */}
-                    <div className="emp-surface p-3.5">
-                        <p className="emp-eyebrow mb-2">Tahapan Penanganan</p>
                         <TicketProgressStepper steps={ticket.progressSteps} />
-                        <p className="mt-2.5 text-xs text-[var(--text-secondary)]">
-                            {ticket.currentProgressHeadline}
-                        </p>
-                    </div>
 
-                    {/* Info Petugas & Tenggat (jika ada delegasi) */}
-                    {(ticket.delegatedTo || ticket.activeTaskSummary) && (
-                        <div className="emp-surface p-3.5 space-y-2">
-                            <p className="emp-eyebrow flex items-center gap-1.5">
-                                <UserCheck className="w-3.5 h-3.5 text-[var(--primary)]" />
-                                Informasi Penanganan
-                            </p>
-                            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                                {(ticket.delegatedTo?.name || ticket.activeTaskSummary?.assigneeName) && (
-                                    <div>
-                                        <dt className="text-[11px] text-[var(--text-muted)]">Petugas Ditugaskan</dt>
-                                        <dd className="font-semibold text-[var(--text-primary)] mt-0.5">
-                                            {ticket.delegatedTo?.name ?? ticket.activeTaskSummary?.assigneeName}
+                        {hasHandlingMeta ? (
+                            <div className="pt-2.5 border-t border-[var(--border)] flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[var(--text-secondary)]">
+                                {assigneeName && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <UserCheck className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+                                        <span>
+                                            Petugas:{" "}
+                                            <strong className="font-semibold text-[var(--text-primary)]">
+                                                {assigneeName}
+                                            </strong>
                                             {ticket.delegatedTo?.department && (
-                                                <span className="font-normal text-[var(--text-muted)]">
+                                                <span className="text-[var(--text-muted)]">
                                                     {" "}· {ticket.delegatedTo.department}
                                                 </span>
                                             )}
-                                        </dd>
-                                    </div>
+                                        </span>
+                                    </span>
                                 )}
-                                {ticket.activeTaskSummary?.deadlineAt && (
-                                    <div>
-                                        <dt className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
-                                            <CalendarClock className="w-3 h-3" />
-                                            Target Selesai
-                                        </dt>
-                                        <dd className="font-semibold text-[var(--text-primary)] mt-0.5">
-                                            {formatWibDateTimeShort(ticket.activeTaskSummary.deadlineAt)}
-                                            {ticket.activeTaskSummary.extensionsCount > 0 && (
-                                                <span className="font-normal text-[var(--warning)]">
-                                                    {" "}({ticket.activeTaskSummary.extensionsCount}× diperpanjang)
-                                                </span>
-                                            )}
-                                        </dd>
-                                    </div>
+                                {deadlineAt && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <CalendarClock className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+                                        <span>
+                                            Target:{" "}
+                                            <strong className="font-semibold text-[var(--text-primary)] tabular-nums">
+                                                {formatWibDateTimeShort(deadlineAt)}
+                                            </strong>
+                                            {ticket.activeTaskSummary &&
+                                                ticket.activeTaskSummary.extensionsCount > 0 && (
+                                                    <span className="text-[var(--warning)] font-medium">
+                                                        {" "}({ticket.activeTaskSummary.extensionsCount}× diperpanjang)
+                                                    </span>
+                                                )}
+                                        </span>
+                                    </span>
                                 )}
-                            </dl>
-                            {ticket.delegationNote && (
-                                <p className="text-xs text-[var(--text-secondary)] pt-2 border-t border-[var(--border)]">
-                                    <span className="font-semibold text-[var(--text-primary)]">Catatan GA: </span>
-                                    {ticket.delegationNote}
-                                </p>
-                            )}
-                        </div>
-                    )}
+                            </div>
+                        ) : (
+                            <p className="pt-2 border-t border-[var(--border)] text-xs text-[var(--text-secondary)]">
+                                {ticket.currentProgressHeadline}
+                            </p>
+                        )}
+                    </section>
 
-                    {/* Rincian Pengajuan & Aset Terkait */}
-                    <div className="emp-surface p-3.5 space-y-2.5">
+                    {/* 2. Rincian Pengajuan */}
+                    <section className="emp-surface p-4 space-y-2.5" aria-label="Rincian pengajuan">
                         <p className="emp-eyebrow">Rincian Pengajuan</p>
                         {ticket.asset && (
                             <div className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--secondary)_55%,transparent)] border border-[var(--border)]">
@@ -163,58 +156,32 @@ export default function TicketDetailSheet({ ticket, onClose }: TicketDetailSheet
                         <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap break-words leading-relaxed">
                             {ticket.description}
                         </p>
-                    </div>
+                    </section>
 
-                    {/* Tanggapan Resmi GA */}
-                    {ticket.gaResponse && (
+                    {/* Fallback Tanggapan GA (hanya bila belum tercatat di timeline) */}
+                    {hasUnloggedGaResponse && (
                         <FeedbackMessage
                             variant={ticket.status === "REJECTED" ? "error" : "success"}
                             title="Tanggapan Admin GA"
                             compact
                         >
-                            {ticket.gaResponse}
+                            {trimmedGaResponse}
                         </FeedbackMessage>
                     )}
 
-                    {/* Laporan Penyelesaian Petugas (jika selesai via delegasi) */}
-                    {ticket.activeTaskSummary?.completedAt && (
-                        <div className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] p-3.5 space-y-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-xs font-bold text-[var(--success)] flex items-center gap-1.5">
-                                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                    Hasil Penanganan Petugas
-                                </p>
-                                <span className="text-[10px] font-medium text-[var(--success)] tabular-nums">
-                                    {formatWibDateTimeShort(ticket.activeTaskSummary.completedAt)}
-                                </span>
-                            </div>
-                            {ticket.activeTaskSummary.completionNote && (
-                                <p className="text-xs text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
-                                    {ticket.activeTaskSummary.completionNote}
-                                </p>
-                            )}
-                            {ticket.activeTaskSummary.attachmentsCount > 0 && (
-                                <p className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 pt-0.5">
-                                    <Paperclip className="w-3 h-3" />
-                                    {ticket.activeTaskSummary.attachmentsCount} lampiran bukti penyelesaian tercatat oleh petugas.
-                                </p>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Timeline Kronologis Lengkap */}
-                    <div className="emp-surface p-4 space-y-3">
+                    {/* 3. Timeline Progres Lengkap */}
+                    <section className="emp-surface p-4 space-y-3" aria-label="Timeline progres lengkap">
                         <div className="flex items-center justify-between gap-2">
                             <p className="emp-eyebrow flex items-center gap-1.5">
                                 <Clock className="w-3.5 h-3.5 text-[var(--primary)]" />
                                 Timeline Progres Lengkap
                             </p>
                             <span className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
-                                {ticket.timeline.length} aktivitas tercatat
+                                {ticket.timeline.length} aktivitas
                             </span>
                         </div>
-                        <TicketTimelineList ticket={ticket} showLiveStatusNode={active} />
-                    </div>
+                        <TicketTimelineList ticket={ticket} />
+                    </section>
                 </div>
             )}
         </ResponsiveSheet>

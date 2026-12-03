@@ -57,7 +57,8 @@ export default function AssetInventoryList({
                 <div className="flex items-center justify-between gap-2">
                     <h2 id="emp-assets-heading" className="emp-eyebrow flex items-center gap-1.5">
                         <Package className="w-3.5 h-3.5 text-[var(--primary)]" />
-                        Perangkat &amp; Inventaris ({assets.length})
+                        Perangkat &amp; Inventaris
+                        {simCards.length > 0 ? ` (${assets.length})` : ""}
                     </h2>
                 </div>
 
@@ -72,8 +73,14 @@ export default function AssetInventoryList({
                         {assets.map((asset) => {
                             const kondisiMeta = getAssetConditionMeta(asset.kondisi);
                             const activeTicket = activeTicketByAssetId.get(asset.id) ?? null;
+                            const normalizedAssetName = asset.name.toLowerCase();
                             const specLine = [asset.manufacturer, asset.modelName]
-                                .filter(Boolean)
+                                .filter((part): part is string => {
+                                    const trimmed = part?.trim();
+                                    return Boolean(
+                                        trimmed && !normalizedAssetName.includes(trimmed.toLowerCase())
+                                    );
+                                })
                                 .join(" · ");
 
                             return (
@@ -144,15 +151,6 @@ export default function AssetInventoryList({
 
                                         {/* Kanan: Tombol Aksi */}
                                         <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border)]">
-                                            {activeTicket && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onOpenTicketDetail(activeTicket)}
-                                                    className="btn btn-secondary btn-sm"
-                                                >
-                                                    Pantau Progres
-                                                </button>
-                                            )}
                                             <button
                                                 type="button"
                                                 onClick={() => onReportDamage(asset)}
