@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import {
     forbiddenResponse,
     requireAuth,
@@ -11,6 +10,7 @@ import {
     AssetTicketError,
     createEmployeeTicket,
     employeeCreateTicketSchema,
+    listEmployeeAssetsWithTimelines,
     notifyGaNewTicket,
 } from "@/lib/services/assetTicketService";
 
@@ -20,23 +20,8 @@ export async function GET() {
         if (!session) return unauthorizedResponse();
         if (!session.employeeId) return forbiddenResponse();
 
-        const [assets, tickets] = await Promise.all([
-            prisma.asset.findMany({
-                where: {
-                    assignedToId: session.employeeId,
-                    status: { not: "COMPANY_OWNED" },
-                    holderType: { not: "COMPANY_OWNED" },
-                },
-                include: { categoryRel: true },
-            }),
-            prisma.assetTicket.findMany({
-                where: { employeeId: session.employeeId },
-                orderBy: { createdAt: "desc" },
-                include: { asset: { select: { name: true, assetCode: true } } },
-            }),
-        ]);
-
-        return NextResponse.json({ assets, tickets });
+        const data = await listEmployeeAssetsWithTimelines(session);
+        return NextResponse.json(data);
     } catch (err) {
         return serverErrorResponse("EmpAssetGET", err);
     }
