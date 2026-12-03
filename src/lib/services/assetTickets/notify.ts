@@ -125,7 +125,7 @@ export async function notifyTicketCompleted(params: {
             title: `Tiket Aset Selesai: ${params.ticketCode}`,
             body: `"${params.title}" telah selesai ditangani.`,
             tag: `asset-ticket-done-req-${params.ticketId}`,
-            url: "/employee/assets",
+            url: `/employee/assets?tab=tickets&ticketId=${encodeURIComponent(params.ticketId)}`,
         });
     }
 }
@@ -144,6 +144,6 @@ export async function notifyRequesterStatusUpdated(params: {
         title: `Pembaruan Tiket: ${params.ticketCode}`,
         body: `Status "${params.title}" diperbarui menjadi ${label}.`,
         tag: `asset-ticket-status-${params.ticketId}-${params.status}`,
-        url: "/employee/assets",
+        url: `/employee/assets?tab=tickets&ticketId=${encodeURIComponent(params.ticketId)}`,
     });
 }
