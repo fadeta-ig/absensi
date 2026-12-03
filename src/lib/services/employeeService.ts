@@ -6,6 +6,7 @@ import type { EmployeeCreatePayload, EmployeeUpdatePayload } from "@/lib/validat
 import type { AuditActor } from "@/lib/services/auditService";
 import { applyEmployeePrivateData, employeePrivateRelations } from "@/lib/services/employeePrivateService";
 import { normalizeEmployeeId } from "@/lib/security/pii";
+import { currentLeavePeriodYear, recordLeaveBalanceLedger } from "@/lib/services/leaveBalanceService";
 
 export const employeeRelations = {
     locations: { select: { id: true, name: true } },
@@ -216,6 +217,21 @@ export async function createEmployee(data: CreateEmployeeInput, actor: AuditActo
             },
         });
 
+        await recordLeaveBalanceLedger(tx, {
+            employeeId: row.employeeId,
+            leaveRequestId: null,
+            entryType: "OPENING_BALANCE",
+            periodYear: currentLeavePeriodYear(),
+            entitlementBefore: 0,
+            entitlementAfter: row.totalLeave,
+            usedBefore: 0,
+            usedAfter: row.usedLeave,
+            deltaDays: Math.max(0, row.totalLeave - row.usedLeave),
+            note: `Inisialisasi kuota cuti tahunan karyawan baru (${row.totalLeave} hari).`,
+            actorUserId: actor.userId ?? null,
+            actorIdentifier: actor.identifier,
+        });
+
         return row;
     });
 }
@@ -228,7 +244,15 @@ export async function updateEmployee(
     try {
         const existingEmployee = await prisma.employee.findUnique({
             where: { id },
-            select: { employeeId: true, employmentStartDate: true, employmentEndDate: true, departmentId: true, divisionId: true },
+            select: {
+                employeeId: true,
+                employmentStartDate: true,
+                employmentEndDate: true,
+                departmentId: true,
+                divisionId: true,
+                totalLeave: true,
+                usedLeave: true,
+            },
         });
         if (!existingEmployee) return null;
 
@@ -282,6 +306,14 @@ export async function updateEmployee(
         }
 
         const row = await prisma.$transaction(async (tx) => {
+            const beforeUpdate = (await tx.employee.findUnique({
+                where: { id },
+                select: { totalLeave: true, usedLeave: true },
+            })) ?? {
+                totalLeave: existingEmployee.totalLeave,
+                usedLeave: existingEmployee.usedLeave,
+            };
+
             const updated = await tx.employee.update({
                 where: { id },
                 data: {
@@ -302,7 +334,7 @@ export async function updateEmployee(
                 ...(data.employmentEndDate !== undefined && { employmentEndDate: data.employmentEndDate ? new Date(`${data.employmentEndDate}T00:00:00.000Z`) : null }),
                 ...(data.probationEndDate !== undefined && { probationEndDate: data.probationEndDate ? new Date(`${data.probationEndDate}T00:00:00.000Z`) : null }),
                 ...(data.totalLeave !== undefined && { totalLeave: data.totalLeave }),
-                ...(data.usedLeave !== undefined && { usedLeave: data.usedLeave }),
+                // usedLeave dikelola eksklusif oleh leaveService / cron reset-leave agar edit profil tidak menimpa saldo terpakai (stale overwrite).
                 ...(data.shiftId !== undefined && { shiftId: data.shiftId }),
                 ...(data.bypassLocation !== undefined && { bypassLocation: data.bypassLocation }),
                 ...(data.basicSalary !== undefined && { basicSalary: data.basicSalary }),
@@ -327,6 +359,24 @@ export async function updateEmployee(
             });
 
             await applyEmployeePrivateData(tx, updated.employeeId, data, actor);
+
+            if (data.totalLeave !== undefined && updated.totalLeave !== beforeUpdate.totalLeave) {
+                const delta = updated.totalLeave - beforeUpdate.totalLeave;
+                await recordLeaveBalanceLedger(tx, {
+                    employeeId: updated.employeeId,
+                    leaveRequestId: null,
+                    entryType: "ENTITLEMENT_UPDATE",
+                    periodYear: currentLeavePeriodYear(),
+                    entitlementBefore: beforeUpdate.totalLeave,
+                    entitlementAfter: updated.totalLeave,
+                    usedBefore: updated.usedLeave,
+                    usedAfter: updated.usedLeave,
+                    deltaDays: delta,
+                    note: `Pembaruan kuota cuti tahunan dari ${beforeUpdate.totalLeave} menjadi ${updated.totalLeave} hari melalui edit karyawan.`,
+                    actorUserId: actor.userId ?? null,
+                    actorIdentifier: actor.identifier,
+                });
+            }
 
             if (data.name !== undefined || data.email !== undefined) {
                 await tx.userAccount.updateMany({

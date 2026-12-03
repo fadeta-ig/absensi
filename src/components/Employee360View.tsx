@@ -26,6 +26,7 @@ import type { AssetWithHistory } from "@/lib/types/asset";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 
 import { formatDisplayDate, formatDisplayDateTime, formatDisplayTime, toDateString } from "@/lib/utils";
+import { getLeaveStatusLabel, getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
 
 interface Employee360ViewProps {
     employee: Employee;
@@ -33,8 +34,12 @@ interface Employee360ViewProps {
         attendanceRate: number;
         lateCount: number;
         visitCount: number;
+        leaveTotal?: number;
         leaveUsed: number;
+        leavePending?: number;
         leaveRemaining: number;
+        leaveAvailable?: number;
+        nonAnnualLeaveDays?: number;
     };
     effectiveShift?: { name: string | null; source: "assignment" | "fallback" | "default" | "none" };
     recentAttendance: AttendanceRecord[];
@@ -67,6 +72,14 @@ export function Employee360View({
             ? "Shift dasar karyawan yang berlaku hari ini"
             : "Shift default sistem yang berlaku hari ini";
 
+    const leaveCardSub = (() => {
+        const total = stats.leaveTotal ?? employee.totalLeave ?? (stats.leaveUsed + stats.leaveRemaining);
+        const parts = [`Terpakai ${stats.leaveUsed}/${total} hari`];
+        if ((stats.leavePending ?? 0) > 0) parts.push(`${stats.leavePending} menunggu`);
+        if ((stats.nonAnnualLeaveDays ?? 0) > 0) parts.push(`${stats.nonAnnualLeaveDays} hari izin/sakit`);
+        return parts.join(" · ");
+    })();
+
     return (
         <div className="min-w-0 space-y-5 sm:space-y-6 animate-[fadeIn_0.5s_ease]">
             {/* Header */}
@@ -92,7 +105,9 @@ export function Employee360View({
                                 </span>
                             )}
                         </div>
-                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">Cuti disetujui dihitung per hari sesuai roster yang berlaku pada tanggal cuti.</p>
+                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                            Kuota cuti tahunan hanya berkurang untuk Cuti Tahunan yang disetujui. Izin sakit, izin pribadi, dan cuti khusus tidak memotong kuota tahunan.
+                        </p>
                     </div>
                 </div>
                 <div className={compact ? "hidden" : "hidden shrink-0 items-center gap-3 md:flex"}>
@@ -111,7 +126,14 @@ export function Employee360View({
                 <StatCard label="Kehadiran" value={`${stats.attendanceRate.toFixed(1)}%`} sub="Rata-rata" icon={Activity} color="text-blue-600" bg="bg-blue-500/10" />
                 <StatCard label="Terlambat" value={stats.lateCount.toString()} sub="Kejadian" icon={Clock} color="text-orange-600" bg="bg-orange-500/10" />
                 <StatCard label="Kunjungan" value={stats.visitCount.toString()} sub="Laporan" icon={MapPin} color="text-green-600" bg="bg-green-500/10" />
-                <StatCard label="Sisa Cuti" value={`${stats.leaveRemaining} Hari`} sub={`${stats.leaveUsed} hari cuti disetujui`} icon={CalendarDays} color="text-[var(--primary)]" bg="bg-[var(--primary)]/10" />
+                <StatCard
+                    label="Sisa Cuti Tahunan"
+                    value={`${stats.leaveRemaining} Hari`}
+                    sub={leaveCardSub}
+                    icon={CalendarDays}
+                    color="text-[var(--primary)]"
+                    bg="bg-[var(--primary)]/10"
+                />
                 <StatCard label="Aset Dipegang" value={assignedAssets.length.toString()} sub="Aset aktif" icon={Package} color="text-purple-600" bg="bg-purple-500/10" />
             </div>
 
@@ -259,9 +281,9 @@ export function Employee360View({
                                             <p className="text-xs text-[var(--text-muted)]">s/d {formatDisplayDate(l.endDate)}</p>
                                         </div>
                                     </div>,
-                                    <span key="type" className="badge badge-info">{{ annual: "Tahunan", sick: "Sakit", personal: "Izin", maternity: "Melahirkan", paternity: "Pendampingan istri" }[l.type] || l.type}</span>,
+                                    <span key="type" className="badge badge-info">{getLeaveTypeLabel(l.type, "short")}</span>,
                                     <span key="status" className={`badge ${l.status === "approved" ? "badge-success" : l.status === "pending" ? "badge-warning" : "badge-error"}`}>
-                                        {{ approved: "Disetujui", pending: "Menunggu", rejected: "Ditolak" }[l.status] || l.status}
+                                        {getLeaveStatusLabel(l.status)}
                                     </span>,
                                 ],
                             }))}

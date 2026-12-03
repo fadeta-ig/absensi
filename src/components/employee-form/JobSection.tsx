@@ -11,12 +11,19 @@ interface Props {
     allEmployees: { employeeId: string; name: string }[];
     shifts: WorkShift[];
     initialData?: Partial<Employee>;
+    isEdit?: boolean;
 }
 
 export function JobSection({
     form, setForm, masterDivisions, availableDepartments,
-    masterPositions, allEmployees, shifts, initialData
+    masterPositions, allEmployees, shifts, initialData, isEdit = false
 }: Props) {
+    const usedLeave = initialData?.leaveBalance?.usedLeave ?? initialData?.usedLeave ?? 0;
+    const pendingAnnualDays = initialData?.leaveBalance?.pendingAnnualDays ?? 0;
+    const nonAnnualApprovedDays = initialData?.leaveBalance?.nonAnnualApprovedDays ?? 0;
+    const normalizedTotalLeave = Number.isFinite(form.totalLeave) ? Math.max(0, Math.floor(form.totalLeave)) : 0;
+    const previewRemaining = Math.max(0, normalizedTotalLeave - usedLeave);
+    const previewAvailable = Math.max(0, previewRemaining - pendingAnnualDays);
     return (
         <div className="card p-6 space-y-5">
             <div className="flex items-center gap-2 pb-2 border-b border-[var(--border)]">
@@ -103,13 +110,59 @@ export function JobSection({
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="form-group !mb-0">
-                    <label className="form-label">Jatah Cuti / Tahun</label>
-                    <input type="number" className="form-input" value={form.totalLeave} onChange={(e) => setForm({ ...form, totalLeave: Number(e.target.value) })} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                <div className="form-group !mb-0 space-y-2">
+                    <label htmlFor="employee-total-leave" className="form-label">
+                        Jatah Cuti Tahunan (Kuota/Tahun)
+                    </label>
+                    <input
+                        id="employee-total-leave"
+                        type="number"
+                        min={0}
+                        step={1}
+                        className="form-input"
+                        value={form.totalLeave}
+                        onChange={(e) => {
+                            const parsed = Number(e.target.value);
+                            setForm({ ...form, totalLeave: Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0 });
+                        }}
+                    />
+                    <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                        Kuota awal cuti tahunan, bukan sisa cuti. Saldo terpakai diperbarui otomatis dari pengajuan Cuti Tahunan yang disetujui.
+                    </p>
+                    {isEdit && initialData && (
+                        <div className="rounded-xl border border-[var(--border)] bg-[var(--secondary)]/60 p-3 space-y-2">
+                            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                                Ringkasan Saldo Cuti Tahunan
+                            </p>
+                            <div className="grid grid-cols-3 gap-2 text-center">
+                                <div className="rounded-lg bg-[var(--card)] border border-[var(--border)] px-2 py-1.5">
+                                    <p className="text-sm font-bold text-[var(--primary)]">{normalizedTotalLeave}</p>
+                                    <p className="text-[10px] text-[var(--text-muted)]">Kuota</p>
+                                </div>
+                                <div className="rounded-lg bg-[var(--card)] border border-[var(--border)] px-2 py-1.5">
+                                    <p className="text-sm font-bold text-[var(--warning)]">{usedLeave}</p>
+                                    <p className="text-[10px] text-[var(--text-muted)]">
+                                        Terpakai{pendingAnnualDays > 0 ? ` (+${pendingAnnualDays})` : ""}
+                                    </p>
+                                </div>
+                                <div className="rounded-lg bg-[var(--card)] border border-[var(--border)] px-2 py-1.5">
+                                    <p className={`text-sm font-bold ${previewAvailable > 0 ? "text-[var(--success)]" : "text-[var(--destructive-text)]"}`}>
+                                        {previewAvailable}
+                                    </p>
+                                    <p className="text-[10px] text-[var(--text-muted)]">Sisa Tersedia</p>
+                                </div>
+                            </div>
+                            {nonAnnualApprovedDays > 0 && (
+                                <p className="text-[11px] text-[var(--text-muted)]">
+                                    Izin sakit/pribadi/cuti khusus disetujui tahun ini: {nonAnnualApprovedDays} hari (tidak memotong kuota tahunan).
+                                </p>
+                            )}
+                        </div>
+                    )}
                 </div>
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-700">
-                    Status aktif/nonaktif dikelola dari halaman Manajemen Karyawan agar alasan dan riwayatnya tercatat.
+                <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--primary)_6%,transparent)] p-3 text-xs text-[var(--text-secondary)]">
+                    Status aktif atau nonaktif dikelola dari halaman Manajemen Karyawan agar alasan dan riwayatnya tercatat.
                 </div>
             </div>
         </div>

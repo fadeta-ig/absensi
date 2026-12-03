@@ -1,5 +1,6 @@
 import { addCalendarDays, getWIBDayOfWeek, getWIBHoursMinutes, isValidCalendarDate, toUTCDateKey, toWIBDateString } from "@/lib/timezone";
 import { inferSmartShiftFromClockIn, mapToThreeSmartShifts } from "@/lib/services/smartShiftResolver";
+import { LEAVE_TYPE_LABELS } from "@/lib/constants/leaveLabels";
 import type {
     AbsentEmployee,
     AbsentStatusType,
@@ -50,13 +51,7 @@ function effectiveShift(
         null;
 }
 
-const LEAVE_TYPE_MAP: Record<string, string> = {
-    annual: "Cuti Tahunan",
-    sick: "Izin Sakit",
-    personal: "Izin Pribadi",
-    maternity: "Cuti Melahirkan",
-    paternity: "Cuti Paternity (Ayah)",
-};
+const LEAVE_TYPE_MAP: Record<string, string> = LEAVE_TYPE_LABELS;
 
 function normalizeWibDate(value: string): string {
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;

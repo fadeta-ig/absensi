@@ -255,6 +255,7 @@ export async function seedCompanyStructure() {
 
     for (const emp of obsoleteEmployees) {
         await prisma.attendanceRecord.deleteMany({ where: { employeeId: emp.employeeId } }).catch(() => {});
+        await prisma.leaveBalanceLedger.deleteMany({ where: { employeeId: emp.employeeId } }).catch(() => {});
         await prisma.leaveRequest.deleteMany({ where: { employeeId: emp.employeeId } }).catch(() => {});
         await prisma.overtimeRequest.deleteMany({ where: { employeeId: emp.employeeId } }).catch(() => {});
         await prisma.visitReport.deleteMany({ where: { employeeId: emp.employeeId } }).catch(() => {});

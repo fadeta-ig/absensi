@@ -40,6 +40,7 @@ import {
 import { useGlobalHolidays } from "@/hooks/useGlobalHolidays";
 import { useEmployeeDraft } from "@/hooks/useEmployeeDraft";
 import { formatReattachHint, isPlainObject } from "@/lib/formPersistence";
+import { LEAVE_TYPE_OPTIONS } from "@/lib/constants/leaveLabels";
 
 interface LeaveRequest {
     id: string;
@@ -99,14 +100,6 @@ const MONTH_NAMES = [
     "November",
     "Desember",
 ];
-
-const LEAVE_TYPE_OPTIONS = [
-    { value: "annual", label: "Cuti Tahunan" },
-    { value: "sick", label: "Izin Sakit" },
-    { value: "personal", label: "Izin Pribadi" },
-    { value: "maternity", label: "Cuti Melahirkan" },
-    { value: "paternity", label: "Cuti Ayah" },
-] as const;
 
 function toDateKey(raw: string): string {
     return typeof raw === "string" ? raw.slice(0, 10) : "";
@@ -208,6 +201,7 @@ export default function LeavePage() {
 
     const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
     const [balance, setBalance] = useState<LeaveBalance | null>(null);
+    const [maxAttachmentMb, setMaxAttachmentMb] = useState<number>(2);
     const [showForm, setShowForm] = useState(false);
     const [form, setForm] = useState({
         type: "annual",
@@ -300,6 +294,9 @@ export default function LeavePage() {
                 setLeaves(data.leaves as LeaveRequest[]);
                 if (data.balance) {
                     setBalance(data.balance as LeaveBalance);
+                }
+                if (typeof data.maxAttachmentMb === "number" && Number.isFinite(data.maxAttachmentMb) && data.maxAttachmentMb > 0) {
+                    setMaxAttachmentMb(data.maxAttachmentMb);
                 }
             } else if (Array.isArray(data)) {
                 const leaveList = data as LeaveRequest[];
@@ -703,9 +700,11 @@ export default function LeavePage() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        if (file.size > 2 * 1024 * 1024) {
+        const maxBytes = maxAttachmentMb * 1024 * 1024;
+        if (file.size > maxBytes) {
             e.target.value = "";
-            toastRef.current("Ukuran file melebihi batas maksimal 2 MB.", "warning");
+            const mbLabel = Number.isInteger(maxAttachmentMb) ? String(maxAttachmentMb) : maxAttachmentMb.toFixed(1);
+            toastRef.current(`Ukuran file melebihi batas maksimal ${mbLabel} MB.`, "warning");
             return;
         }
 
@@ -1418,7 +1417,7 @@ export default function LeavePage() {
                                 ) : (
                                     <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                                         <Paperclip className="w-4 h-4 group-hover:text-[var(--primary)]" />
-                                        <span>Pilih file JPG, PNG, WEBP, atau PDF (maks. 2 MB)</span>
+                                        <span>Pilih file JPG, PNG, WEBP, atau PDF (maks. {Number.isInteger(maxAttachmentMb) ? maxAttachmentMb : maxAttachmentMb.toFixed(1)} MB)</span>
                                     </div>
                                 )}
                             </label>

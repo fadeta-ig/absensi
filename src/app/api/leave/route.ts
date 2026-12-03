@@ -8,18 +8,16 @@ import {
     updateLeaveRequest,
     updateLeaveRequestsBulk,
     deleteLeaveRequest,
-    LeaveAttachmentError,
-    LeaveQuotaError,
-    LeaveConflictError,
-    LeaveValidationError,
+    resolveLeaveAttachmentLimitBytes,
 } from "@/lib/services/leaveService";
 import { leaveDeleteSchema, leaveRequestSchema, leaveUpdateSchema } from "@/lib/validations/validationSchemas";
 import { prisma } from "@/lib/prisma";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
 import logger from "@/lib/logger";
-import { ShiftAssignmentError } from "@/lib/services/shiftAssignmentService";
-import { LeaveDateRangeError } from "@/lib/services/leaveDateRange";
+import { validateLeaveDateRange } from "@/lib/services/leaveDateRange";
 import { canManageHr } from "@/lib/permissions";
+
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
 
 const KNOWN_LEAVE_ERROR_NAMES = new Set([
     "LeaveAttachmentError",
@@ -50,19 +48,26 @@ export async function GET(request: NextRequest) {
         const withBalance = request?.nextUrl?.searchParams.get("withBalance") === "1";
         if (withBalance) {
             if (!session.employeeId) return forbiddenResponse();
-            const leaves = await getLeaveRequests(session.employeeId);
-            const balance = await getEmployeeLeaveBalance(session.employeeId, leaves);
-            return NextResponse.json({ leaves, balance });
+            const [leaves, limitBytes] = await Promise.all([
+                getLeaveRequests(session.employeeId),
+                typeof resolveLeaveAttachmentLimitBytes === "function"
+                    ? resolveLeaveAttachmentLimitBytes()
+                    : Promise.resolve(2 * 1024 * 1024),
+            ]);
+            // Pakai ulang leaveBalance yang sudah dihitung getLeaveRequests bila tersedia (bebas hitung ulang).
+            const balance = leaves[0]?.leaveBalance ?? await getEmployeeLeaveBalance(session.employeeId, leaves);
+            const maxAttachmentMb = Number((limitBytes / (1024 * 1024)).toFixed(1));
+            return NextResponse.json({ leaves, balance, maxAttachmentMb }, { headers: NO_STORE_HEADERS });
         }
 
         if (canManageHr(session) || session.role === "hr") {
             const leaves = await getLeaveRequests();
-            return NextResponse.json(leaves);
+            return NextResponse.json(leaves, { headers: NO_STORE_HEADERS });
         }
         if (!session.employeeId) return forbiddenResponse();
 
         const leaves = await getLeaveRequests(session.employeeId);
-        return NextResponse.json(leaves);
+        return NextResponse.json(leaves, { headers: NO_STORE_HEADERS });
     } catch (err) {
         return mapLeaveRouteError("LeaveGET", err);
     }
@@ -123,39 +128,31 @@ export async function POST(request: NextRequest) {
         const endDate = body.endDate!;
 
         // Custom Validation Rule: Maternity & Paternity Leave (inclusive calendar days)
-        if (body.type === "maternity") {
+        if (body.type === "maternity" || body.type === "paternity") {
+            const rangeCheck = validateLeaveDateRange(startDate, endDate);
+            if (!rangeCheck.success) {
+                return NextResponse.json({ error: rangeCheck.message }, { status: 400 });
+            }
+
             const employeeData = await prisma.employee.findUnique({
                 where: { employeeId: session.employeeId },
                 select: { gender: true },
             });
 
-            if (employeeData?.gender !== "Perempuan") {
-                return NextResponse.json({ error: "Cuti Melahirkan hanya berlaku untuk karyawan perempuan." }, { status: 400 });
-            }
-
-            const start = new Date(`${startDate}T00:00:00Z`).getTime();
-            const end = new Date(`${endDate}T00:00:00Z`).getTime();
-            const days = Math.floor((end - start) / (1000 * 60 * 60 * 24)) + 1;
-
-            if (days < 90) {
-                return NextResponse.json({ error: "Cuti Melahirkan minimal 90 hari kalender." }, { status: 400 });
-            }
-        } else if (body.type === "paternity") {
-            const employeeData = await prisma.employee.findUnique({
-                where: { employeeId: session.employeeId },
-                select: { gender: true },
-            });
-
-            if (employeeData?.gender !== "Laki-Laki") {
-                return NextResponse.json({ error: "Cuti Ayah hanya berlaku untuk karyawan laki-laki." }, { status: 400 });
-            }
-
-            const start = new Date(`${startDate}T00:00:00Z`).getTime();
-            const end = new Date(`${endDate}T00:00:00Z`).getTime();
-            const days = Math.floor((end - start) / (1000 * 60 * 60 * 24)) + 1;
-
-            if (days > 3) {
-                return NextResponse.json({ error: "Cuti Ayah (mendampingi istri melahirkan) maksimal 3 hari kalender." }, { status: 400 });
+            if (body.type === "maternity") {
+                if (employeeData?.gender !== "Perempuan") {
+                    return NextResponse.json({ error: "Cuti Melahirkan hanya berlaku untuk karyawan perempuan." }, { status: 400 });
+                }
+                if (rangeCheck.calendarDays < 90) {
+                    return NextResponse.json({ error: "Cuti Melahirkan minimal 90 hari kalender." }, { status: 400 });
+                }
+            } else {
+                if (employeeData?.gender !== "Laki-Laki") {
+                    return NextResponse.json({ error: "Cuti Ayah hanya berlaku untuk karyawan laki-laki." }, { status: 400 });
+                }
+                if (rangeCheck.calendarDays > 3) {
+                    return NextResponse.json({ error: "Cuti Ayah (mendampingi istri melahirkan) maksimal 3 hari kalender." }, { status: 400 });
+                }
             }
         }
 
@@ -198,9 +195,11 @@ export async function PUT(request: NextRequest) {
         const result = await validateBody(request, leaveUpdateSchema);
         if ("error" in result) return result.error;
 
+        const actor = actorFromSession(session);
+
         if (Array.isArray(result.data.ids) && result.data.ids.length > 0) {
             const bulkStatus = result.data.status as "approved" | "rejected";
-            const outcome = await updateLeaveRequestsBulk(result.data.ids, bulkStatus);
+            const outcome = await updateLeaveRequestsBulk(result.data.ids, bulkStatus, actor);
 
             logger.info("Leave requests bulk updated", {
                 updatedBy: session.username,
@@ -209,7 +208,6 @@ export async function PUT(request: NextRequest) {
                 failedCount: outcome.failed.length,
             });
 
-            const actor = actorFromSession(session);
             await Promise.allSettled(
                 outcome.succeededIds.map((itemId) =>
                     logAction(
@@ -227,7 +225,7 @@ export async function PUT(request: NextRequest) {
 
         const { id, ...data } = result.data as { id: string } & Record<string, unknown>;
 
-        const updated = await updateLeaveRequest(id, data);
+        const updated = await updateLeaveRequest(id, data, actor);
         if (!updated) {
             return NextResponse.json({ error: "Permohonan cuti tidak ditemukan." }, { status: 404 });
         }
@@ -238,7 +236,7 @@ export async function PUT(request: NextRequest) {
         await logAction(
             `UPDATE_LEAVE_${typeof data.status === 'string' ? data.status.toUpperCase() : 'UNKNOWN'}`,
             "LEAVE_REQUEST",
-            actorFromSession(session),
+            actor,
             id,
             data
         ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
@@ -261,7 +259,8 @@ export async function DELETE(request: NextRequest) {
             : await validateBody(request, leaveDeleteSchema);
         if ("error" in result) return result.error;
 
-        const deletedResult = await deleteLeaveRequest(result.data.id);
+        const actor = actorFromSession(session);
+        const deletedResult = await deleteLeaveRequest(result.data.id, actor);
         if (!deletedResult) {
             return NextResponse.json({ error: "Permohonan cuti tidak ditemukan." }, { status: 404 });
         }
@@ -278,7 +277,7 @@ export async function DELETE(request: NextRequest) {
         await logAction(
             "DELETE_LEAVE",
             "LEAVE_REQUEST",
-            actorFromSession(session),
+            actor,
             deletedResult.deleted.id,
             {
                 employeeId: deletedResult.deleted.employeeId,

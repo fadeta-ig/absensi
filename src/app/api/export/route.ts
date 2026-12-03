@@ -3,6 +3,8 @@ import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorRespon
 import { prisma } from "@/lib/prisma";
 import * as XLSX from "xlsx";
 import { toDateDisplay, toTimeString } from "@/lib/utils";
+import { canManageHr } from "@/lib/permissions";
+import { getLeaveStatusLabel, getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
 
 interface ExportRow {
     [key: string]: string | number | null | undefined;
@@ -17,7 +19,7 @@ const toDateStr = toDateDisplay;
 export async function GET(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "hr") return forbiddenResponse();
+    if (!canManageHr(session) && session.role !== "hr") return forbiddenResponse();
 
     try {
         const { searchParams } = new URL(request.url);
@@ -258,30 +260,25 @@ export async function GET(request: NextRequest) {
             });
             sheetName = "Laporan Cuti";
 
-            const typeMap: Record<string, string> = {
-                annual: "Tahunan",
-                sick: "Sakit",
-                personal: "Pribadi",
-                maternity: "Melahirkan",
-                paternity: "Paternity (Ayah)",
-            };
-            const statusMap: Record<string, string> = { pending: "Menunggu", approved: "Disetujui", rejected: "Ditolak" };
+            const typeMap = (t: string) => getLeaveTypeLabel(t, "short");
+            const statusMap = (s: string) => getLeaveStatusLabel(s);
 
             rows = records.map((r) => {
                 const emp = empMap.get(r.employeeId);
                 const start = r.startDate instanceof Date ? r.startDate : new Date(r.startDate);
                 const end = r.endDate instanceof Date ? r.endDate : new Date(r.endDate);
-                const duration = Math.max(0, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+                const calendarDays = Math.max(0, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+                const duration = typeof r.workingDays === "number" && r.workingDays >= 0 ? r.workingDays : calendarDays;
                 return {
                     "Nama": emp?.name || "-",
                     "ID Karyawan": r.employeeId,
                     "Departemen": emp?.departmentRel?.name || "-",
-                    "Tipe Cuti": typeMap[r.type] || r.type,
+                    "Tipe Cuti": typeMap(r.type),
                     "Tanggal Mulai": toDateStr(r.startDate),
                     "Tanggal Selesai": toDateStr(r.endDate),
                     "Durasi (Hari)": duration,
                     "Alasan": r.reason,
-                    "Status": statusMap[r.status] || r.status,
+                    "Status": statusMap(r.status),
                 };
             });
         } else {

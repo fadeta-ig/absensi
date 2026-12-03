@@ -11,14 +11,10 @@ export default async function Employee360ViewPage({ params }: { params: Promise<
     if (!session) redirect("/");
     if (!session.employeeId) redirect("/");
 
-    const data = await getEmployee360Data(id);
-    if (!data) notFound();
-
-    const { employee } = data;
-
-    // RBAC check: Can session user see this employee?
+    // RBAC check terlebih dahulu sebelum menjalankan query berat 360 View
+    // agar akses tidak sah tidak memicu beban DB atau enumerasi UUID karyawan.
     const visibleEmployees = await getVisibleEmployees(session);
-    const isAllowed = visibleEmployees.some((e) => e.id === employee.id);
+    const isAllowed = visibleEmployees.some((e) => e.id === id);
 
     if (!isAllowed) {
         return (
@@ -33,6 +29,9 @@ export default async function Employee360ViewPage({ params }: { params: Promise<
             </div>
         );
     }
+
+    const data = await getEmployee360Data(id);
+    if (!data) notFound();
 
     return (
         <div>

@@ -7,6 +7,7 @@ import type { AuditActor } from "@/lib/services/auditService";
 import { applyEmployeePrivateData } from "@/lib/services/employeePrivateService";
 import { normalizeEmployeeId } from "@/lib/security/pii";
 import { SYSTEM_ROLES } from "@/lib/permissions";
+import { currentLeavePeriodYear, recordLeaveBalanceLedger } from "@/lib/services/leaveBalanceService";
 import { prepareImport } from "./validator";
 import type { ImportOptions, ImportResult } from "./types";
 
@@ -142,6 +143,20 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                             roles: { create: { roleId: employeeRole.id, assignedByUserId: performedBy.userId ?? null } },
                         },
                     });
+                    await recordLeaveBalanceLedger(tx, {
+                        employeeId: employee.employeeId,
+                        leaveRequestId: null,
+                        entryType: "OPENING_BALANCE",
+                        periodYear: currentLeavePeriodYear(),
+                        entitlementBefore: 0,
+                        entitlementAfter: employee.totalLeave,
+                        usedBefore: 0,
+                        usedAfter: 0,
+                        deltaDays: employee.totalLeave,
+                        note: `Inisialisasi kuota cuti tahunan melalui impor massal (${employee.totalLeave} hari).`,
+                        actorUserId: performedBy.userId ?? null,
+                        actorIdentifier: performedBy.identifier,
+                    });
                     if (row.isActive === false) {
                         await tx.employeeStatusHistory.create({
                             data: {
@@ -163,7 +178,10 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                     continue;
                 }
 
-                const current = await tx.employee.findUnique({ where: { employeeId: row.employeeId }, select: { isActive: true } });
+                const current = await tx.employee.findUnique({
+                    where: { employeeId: row.employeeId },
+                    select: { isActive: true, totalLeave: true, usedLeave: true },
+                });
                 if (!current) throw new Error(`Karyawan ${row.employeeId} tidak ditemukan saat eksekusi.`);
                 const coreUpdate: Prisma.EmployeeUncheckedUpdateInput = {};
                 if (row.name !== undefined) coreUpdate.name = row.name!;
@@ -190,6 +208,22 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                 if (statusChanged) coreUpdate.statusChangedAt = new Date();
 
                 await tx.employee.update({ where: { employeeId: row.employeeId }, data: coreUpdate });
+                if (row.totalLeave !== undefined && row.totalLeave !== null && row.totalLeave !== current.totalLeave) {
+                    await recordLeaveBalanceLedger(tx, {
+                        employeeId: row.employeeId,
+                        leaveRequestId: null,
+                        entryType: "ENTITLEMENT_UPDATE",
+                        periodYear: currentLeavePeriodYear(),
+                        entitlementBefore: current.totalLeave,
+                        entitlementAfter: row.totalLeave,
+                        usedBefore: current.usedLeave,
+                        usedAfter: current.usedLeave,
+                        deltaDays: row.totalLeave - current.totalLeave,
+                        note: `Pembaruan kuota cuti tahunan dari ${current.totalLeave} menjadi ${row.totalLeave} hari melalui impor massal.`,
+                        actorUserId: performedBy.userId ?? null,
+                        actorIdentifier: performedBy.identifier,
+                    });
+                }
                 await applyEmployeePrivateData(tx, row.employeeId, row, performedBy);
                 if (row.name !== undefined || row.email !== undefined || statusChanged) {
                     await tx.userAccount.updateMany({

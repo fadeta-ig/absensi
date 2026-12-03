@@ -32,14 +32,18 @@ import { exportToExcel } from "@/lib/export";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useTablePagination } from "@/hooks/useTablePagination";
 import { getThisMonthRange, getLastMonthRange, getThisYearRange, isRangeOverlapping } from "@/lib/datePresets";
+import { getLeaveStatusLabel, getLeaveTypeLabel, LEAVE_TYPES, LEAVE_TYPE_SHORT_LABELS } from "@/lib/constants/leaveLabels";
+import type { EmployeeLeaveBalance } from "@/lib/services/leaveBalanceService";
 
 interface LeaveRequest {
     id: string;
     employeeId: string;
     employee?: { name: string; totalLeave: number; usedLeave: number };
+    leaveBalance?: EmployeeLeaveBalance;
     type: string;
     startDate: string;
     endDate: string;
+    workingDays?: number | null;
     reason: string;
     status: string;
     attachment?: string | null;
@@ -86,7 +90,7 @@ function LeaveManagementContent() {
     const [loadError, setLoadError] = useState("");
 
     const fetchLeaves = useCallback(async () => {
-        const r = await fetch("/api/leave");
+        const r = await fetch("/api/leave", { cache: "no-store" });
         if (!r.ok) throw new Error(await getResponseErrorMessage(r, "Gagal memuat data cuti."));
         const d = await r.json();
         if (Array.isArray(d)) setLeaves(d);
@@ -112,12 +116,14 @@ function LeaveManagementContent() {
     }, [fetchLeaves, toast]);
 
     const filtered = useMemo(() => {
+        const normalizedSearch = searchTerm.trim().toLowerCase();
         return leaves.filter((l) => {
             const matchesStatus = filterStatus === "all" || l.status === filterStatus;
             const matchesType = filterType === "all" || l.type === filterType;
-            const matchesSearch = l.employee?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                l.employeeId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                l.reason.toLowerCase().includes(searchTerm.toLowerCase());
+            const matchesSearch = !normalizedSearch ||
+                Boolean(l.employee?.name.toLowerCase().includes(normalizedSearch)) ||
+                l.employeeId.toLowerCase().includes(normalizedSearch) ||
+                l.reason.toLowerCase().includes(normalizedSearch);
             const matchesDate = isRangeOverlapping(l.startDate, l.endDate, startDate || undefined, endDate || undefined);
             return matchesStatus && matchesType && matchesSearch && matchesDate;
         });
@@ -241,12 +247,15 @@ function LeaveManagementContent() {
 
     const handleQuickAction = (l: LeaveRequest, status: string) => {
         if (updatingId || deletingId) return;
+        const periodLabel = formatPeriodLabel(l.startDate, l.endDate);
+        const typeLabel = getLeaveTypeLabel(l.type, "full");
+        const employeeName = l.employee?.name || l.employeeId;
+
         if (status === "rejected") {
-            const periodLabel = formatPeriodLabel(l.startDate, l.endDate);
             confirm({
-                title: "Tolak Cuti?",
-                message: `Pengajuan ${l.employee?.name || l.employeeId} (${periodLabel}) akan ditolak.`,
-                confirmLabel: "Ya, Tolak",
+                title: "Tolak Pengajuan Cuti?",
+                message: `Pengajuan ${typeLabel} dari ${employeeName} (${periodLabel}) akan ditolak.`,
+                confirmLabel: "Tolak Pengajuan",
                 cancelLabel: "Batal",
                 variant: "danger",
                 onConfirm: () => {
@@ -255,7 +264,20 @@ function LeaveManagementContent() {
             });
             return;
         }
-        void doQuickAction(l, status);
+
+        const quotaNote = l.type === "annual"
+            ? " Kuota cuti tahunan karyawan akan otomatis berkurang sesuai hari kerja efektif."
+            : " Jenis izin ini tidak mengurangi kuota cuti tahunan.";
+        confirm({
+            title: "Setujui Pengajuan Cuti?",
+            message: `Pengajuan ${typeLabel} dari ${employeeName} (${periodLabel}) akan disetujui.${quotaNote}`,
+            confirmLabel: "Setujui Pengajuan",
+            cancelLabel: "Batal",
+            variant: "info",
+            onConfirm: () => {
+                void doQuickAction(l, status);
+            },
+        });
     };
 
     const doDeleteLeave = async (l: LeaveRequest) => {
@@ -278,23 +300,35 @@ function LeaveManagementContent() {
             }
             const data: DeleteLeaveResponse = await res.json();
             const quota = data.employeeQuota;
+            const deletedPendingAnnualDays = l.type === "annual" && l.status === "pending"
+                ? getEffectiveDays(l)
+                : 0;
 
             // Sinkronisasi state lokal langsung dari respons server tanpa refetch penuh.
             setLeaves((prev) =>
                 prev
                     .filter((item) => item.id !== l.id)
-                    .map((item) =>
-                        quota && item.employeeId === quota.employeeId && item.employee
-                            ? {
-                                ...item,
-                                employee: {
-                                    ...item.employee,
-                                    totalLeave: quota.totalLeave,
-                                    usedLeave: quota.usedLeave,
-                                },
-                            }
-                            : item
-                    )
+                    .map((item) => {
+                        if (!quota || item.employeeId !== quota.employeeId || !item.employee) return item;
+                        const prevPending = item.leaveBalance?.pendingAnnualDays ?? 0;
+                        const nextPending = Math.max(0, prevPending - deletedPendingAnnualDays);
+                        const nextRemaining = Math.max(0, quota.totalLeave - quota.usedLeave);
+                        return {
+                            ...item,
+                            employee: {
+                                ...item.employee,
+                                totalLeave: quota.totalLeave,
+                                usedLeave: quota.usedLeave,
+                            },
+                            leaveBalance: {
+                                totalLeave: quota.totalLeave,
+                                usedLeave: quota.usedLeave,
+                                pendingAnnualDays: nextPending,
+                                remainingLeave: nextRemaining,
+                                availableAnnualLeave: Math.max(0, nextRemaining - nextPending),
+                            },
+                        };
+                    })
             );
             setSelectedIds((prev) => {
                 if (!prev.has(l.id)) return prev;
@@ -436,7 +470,7 @@ function LeaveManagementContent() {
             type: getTypeLabel(l.type),
             startDate: l.startDate,
             endDate: l.endDate,
-            duration: `${calculateDays(l.startDate, l.endDate)} hari`,
+            duration: `${getEffectiveDays(l)} hari`,
             reason: l.reason,
             status: getStatusInfo(l.status).label,
             createdAt: new Date(l.createdAt).toLocaleDateString("id-ID")
@@ -461,22 +495,14 @@ function LeaveManagementContent() {
         toast(`${targetList.length} data cuti berhasil diekspor ke Excel.`, "success");
     };
 
-    const getTypeLabel = (t: string) => {
-        switch (t) {
-            case "annual": return "Tahunan";
-            case "sick": return "Sakit";
-            case "personal": return "Pribadi";
-            case "maternity": return "Melahirkan";
-            case "paternity": return "Paternity (Ayah)";
-            default: return t;
-        }
-    };
+    const getTypeLabel = (t: string) => getLeaveTypeLabel(t, "short");
 
     const getStatusInfo = (s: string) => {
+        const label = getLeaveStatusLabel(s);
         switch (s) {
-            case "approved": return { label: "Disetujui", badge: "badge-success", icon: CheckCircle };
-            case "rejected": return { label: "Ditolak", badge: "badge-error", icon: XCircle };
-            default: return { label: "Menunggu", badge: "badge-warning", icon: Clock };
+            case "approved": return { label, badge: "badge-success", icon: CheckCircle };
+            case "rejected": return { label, badge: "badge-error", icon: XCircle };
+            default: return { label, badge: "badge-warning", icon: Clock };
         }
     };
 
@@ -487,6 +513,11 @@ function LeaveManagementContent() {
         if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
         return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1;
     };
+
+    const getEffectiveDays = (l: Pick<LeaveRequest, "startDate" | "endDate" | "workingDays">) =>
+        typeof l.workingDays === "number" && l.workingDays >= 0
+            ? l.workingDays
+            : calculateDays(l.startDate, l.endDate);
 
     const openAttachment = (leave: LeaveRequest) => {
         if (leave.attachmentUrl) {
@@ -627,11 +658,11 @@ function LeaveManagementContent() {
                             onChange={(e) => setFilterType(e.target.value)}
                         >
                             <option value="all">Semua Tipe Cuti</option>
-                            <option value="annual">Tahunan</option>
-                            <option value="sick">Sakit</option>
-                            <option value="personal">Pribadi</option>
-                            <option value="maternity">Melahirkan</option>
-                            <option value="paternity">Paternity (Ayah)</option>
+                            {LEAVE_TYPES.map((leaveType) => (
+                                <option key={leaveType} value={leaveType}>
+                                    {LEAVE_TYPE_SHORT_LABELS[leaveType]}
+                                </option>
+                            ))}
                         </select>
                     </div>
                     {/* Date Inputs */}
@@ -753,9 +784,14 @@ function LeaveManagementContent() {
                                 paginatedLeaves.map((l) => {
                                     const info = getStatusInfo(l.status);
                                     const StatusIcon = info.icon;
-                                    const days = calculateDays(l.startDate, l.endDate);
+                                    const days = getEffectiveDays(l);
                                     const isSelected = selectedIds.has(l.id);
-                                    const remainingQuota = l.employee ? l.employee.totalLeave - l.employee.usedLeave : null;
+                                    const remainingQuota = l.leaveBalance
+                                        ? l.leaveBalance.remainingLeave
+                                        : l.employee
+                                            ? Math.max(0, l.employee.totalLeave - l.employee.usedLeave)
+                                            : null;
+                                    const pendingAnnual = l.leaveBalance?.pendingAnnualDays ?? 0;
 
                                     return (
                                         <tr key={l.id} className={isSelected ? "bg-[var(--primary)]/5" : undefined}>
@@ -799,7 +835,7 @@ function LeaveManagementContent() {
                                             </td>
                                             <td>
                                                 {remainingQuota !== null ? (
-                                                    <div className="flex items-center gap-1.5">
+                                                    <div className="flex flex-col items-start gap-0.5">
                                                         <span
                                                             className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                                                                 remainingQuota <= 0
@@ -811,6 +847,11 @@ function LeaveManagementContent() {
                                                         >
                                                             Sisa {remainingQuota} Hari
                                                         </span>
+                                                        {pendingAnnual > 0 && (
+                                                            <span className="text-[10px] text-[var(--text-muted)]">
+                                                                {pendingAnnual} hari menunggu
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 ) : (
                                                     <span className="text-[10px] text-[var(--text-muted)]">-</span>
@@ -846,7 +887,7 @@ function LeaveManagementContent() {
                                                                             onClick={() => handleQuickAction(l, "approved")}
                                                                             disabled={busy || quotaHabis}
                                                                             className="btn btn-ghost btn-sm !p-1.5 text-emerald-600 hover:!bg-emerald-50 disabled:opacity-40 min-w-[44px] min-h-[44px] inline-flex items-center justify-center"
-                                                                            title={quotaHabis ? "Kuota cuti tahunan habis — buka detail untuk persetujuan sebagian" : "Setujui Cuti"}
+                                                                            title={quotaHabis ? "Kuota cuti tahunan karyawan sudah habis (0 hari)." : "Setujui Pengajuan"}
                                                                             aria-label={`Setujui cuti ${l.employee?.name || l.employeeId}`}
                                                                         >
                                                                             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
@@ -987,7 +1028,7 @@ function LeaveManagementContent() {
                                         <Calendar className="w-3 h-3" /> Permohonan Karyawan
                                     </p>
                                     <span className="text-[10px] font-bold text-[var(--text-muted)]">
-                                        {calculateDays(selectedLeave.startDate, selectedLeave.endDate)} Hari
+                                        {getEffectiveDays(selectedLeave)} Hari
                                     </span>
                                 </div>
                                 <div className="grid grid-cols-2 gap-4">
@@ -1064,29 +1105,41 @@ function LeaveManagementContent() {
                                 </div>
                             )}
 
-                            {selectedLeave.employee && (
-                                <div className="space-y-2">
-                                    <div className="flex items-center justify-between p-3 bg-[var(--primary)]/5 rounded-lg border border-[var(--primary)]/10">
-                                        <span className="text-xs font-medium text-[var(--text-secondary)]">Sisa Kuota Cuti Tahunan</span>
-                                        <span className="text-sm font-bold text-[var(--primary)]">
-                                            {selectedLeave.employee.totalLeave - selectedLeave.employee.usedLeave} / {selectedLeave.employee.totalLeave} Hari
-                                        </span>
-                                    </div>
-                                    {selectedLeave.status === "pending" &&
-                                        selectedLeave.type === "annual" &&
-                                        (selectedLeave.employee.totalLeave - selectedLeave.employee.usedLeave) <= 0 && (
-                                            <p className="text-xs text-red-600 font-medium">
-                                                * Sisa kuota cuti tahunan karyawan sudah habis (0 hari). Pengajuan ini tidak dapat disetujui.
+                            {selectedLeave.employee && (() => {
+                                const modalTotal = selectedLeave.leaveBalance?.totalLeave ?? selectedLeave.employee.totalLeave;
+                                const modalRemaining = selectedLeave.leaveBalance?.remainingLeave ?? Math.max(0, selectedLeave.employee.totalLeave - selectedLeave.employee.usedLeave);
+                                const modalPending = selectedLeave.leaveBalance?.pendingAnnualDays ?? 0;
+                                return (
+                                    <div className="space-y-2">
+                                        <div className="flex items-center justify-between p-3 bg-[var(--primary)]/5 rounded-lg border border-[var(--primary)]/10">
+                                            <div>
+                                                <span className="text-xs font-medium text-[var(--text-secondary)]">Sisa Kuota Cuti Tahunan</span>
+                                                {modalPending > 0 && (
+                                                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                                                        {modalPending} hari cuti tahunan sedang menunggu persetujuan.
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <span className="text-sm font-bold text-[var(--primary)]">
+                                                {modalRemaining} / {modalTotal} Hari
+                                            </span>
+                                        </div>
+                                        {selectedLeave.status === "pending" &&
+                                            selectedLeave.type === "annual" &&
+                                            modalRemaining <= 0 && (
+                                                <p className="text-xs text-[var(--destructive-text)] font-medium">
+                                                    Sisa kuota cuti tahunan karyawan sudah habis (0 hari), sehingga pengajuan ini tidak dapat disetujui.
+                                                </p>
+                                            )}
+                                        {selectedLeave.status === "approved" && selectedLeave.type === "annual" && (
+                                            <p className="text-xs text-[var(--text-muted)] flex items-start gap-1.5">
+                                                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--primary)]" />
+                                                <span>Menghapus permanen cuti ini akan otomatis mengembalikan kuota cuti tahunan sesuai hari kerja efektif.</span>
                                             </p>
                                         )}
-                                    {selectedLeave.status === "approved" && selectedLeave.type === "annual" && (
-                                        <p className="text-xs text-[var(--text-muted)] flex items-start gap-1.5">
-                                            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--primary)]" />
-                                            <span>Menghapus permanen cuti ini akan otomatis mengembalikan kuota cuti tahunan sesuai hari kerja efektif.</span>
-                                        </p>
-                                    )}
-                                </div>
-                            )}
+                                    </div>
+                                );
+                            })()}
                         </div>
 
                         <div className="p-6 border-t border-[var(--border)] bg-[var(--secondary)]/50 shrink-0">
@@ -1107,8 +1160,9 @@ function LeaveManagementContent() {
                                             isUpdating ||
                                             Boolean(deletingId) ||
                                             (selectedLeave.type === "annual" &&
-                                                Boolean(selectedLeave.employee) &&
-                                                (selectedLeave.employee!.totalLeave - selectedLeave.employee!.usedLeave) <= 0)
+                                                Boolean(selectedLeave.leaveBalance || selectedLeave.employee) &&
+                                                (selectedLeave.leaveBalance?.remainingLeave ??
+                                                    Math.max(0, (selectedLeave.employee?.totalLeave ?? 0) - (selectedLeave.employee?.usedLeave ?? 0))) <= 0)
                                         }
                                         onClick={() => handleUpdate(selectedLeave.id, "approved")}
                                         className="btn btn-success flex-1 disabled:opacity-50 disabled:cursor-not-allowed"

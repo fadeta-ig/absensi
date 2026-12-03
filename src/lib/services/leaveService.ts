@@ -10,16 +10,35 @@ import { assertAllowedFile } from "@/lib/fileMagic";
 import { getUploadLimit } from "@/lib/services/appSettingsService";
 import { toDateString } from "@/lib/utils";
 import { addCalendarDays, isValidCalendarDate, toUTCDateKey, toWIBDateString } from "@/lib/timezone";
+import { isQuotaConsumingLeaveType } from "@/lib/constants/leaveLabels";
+import {
+    buildEmployeeLeaveBalance,
+    countWorkingDaysAcrossRanges,
+    currentLeavePeriodYear,
+    getEmployeeLeaveBalance,
+    getEmployeeLeaveBalancesMap,
+    getEmployeeLeaveLedger,
+    getEmployeeLeaveSummary,
+    LeaveValidationError,
+    recordLeaveBalanceLedger,
+    type EmployeeLeaveBalance,
+    type EmployeeLeaveSummary,
+    type LeaveBalanceLedgerItem,
+} from "@/lib/services/leaveBalanceService";
+import type { AuditActor } from "@/lib/services/auditService";
 
 export const DISCRETE_LEAVE_MAX_WINDOW_DAYS = 30;
 
-export interface EmployeeLeaveBalance {
-    totalLeave: number;
-    usedLeave: number;
-    pendingAnnualDays: number;
-    remainingLeave: number;
-    availableAnnualLeave: number;
-}
+export {
+    getEmployeeLeaveBalance,
+    getEmployeeLeaveBalancesMap,
+    getEmployeeLeaveLedger,
+    getEmployeeLeaveSummary,
+    LeaveValidationError,
+    type EmployeeLeaveBalance,
+    type EmployeeLeaveSummary,
+    type LeaveBalanceLedgerItem,
+};
 
 // ─── Lampiran cuti: transport JSON-base64 dipertahankan, server pindah ke disk ───
 
@@ -73,15 +92,6 @@ export class LeaveConflictError extends Error {
     }
 }
 
-export class LeaveValidationError extends Error {
-    readonly statusCode = 400;
-    readonly code = "LEAVE_VALIDATION_ERROR";
-    constructor(message: string) {
-        super(message);
-        this.name = "LeaveValidationError";
-    }
-}
-
 /**
  * LeaveRequest untuk pembaca (page/modal): `attachment` adalah base64 lama
  * (baris lawas), `attachmentUrl` menunjuk serve privat bila ada path baru.
@@ -100,6 +110,7 @@ export type LeaveRequestWithEmployee = LeaveRequestWithAttachment & {
         totalLeave: number;
         usedLeave: number;
     };
+    leaveBalance?: EmployeeLeaveBalance;
 };
 
 export function leaveAttachmentUrl(filename: string): string {
@@ -200,12 +211,14 @@ function toLeaveRequest(row: Prisma.LeaveRequestGetPayload<Record<string, never>
     const attachmentPath = (row as { attachmentPath?: string | null }).attachmentPath ?? null;
     const attachmentMime = (row as { attachmentMime?: string | null }).attachmentMime ?? null;
     const attachmentSize = (row as { attachmentSize?: number | null }).attachmentSize ?? null;
+    const workingDays = (row as { workingDays?: number | null }).workingDays ?? null;
     return {
         id: row.id,
         employeeId: row.employeeId,
         type: row.type as LeaveRequest["type"],
         startDate: row.startDate instanceof Date ? row.startDate.toISOString().split("T")[0] : String(row.startDate),
         endDate: row.endDate instanceof Date ? row.endDate.toISOString().split("T")[0] : String(row.endDate),
+        ...(workingDays !== null ? { workingDays } : {}),
         reason: row.reason,
         status: row.status as LeaveRequest["status"],
         attachment: row.attachment ?? null,
@@ -226,147 +239,57 @@ export async function getLeaveRequests(employeeId?: string): Promise<LeaveReques
                     name: true,
                     employeeId: true,
                     totalLeave: true,
-                    usedLeave: true
-                }
-            }
+                    usedLeave: true,
+                },
+            },
         },
         orderBy: { createdAt: "desc" },
     });
-    return rows.map((row) => ({
+
+    const mapped = rows.map((row) => ({
         ...toLeaveRequest(row),
         employee: row.employee,
     }));
-}
 
-/**
- * Hitung total hari kerja pada daftar rentang cuti secara efisien:
- * - Bila terdapat >1 rentang yang berada dalam batas <=366 hari kalender dan `resolveShiftsForRange` tersedia,
- *   lakukan 1x resolusi shift untuk rentang gabungan `[minStart, maxEnd]` lalu jumlahkan di memori (bebas N+1 query).
- * - Selain itu, gunakan `countWorkingDaysForEmployee` per rentang.
- */
-async function countWorkingDaysAcrossRanges(
-    employeeId: string,
-    ranges: Array<{ startDate: string; endDate: string }>,
-): Promise<number> {
-    if (ranges.length === 0) return 0;
+    // Hitung saldo otoritatif per karyawan di memori (0 query ekstra jika workingDays sudah ter-snapshot)
+    const pendingByEmployee = new Map<string, Array<{ startDate: string; endDate: string; workingDays?: number | null }>>();
+    const quotaByEmployee = new Map<string, { totalLeave: number; usedLeave: number }>();
 
-    const shiftModule = await import("@/lib/services/shiftAssignmentService");
-    if (ranges.length > 1 && typeof shiftModule.resolveShiftsForRange === "function") {
-        let minStart = ranges[0].startDate;
-        let maxEnd = ranges[0].endDate;
-        for (const r of ranges) {
-            if (r.startDate < minStart) minStart = r.startDate;
-            if (r.endDate > maxEnd) maxEnd = r.endDate;
-        }
-        if (validateLeaveDateRange(minStart, maxEnd).success) {
-            const resolvedDays = await shiftModule.resolveShiftsForRange(prisma, employeeId, minStart, maxEnd);
-            const workingByDate = new Map<string, number>();
-            for (const { date, shift } of resolvedDays) {
-                const dayOfWeek = toUTCDateKey(date).getUTCDay();
-                const scheduleDay = shift?.days.find((d) => d.dayOfWeek === dayOfWeek) ?? null;
-                const isOff = scheduleDay ? scheduleDay.isOff : dayOfWeek === 0;
-                workingByDate.set(date, isOff ? 0 : 1);
-            }
-            let total = 0;
-            for (const r of ranges) {
-                let cur = r.startDate;
-                while (cur <= r.endDate) {
-                    total += workingByDate.get(cur) ?? 0;
-                    if (cur === r.endDate) break;
-                    cur = addCalendarDays(cur, 1);
-                }
-            }
-            return total;
-        }
-    }
-
-    let total = 0;
-    for (const r of ranges) {
-        total += await shiftModule.countWorkingDaysForEmployee(prisma, employeeId, r.startDate, r.endDate);
-    }
-    return total;
-}
-
-/**
- * Saldo cuti otoritatif karyawan dari DB:
- * - totalLeave & usedLeave dari tabel employees
- * - pendingAnnualDays dihitung dari pengajuan annual berstatus pending memakai roster efektif per tanggal
- * - remainingLeave = max(0, totalLeave - usedLeave)
- * - availableAnnualLeave = max(0, remainingLeave - pendingAnnualDays)
- * - Mendukung `prefetchedLeaves` dari `getLeaveRequests(employeeId)` agar tidak melakukan query DB ganda saat `?withBalance=1`
- */
-export async function getEmployeeLeaveBalance(
-    employeeId: string,
-    prefetchedLeaves?: LeaveRequestWithEmployee[],
-): Promise<EmployeeLeaveBalance> {
-    let totalLeave: number;
-    let usedLeave: number;
-    let pendingRanges: Array<{ startDate: string; endDate: string }>;
-
-    if (Array.isArray(prefetchedLeaves)) {
-        const firstEmp = prefetchedLeaves[0]?.employee;
-        if (firstEmp && typeof firstEmp.totalLeave === "number" && typeof firstEmp.usedLeave === "number") {
-            totalLeave = firstEmp.totalLeave;
-            usedLeave = firstEmp.usedLeave;
-        } else {
-            const employee = await prisma.employee.findUnique({
-                where: { employeeId },
-                select: { totalLeave: true, usedLeave: true },
+    for (const item of mapped) {
+        if (item.employee && !quotaByEmployee.has(item.employeeId)) {
+            quotaByEmployee.set(item.employeeId, {
+                totalLeave: item.employee.totalLeave,
+                usedLeave: item.employee.usedLeave,
             });
-            if (!employee) {
-                throw new LeaveValidationError("Data karyawan tidak ditemukan.");
-            }
-            totalLeave = employee.totalLeave;
-            usedLeave = employee.usedLeave;
         }
-        pendingRanges = prefetchedLeaves
-            .filter((l) => l.type === "annual" && l.status === "pending")
-            .map((l) => ({
-                startDate: toDateString(l.startDate),
-                endDate: toDateString(l.endDate),
-            }));
-    } else {
-        const [employee, pendingAnnualRows] = await Promise.all([
-            prisma.employee.findUnique({
-                where: { employeeId },
-                select: { totalLeave: true, usedLeave: true },
-            }),
-            prisma.leaveRequest.findMany({
-                where: {
-                    employeeId,
-                    type: "annual",
-                    status: "pending",
-                },
-                select: {
-                    startDate: true,
-                    endDate: true,
-                },
-            }),
-        ]);
-
-        if (!employee) {
-            throw new LeaveValidationError("Data karyawan tidak ditemukan.");
+        if (isQuotaConsumingLeaveType(item.type) && item.status === "pending") {
+            const list = pendingByEmployee.get(item.employeeId) ?? [];
+            list.push({
+                startDate: item.startDate,
+                endDate: item.endDate,
+                workingDays: item.workingDays ?? null,
+            });
+            pendingByEmployee.set(item.employeeId, list);
         }
-
-        totalLeave = employee.totalLeave;
-        usedLeave = employee.usedLeave;
-        pendingRanges = (pendingAnnualRows ?? []).map((item) => ({
-            startDate: item.startDate instanceof Date ? item.startDate.toISOString().split("T")[0] : toDateString(item.startDate),
-            endDate: item.endDate instanceof Date ? item.endDate.toISOString().split("T")[0] : toDateString(item.endDate),
-        }));
     }
 
-    const pendingAnnualDays = await countWorkingDaysAcrossRanges(employeeId, pendingRanges);
-    const remainingLeave = Math.max(0, totalLeave - usedLeave);
-    const availableAnnualLeave = Math.max(0, remainingLeave - pendingAnnualDays);
+    const balanceByEmployee = new Map<string, EmployeeLeaveBalance>();
+    await Promise.all(
+        Array.from(quotaByEmployee.entries()).map(async ([empId, quota]) => {
+            const pendingRanges = pendingByEmployee.get(empId) ?? [];
+            const pendingAnnualDays =
+                pendingRanges.length > 0 ? await countWorkingDaysAcrossRanges(empId, pendingRanges) : 0;
+            balanceByEmployee.set(
+                empId,
+                buildEmployeeLeaveBalance(quota.totalLeave, quota.usedLeave, pendingAnnualDays),
+            );
+        }),
+    );
 
-    return {
-        totalLeave,
-        usedLeave,
-        pendingAnnualDays,
-        remainingLeave,
-        availableAnnualLeave,
-    };
+    return mapped.map((item) => ({
+        ...item,
+        ...(balanceByEmployee.has(item.employeeId) ? { leaveBalance: balanceByEmployee.get(item.employeeId) } : {}),
+    }));
 }
 
 function buildLeaveConflictError(conflict: {
@@ -392,8 +315,9 @@ async function assertNoOverlappingLeave(
     startDate: string,
     endDate: string,
     excludeId?: string,
+    client: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<void> {
-    const conflict = await prisma.leaveRequest.findFirst({
+    const conflict = await client.leaveRequest.findFirst({
         where: {
             employeeId,
             ...(excludeId ? { id: { not: excludeId } } : {}),
@@ -528,7 +452,7 @@ async function cleanupSavedAttachment(filename: string | null | undefined): Prom
 export async function createLeaveRequest(data: Omit<LeaveRequest, "id">, opts?: { attachmentMaxBytes?: number }): Promise<LeaveRequestWithAttachment> {
     const startDate = toDateString(data.startDate);
     const endDate = toDateString(data.endDate);
-    assertSupportedLeaveRange(startDate, endDate);
+    const calendarDays = assertSupportedLeaveRange(startDate, endDate);
 
     await assertNoOverlappingLeave(data.employeeId, startDate, endDate);
 
@@ -562,6 +486,7 @@ export async function createLeaveRequest(data: Omit<LeaveRequest, "id">, opts?: 
         }
     }
 
+    const snapshotDays = data.type === "maternity" || data.type === "paternity" ? calendarDays : requestedDays;
     const attachmentColumns = await resolveLeaveAttachmentColumns(data.attachment, opts?.attachmentMaxBytes);
     try {
         const row = await prisma.leaveRequest.create({
@@ -570,6 +495,7 @@ export async function createLeaveRequest(data: Omit<LeaveRequest, "id">, opts?: 
                 type: data.type,
                 startDate: toUTCDateKey(startDate),
                 endDate: toUTCDateKey(endDate),
+                workingDays: snapshotDays,
                 reason: data.reason,
                 status: data.status,
                 ...attachmentColumns,
@@ -690,6 +616,7 @@ export async function createLeaveRequestsBatch(
                     type: data.type,
                     startDate: toUTCDateKey(dateKey),
                     endDate: toUTCDateKey(dateKey),
+                    workingDays: 1,
                     reason: data.reason,
                     status: data.status,
                     ...attachmentColumns,
@@ -734,98 +661,210 @@ export function calculateWorkingDays(
     return Math.max(count, 0);
 }
 
-export async function updateLeaveRequest(id: string, data: Partial<LeaveRequest>): Promise<LeaveRequest | null> {
-    const existing = await prisma.leaveRequest.findUnique({
-        where: { id },
-        include: { employee: true }
-    });
-
-    if (!existing) return null;
-
-    const existingStartDate = toDateString(existing.startDate);
-    const existingEndDate = toDateString(existing.endDate);
-    const startDate = toDateString(data.startDate || existing.startDate);
-    const endDate = toDateString(data.endDate || existing.endDate);
-    assertSupportedLeaveRange(startDate, endDate);
-
-    const isDateChanged = startDate !== existingStartDate || endDate !== existingEndDate;
-    if (isDateChanged && (data.status ?? existing.status) !== "rejected") {
-        await assertNoOverlappingLeave(existing.employeeId, startDate, endDate, id);
-        if (existing.type === "annual" || existing.type === "sick" || existing.type === "personal") {
-            await assertNoNationalHoliday(expandDateRange(startDate, endDate));
-        }
-    }
-
-    // Balance Recalculation Logic
-    // Hitung hari kerja per tanggal dengan shift efektif masing-masing hari (mendukung rotasi).
+export async function updateLeaveRequest(
+    id: string,
+    data: Partial<LeaveRequest>,
+    actor?: AuditActor,
+): Promise<LeaveRequest | null> {
     const { countWorkingDaysForEmployee } = await import("@/lib/services/shiftAssignmentService");
 
-    let usedLeaveDelta = 0;
+    const runTransactionalUpdate = async (tx: Prisma.TransactionClient | typeof prisma): Promise<LeaveRequest | null> => {
+        const existing = await tx.leaveRequest.findUnique({
+            where: { id },
+            include: { employee: true },
+        });
 
-    if (existing.type === "annual") {
-        if (data.status === "approved" || (existing.status === "approved" && isDateChanged)) {
-            const oldDays = existing.status === "approved"
-                ? await countWorkingDaysForEmployee(prisma, existing.employeeId, existingStartDate, existingEndDate)
-                : 0;
-            const newDays = isDateChanged || existing.status !== "approved"
-                ? await countWorkingDaysForEmployee(prisma, existing.employeeId, startDate, endDate)
-                : oldDays;
+        if (!existing) return null;
 
+        const existingStartDate = toDateString(existing.startDate);
+        const existingEndDate = toDateString(existing.endDate);
+        const startDate = toDateString(data.startDate || existing.startDate);
+        const endDate = toDateString(data.endDate || existing.endDate);
+        const calendarDays = assertSupportedLeaveRange(startDate, endDate);
+
+        const effectiveStatus = data.status ?? existing.status;
+        const isDateChanged = startDate !== existingStartDate || endDate !== existingEndDate;
+        if (isDateChanged && effectiveStatus !== "rejected") {
+            await assertNoOverlappingLeave(existing.employeeId, startDate, endDate, id, tx);
+            if (existing.type === "annual" || existing.type === "sick" || existing.type === "personal") {
+                await assertNoNationalHoliday(expandDateRange(startDate, endDate));
+            } else if (existing.type === "maternity" && calendarDays < 90) {
+                throw new LeaveValidationError("Durasi Cuti Melahirkan minimal 90 hari kalender.");
+            } else if (existing.type === "paternity" && calendarDays > 3) {
+                throw new LeaveValidationError("Durasi Cuti Ayah maksimal 3 hari kalender.");
+            }
+        }
+
+        // Balance Recalculation Logic (di dalam transaksi agar bebas TOCTOU / double-deduction)
+        // Pakai snapshot workingDays bila tersedia untuk hari lama agar perubahan shift di masa depan
+        // tidak mengubah potongan/pengembalian histori secara retroaktif.
+        const existingSnap = (existing as { workingDays?: number | null }).workingDays;
+        const hasExistingSnap = typeof existingSnap === "number" && Number.isFinite(existingSnap) && existingSnap >= 0;
+
+        let usedLeaveDelta = 0;
+        let nextWorkingDays: number | undefined;
+
+        if (isQuotaConsumingLeaveType(existing.type)) {
+            if (data.status === "approved" || (existing.status === "approved" && isDateChanged)) {
+                const oldDays = existing.status === "approved"
+                    ? (hasExistingSnap
+                        ? existingSnap
+                        : await countWorkingDaysForEmployee(tx, existing.employeeId, existingStartDate, existingEndDate))
+                    : 0;
+                const newDays = isDateChanged || existing.status !== "approved"
+                    ? (isDateChanged || !hasExistingSnap
+                        ? await countWorkingDaysForEmployee(tx, existing.employeeId, startDate, endDate)
+                        : existingSnap)
+                    : oldDays;
+
+                if (newDays <= 0) {
+                    throw new LeaveValidationError("Rentang tanggal realisasi seluruhnya jatuh pada hari libur jadwal kerja.");
+                }
+                nextWorkingDays = newDays;
+
+                if (existing.status !== "approved" && data.status === "approved") {
+                    usedLeaveDelta = newDays;
+                } else if (existing.status === "approved" && data.status !== "rejected") {
+                    usedLeaveDelta = newDays - oldDays;
+                }
+            } else if (existing.status === "approved" && data.status === "rejected") {
+                const days = hasExistingSnap
+                    ? existingSnap
+                    : await countWorkingDaysForEmployee(
+                        tx,
+                        existing.employeeId,
+                        existingStartDate,
+                        existingEndDate,
+                    );
+                usedLeaveDelta = -days;
+            }
+        } else if (isDateChanged && (existing.type === "sick" || existing.type === "personal") && effectiveStatus !== "rejected") {
+            const newDays = await countWorkingDaysForEmployee(tx, existing.employeeId, startDate, endDate);
             if (newDays <= 0) {
                 throw new LeaveValidationError("Rentang tanggal realisasi seluruhnya jatuh pada hari libur jadwal kerja.");
             }
-
-            if (existing.status !== "approved" && data.status === "approved") {
-                usedLeaveDelta = newDays;
-            } else if (existing.status === "approved" && data.status !== "rejected") {
-                usedLeaveDelta = newDays - oldDays;
-            }
-
-            if (usedLeaveDelta > 0 && (existing.employee.totalLeave - existing.employee.usedLeave) < usedLeaveDelta) {
-                throw new LeaveQuotaError("Sisa cuti karyawan tidak mencukupi untuk persetujuan ini.");
-            }
-        } else if (existing.status === "approved" && data.status === "rejected") {
-            const days = await countWorkingDaysForEmployee(
-                prisma,
-                existing.employeeId,
-                existingStartDate,
-                existingEndDate,
-            );
-            usedLeaveDelta = -days;
+            nextWorkingDays = newDays;
+        } else if (isDateChanged && (existing.type === "maternity" || existing.type === "paternity")) {
+            nextWorkingDays = calendarDays;
         }
-    } else if (isDateChanged && (existing.type === "sick" || existing.type === "personal") && (data.status ?? existing.status) !== "rejected") {
-        const newDays = await countWorkingDaysForEmployee(prisma, existing.employeeId, startDate, endDate);
-        if (newDays <= 0) {
-            throw new LeaveValidationError("Rentang tanggal realisasi seluruhnya jatuh pada hari libur jadwal kerja.");
-        }
-    }
 
-    const updateLeavePromise = prisma.leaveRequest.update({
-        where: { id },
-        data: {
+        const updateLeaveData = {
             ...(data.status !== undefined && { status: data.status }),
             ...(data.startDate !== undefined && { startDate: toUTCDateKey(startDate) }),
             ...(data.endDate !== undefined && { endDate: toUTCDateKey(endDate) }),
+            ...(nextWorkingDays !== undefined && { workingDays: nextWorkingDays }),
             ...(data.reason !== undefined && { reason: data.reason }),
-        },
-    });
+        };
 
-    if (usedLeaveDelta !== 0) {
-        const updateEmployeePromise = prisma.employee.update({
-            where: { employeeId: existing.employeeId },
-            data: usedLeaveDelta > 0
-                ? { usedLeave: { increment: usedLeaveDelta } }
-                : { usedLeave: { decrement: Math.abs(usedLeaveDelta) } },
-        });
-        if (typeof prisma.$transaction === "function") {
-            const [, row] = await prisma.$transaction([updateEmployeePromise, updateLeavePromise]);
-            return toLeaveRequest(row);
+        const leaveDelegate = tx.leaveRequest as typeof tx.leaveRequest & {
+            updateMany?: (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => Promise<{ count: number }>;
+        };
+        const empDelegate = tx.employee as typeof tx.employee & {
+            updateMany?: (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => Promise<{ count: number }>;
+        };
+
+        // Validasi saldo dari snapshot karyawan di dalam transaksi yang sama;
+        // konsistensi terhadap transaksi paralel dijamin oleh CAS `employee.updateMany` di bawah.
+        const currentTotalLeave = existing.employee.totalLeave;
+        const currentUsedLeave = existing.employee.usedLeave;
+
+        if (usedLeaveDelta > 0 && (currentTotalLeave - currentUsedLeave) < usedLeaveDelta) {
+            throw new LeaveQuotaError("Sisa cuti karyawan tidak mencukupi untuk persetujuan ini.");
         }
-        await updateEmployeePromise;
-    }
 
-    const row = await updateLeavePromise;
-    return toLeaveRequest(row);
+        // CAS (Compare-And-Swap) pada LeaveRequest: cegah dua request paralel memproses transisi status yang sama dua kali.
+        let updatedRow: Prisma.LeaveRequestGetPayload<Record<string, never>>;
+        if (typeof leaveDelegate.updateMany === "function") {
+            const casResult = await leaveDelegate.updateMany({
+                where: {
+                    id,
+                    status: existing.status,
+                    startDate: existing.startDate,
+                    endDate: existing.endDate,
+                },
+                data: updateLeaveData,
+            });
+            if (casResult.count === 0) {
+                throw new LeaveConflictError("Status atau periode pengajuan cuti baru saja berubah. Muat ulang data dan coba lagi.");
+            }
+            updatedRow = {
+                ...existing,
+                ...updateLeaveData,
+            };
+        } else {
+            updatedRow = await tx.leaveRequest.update({
+                where: { id },
+                data: updateLeaveData,
+            });
+        }
+
+        if (usedLeaveDelta !== 0) {
+            const clampedDelta = usedLeaveDelta < 0
+                ? -Math.min(Math.abs(usedLeaveDelta), Math.max(0, currentUsedLeave))
+                : usedLeaveDelta;
+            const usedAfter = Math.max(0, currentUsedLeave + clampedDelta);
+
+            if (clampedDelta !== 0) {
+                // CAS pada Employee.usedLeave/totalLeave: cegah 2 persetujuan cuti berbeda melampaui kuota secara bersamaan.
+                if (typeof empDelegate.updateMany === "function") {
+                    const empCas = await empDelegate.updateMany({
+                        where: {
+                            employeeId: existing.employeeId,
+                            totalLeave: currentTotalLeave,
+                            usedLeave: currentUsedLeave,
+                        },
+                        data: clampedDelta > 0
+                            ? { usedLeave: { increment: clampedDelta } }
+                            : { usedLeave: usedAfter },
+                    });
+                    if (empCas.count === 0) {
+                        throw new LeaveConflictError("Saldo cuti karyawan sedang diperbarui proses lain. Silakan coba lagi.");
+                    }
+                } else {
+                    await tx.employee.update({
+                        where: { employeeId: existing.employeeId },
+                        data: clampedDelta > 0
+                            ? { usedLeave: { increment: clampedDelta } }
+                            : { usedLeave: { decrement: Math.abs(clampedDelta) } },
+                    });
+                }
+
+                const ledgerEntryType = existing.status !== "approved" && data.status === "approved"
+                    ? ("LEAVE_APPROVED" as const)
+                    : existing.status === "approved" && data.status === "rejected"
+                        ? ("LEAVE_REJECTED" as const)
+                        : ("LEAVE_ADJUSTED" as const);
+
+                const periodRangeLabel = startDate === endDate ? startDate : `${startDate} s/d ${endDate}`;
+                const ledgerNote = ledgerEntryType === "LEAVE_APPROVED"
+                    ? `Persetujuan Cuti Tahunan ${periodRangeLabel} (${Math.abs(clampedDelta)} hari kerja).`
+                    : ledgerEntryType === "LEAVE_REJECTED"
+                        ? `Pengembalian kuota karena Cuti Tahunan ${periodRangeLabel} ditolak (${Math.abs(clampedDelta)} hari kerja).`
+                        : `Penyesuaian realisasi Cuti Tahunan ${periodRangeLabel} (${clampedDelta > 0 ? `+${clampedDelta} terpakai` : `${Math.abs(clampedDelta)} dikembalikan`}).`;
+
+                await recordLeaveBalanceLedger(tx, {
+                    employeeId: existing.employeeId,
+                    leaveRequestId: updatedRow.id,
+                    entryType: ledgerEntryType,
+                    periodYear: currentLeavePeriodYear(),
+                    entitlementBefore: currentTotalLeave,
+                    entitlementAfter: currentTotalLeave,
+                    usedBefore: currentUsedLeave,
+                    usedAfter,
+                    deltaDays: -clampedDelta,
+                    note: ledgerNote,
+                    actorUserId: actor?.userId ?? null,
+                    actorIdentifier: actor?.identifier ?? null,
+                });
+            }
+        }
+
+        return toLeaveRequest(updatedRow);
+    };
+
+    return typeof prisma.$transaction === "function"
+        ? prisma.$transaction((tx) => runTransactionalUpdate(tx))
+        : runTransactionalUpdate(prisma);
 }
 
 export interface BulkLeaveUpdateOutcome {
@@ -851,7 +890,7 @@ export interface DeletedLeaveResult {
  * - Menggunakan `deleteMany({ where: { id, status } })` agar request paralel tidak dapat mengembalikan kuota lebih dari sekali.
  * - File lampiran di disk hanya dihapus setelah transaksi commit dan bila tidak lagi direferensikan baris batch lain.
  */
-export async function deleteLeaveRequest(id: string): Promise<DeletedLeaveResult | null> {
+export async function deleteLeaveRequest(id: string, actor?: AuditActor): Promise<DeletedLeaveResult | null> {
     const { countWorkingDaysForEmployee } = await import("@/lib/services/shiftAssignmentService");
 
     const txResult = await prisma.$transaction(async (tx) => {
@@ -872,17 +911,22 @@ export async function deleteLeaveRequest(id: string): Promise<DeletedLeaveResult
 
         const existingStartDate = toDateString(existing.startDate);
         const existingEndDate = toDateString(existing.endDate);
+        const existingSnap = (existing as { workingDays?: number | null }).workingDays;
 
         let workingDaysToRestore = 0;
-        if (existing.type === "annual" && existing.status === "approved") {
-            const rangeCheck = validateLeaveDateRange(existingStartDate, existingEndDate);
-            if (rangeCheck.success) {
-                workingDaysToRestore = await countWorkingDaysForEmployee(
-                    tx,
-                    existing.employeeId,
-                    existingStartDate,
-                    existingEndDate,
-                );
+        if (isQuotaConsumingLeaveType(existing.type) && existing.status === "approved") {
+            if (typeof existingSnap === "number" && Number.isFinite(existingSnap) && existingSnap >= 0) {
+                workingDaysToRestore = existingSnap;
+            } else {
+                const rangeCheck = validateLeaveDateRange(existingStartDate, existingEndDate);
+                if (rangeCheck.success) {
+                    workingDaysToRestore = await countWorkingDaysForEmployee(
+                        tx,
+                        existing.employeeId,
+                        existingStartDate,
+                        existingEndDate,
+                    );
+                }
             }
         }
 
@@ -902,6 +946,7 @@ export async function deleteLeaveRequest(id: string): Promise<DeletedLeaveResult
         let restoredAnnualDays = 0;
         let totalLeave = existing.employee.totalLeave;
         let usedLeave = existing.employee.usedLeave;
+        let usedBefore = existing.employee.usedLeave;
 
         if (workingDaysToRestore > 0) {
             const latestEmployee = await tx.employee.findUnique({
@@ -909,6 +954,7 @@ export async function deleteLeaveRequest(id: string): Promise<DeletedLeaveResult
                 select: { totalLeave: true, usedLeave: true },
             });
             const currentUsed = latestEmployee?.usedLeave ?? existing.employee.usedLeave;
+            usedBefore = currentUsed;
             totalLeave = latestEmployee?.totalLeave ?? existing.employee.totalLeave;
 
             if (currentUsed < 0) {
@@ -944,6 +990,26 @@ export async function deleteLeaveRequest(id: string): Promise<DeletedLeaveResult
                 } else {
                     usedLeave = currentUsed;
                 }
+            }
+
+            if (restoredAnnualDays > 0 || usedBefore !== usedLeave) {
+                const periodLabel = existingStartDate === existingEndDate
+                    ? existingStartDate
+                    : `${existingStartDate} s/d ${existingEndDate}`;
+                await recordLeaveBalanceLedger(tx, {
+                    employeeId: existing.employeeId,
+                    leaveRequestId: null,
+                    entryType: "LEAVE_DELETED",
+                    periodYear: currentLeavePeriodYear(),
+                    entitlementBefore: totalLeave,
+                    entitlementAfter: totalLeave,
+                    usedBefore,
+                    usedAfter: usedLeave,
+                    deltaDays: restoredAnnualDays,
+                    note: `Pengembalian ${restoredAnnualDays} hari dari penghapusan Cuti Tahunan ${periodLabel} (Ref: ${existing.id}).`,
+                    actorUserId: actor?.userId ?? null,
+                    actorIdentifier: actor?.identifier ?? null,
+                });
             }
         }
 
@@ -985,6 +1051,7 @@ export async function deleteLeaveRequest(id: string): Promise<DeletedLeaveResult
 export async function updateLeaveRequestsBulk(
     ids: string[],
     status: "approved" | "rejected",
+    actor?: AuditActor,
 ): Promise<BulkLeaveUpdateOutcome> {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
     const updated: LeaveRequestWithAttachment[] = [];
@@ -993,7 +1060,7 @@ export async function updateLeaveRequestsBulk(
 
     for (const id of uniqueIds) {
         try {
-            const row = await updateLeaveRequest(id, { status });
+            const row = await updateLeaveRequest(id, { status }, actor);
             if (!row) {
                 failed.push({ id, error: "Permohonan cuti tidak ditemukan." });
                 continue;
@@ -1011,11 +1078,12 @@ export async function updateLeaveRequestsBulk(
     return { updated, succeededIds, failed };
 }
 
-function assertSupportedLeaveRange(startDate: string, endDate: string): void {
+function assertSupportedLeaveRange(startDate: string, endDate: string): number {
     const range = validateLeaveDateRange(startDate, endDate);
     if (!range.success) {
         throw new LeaveDateRangeError(range.message);
     }
+    return range.calendarDays;
 }
 
 /**
