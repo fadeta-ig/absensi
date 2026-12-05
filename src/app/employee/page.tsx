@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { 
     Clock, CalendarOff, CalendarCheck2, Newspaper, ClipboardList, TrendingUp, 
-    ChevronRight, LogIn, Receipt, Bell, LayoutDashboard, Loader2,
-    Grid, ChevronDown, CalendarClock, ListChecks
+    ChevronRight, Receipt, Bell, LayoutDashboard, Loader2,
+    LayoutGrid, CalendarClock, ListChecks
 } from "lucide-react";
 import Link from "next/link";
 import PushNotificationManager from "@/components/PushNotificationManager";
@@ -293,12 +293,11 @@ export default function EmployeeHomePage() {
                     { href: "/employee/payslip", icon: Receipt, label: "Slip Gaji", bg: "bg-amber-50 dark:bg-amber-950/40", color: "text-amber-600 dark:text-amber-400" },
                     { href: "/employee/overtime", icon: Clock, label: "Lembur", bg: "bg-sky-50 dark:bg-sky-950/40", color: "text-sky-600 dark:text-sky-400" },
                     { href: "/employee/visits", icon: LayoutDashboard, label: "Kunjungan", bg: "bg-indigo-50 dark:bg-indigo-950/40", color: "text-indigo-600 dark:text-indigo-400" },
-                    { href: "/employee/todos", icon: LogIn, label: "To-Do", bg: "bg-violet-50 dark:bg-violet-950/40", color: "text-violet-600 dark:text-violet-400" },
                     { href: "/employee/documents", icon: Newspaper, label: "Dokumen", bg: "bg-orange-50 dark:bg-orange-950/40", color: "text-orange-600 dark:text-orange-400" },
                     { href: "/employee/appointments", icon: CalendarClock, label: "E Meeting", bg: "bg-cyan-50 dark:bg-cyan-950/40", color: "text-cyan-600 dark:text-cyan-400" },
                     { href: "/employee/my-tasks", icon: ListChecks, label: "Tugas Saya", bg: "bg-teal-50 dark:bg-teal-950/40", color: "text-teal-600 dark:text-teal-400" },
-                ].map((item, i) => (
-                    <Link key={i} href={item.href} className="flex flex-col items-center gap-1.5 group">
+                ].map((item) => (
+                    <Link key={item.href} href={item.href} className="flex flex-col items-center gap-1.5 group">
                         <div className={`w-[52px] h-[52px] rounded-2xl ${item.bg} border border-[var(--border)] flex items-center justify-center transition-all duration-200 active:scale-95 group-hover:border-[var(--primary)]`}>
                             <item.icon className={`w-[22px] h-[22px] ${item.color} stroke-[1.6]`} />
                         </div>
@@ -307,31 +306,21 @@ export default function EmployeeHomePage() {
                         </span>
                     </Link>
                 ))}
-            </div>
 
-            {/* ─── Tombol Buka Menu Presensi ───────────────────── */}
-            <button
-                type="button"
-                onClick={() => setIsAllMenusOpen(true)}
-                className="w-full py-3 px-4 rounded-2xl bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[color-mix(in_srgb,var(--primary)_40%,transparent)] shadow-sm transition-all duration-200 flex items-center justify-between group active:scale-[0.99]"
-            >
-                <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] text-[var(--primary)] flex items-center justify-center shrink-0">
-                        <Grid className="w-4 h-4" />
+                <button
+                    type="button"
+                    onClick={() => setIsAllMenusOpen(true)}
+                    aria-label="Buka semua menu dan layanan WITS"
+                    className="flex flex-col items-center gap-1.5 group"
+                >
+                    <div className="w-[52px] h-[52px] rounded-2xl bg-[var(--accent)] border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] flex items-center justify-center transition-all duration-200 active:scale-95 group-hover:border-[var(--primary)]">
+                        <LayoutGrid className="w-[22px] h-[22px] text-[var(--primary)] stroke-[1.6]" />
                     </div>
-                    <div className="text-left">
-                        <span className="text-xs font-bold text-[var(--text-primary)] group-hover:text-[var(--primary)] transition-colors block leading-tight">
-                            Buka Menu Lainnya
-                        </span>
-                        <span className="text-[10px] text-[var(--text-muted)] block mt-0.5 leading-tight">
-                            Akses seluruh menu & layanan WITS
-                        </span>
-                    </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--primary)] transition-colors" />
-                </div>
-            </button>
+                    <span className="text-[10px] font-semibold text-[var(--text-secondary)] group-hover:text-[var(--primary)] transition-colors text-center leading-tight">
+                        Lainnya
+                    </span>
+                </button>
+            </div>
 
             {/* ─── Kalender ────────────────────────────────────── */}
             <EmployeeTeamLeaveCalendar serverWibDate={serverContext.displayWibDate} />
