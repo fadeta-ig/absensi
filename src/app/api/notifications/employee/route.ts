@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
 import { prisma } from "@/lib/prisma";
 import { getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
+import { getLetterTypeLabel } from "@/lib/constants/letterLabels";
 import { toWIBDateString, wibDateTimeToDate } from "@/lib/timezone";
 import { stripGelar } from "@/lib/utils/formatters";
 import { getReadKeys, markNotificationsRead } from "@/lib/services/notificationReadService";
@@ -250,7 +251,7 @@ export async function GET(request: Request) {
             select: { id: true, type: true, status: true, updatedAt: true },
         });
         for (const letter of recentLetters) {
-            const typeLabel = String(letter.type).replace(/_/g, " ");
+            const typeLabel = getLetterTypeLabel(letter.type);
             const statusLabel = letter.status === "READY" ? "siap diambil" : letter.status === "REJECTED" ? "ditolak oleh HR" : "sedang diproses HR";
             notifications.push({
                 id:      `letter-${letter.id}`,
