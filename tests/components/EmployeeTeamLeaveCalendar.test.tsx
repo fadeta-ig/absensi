@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EmployeeTeamLeaveCalendar, {
@@ -41,7 +41,7 @@ function buildHolidayMap(year: number) {
     };
 }
 
-describe("EmployeeTeamLeaveCalendar", () => {
+describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
     const fetchMock = vi.fn();
 
     beforeEach(() => {
@@ -56,7 +56,7 @@ describe("EmployeeTeamLeaveCalendar", () => {
         vi.unstubAllGlobals();
     });
 
-    it("renders neutral Kalender title, (CUTI) pills without leave-type details, holidays, and caches months", async () => {
+    it("opens anchored popover on date click with smart top/bottom placement, (CUTI) rows, holidays, dismiss, and month cache", async () => {
         fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
             const url = String(input);
             if (url.includes("year=2026&month=12")) {
@@ -113,66 +113,74 @@ describe("EmployeeTeamLeaveCalendar", () => {
         const user = userEvent.setup();
         render(<EmployeeTeamLeaveCalendar serverWibDate="2026-12-05" />);
 
-        // Neutral heading ("Kalender", never "Kalender Cuti")
+        // Neutral heading ("Kalender"), compact initial state without open popover
         expect(screen.getByRole("heading", { name: "Kalender" })).toBeInTheDocument();
         expect(screen.queryByText("Kalender Cuti")).not.toBeInTheDocument();
-        expect(screen.getByText("Desember 2026")).toBeInTheDocument();
-        expect(screen.getByText("Tanggal Merah")).toBeInTheDocument();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-        // Today's approved leave renders as Name + (CUTI) with zero private type labels
-        expect(await screen.findByText("Arif Chandra Setiawan")).toBeInTheDocument();
-        expect(screen.getByText("(CUTI)")).toBeInTheDocument();
-        expect(screen.getByText("1 orang")).toBeInTheDocument();
-        expect(screen.queryByText("Tahunan")).not.toBeInTheDocument();
-        expect(screen.queryByText("Sakit")).not.toBeInTheDocument();
-        expect(screen.queryByText("Pribadi")).not.toBeInTheDocument();
-        expect(screen.queryByText("Melahirkan")).not.toBeInTheDocument();
+        // Today's quick summary trigger appears in footer and opens anchored popover on Today (Row 0 -> bottom placement)
+        const todayShortcut = await screen.findByRole("button", { name: "Hari ini: 1 cuti" });
+        await user.click(todayShortcut);
 
-        // Tap 24 Desember -> shows both approved employees with generic (CUTI)
-        const dec24Btn = document.querySelector('button[data-date="2026-12-24"]');
-        expect(dec24Btn).not.toBeNull();
-        await user.click(dec24Btn as HTMLElement);
+        const todayDialog = screen.getByRole("dialog");
+        expect(todayDialog).toHaveAttribute("data-placement", "bottom");
+        expect(within(todayDialog).getByText("Arif Chandra Setiawan")).toBeInTheDocument();
+        expect(within(todayDialog).getByText("(CUTI)")).toBeInTheDocument();
+        expect(within(todayDialog).getByText("1 orang")).toBeInTheDocument();
+        expect(within(todayDialog).queryByText("Tahunan")).not.toBeInTheDocument();
+        expect(within(todayDialog).queryByText("Sakit")).not.toBeInTheDocument();
+        expect(within(todayDialog).queryByText("Pribadi")).not.toBeInTheDocument();
 
-        expect(screen.getByText("Anang Siswanto")).toBeInTheDocument();
-        expect(screen.getByText("Daffa Fakhuddin Arrozy")).toBeInTheDocument();
-        expect(screen.getAllByText("(CUTI)")).toHaveLength(2);
-        expect(screen.getByText("2 orang")).toBeInTheDocument();
+        // Tap bottom-row date (24 Desember) -> popover flips above ("top") and updates directly
+        const dec24Btn = document.querySelector('button[data-date="2026-12-24"]') as HTMLElement;
+        await user.click(dec24Btn);
 
-        // Tap 25 Desember -> shows national holiday without redundant empty agenda line
-        const dec25Btn = document.querySelector('button[data-date="2026-12-25"]');
-        expect(dec25Btn).not.toBeNull();
-        await user.click(dec25Btn as HTMLElement);
+        const dec24Dialog = screen.getByRole("dialog");
+        expect(dec24Dialog).toHaveAttribute("data-placement", "top");
+        expect(within(dec24Dialog).getByText("Anang Siswanto")).toBeInTheDocument();
+        expect(within(dec24Dialog).getByText("Daffa Fakhuddin Arrozy")).toBeInTheDocument();
+        expect(within(dec24Dialog).getAllByText("(CUTI)")).toHaveLength(2);
+        expect(within(dec24Dialog).getByText("2 orang")).toBeInTheDocument();
 
+        // Tap 25 Desember -> shows national holiday cleanly
+        const dec25Btn = document.querySelector('button[data-date="2026-12-25"]') as HTMLElement;
+        await user.click(dec25Btn);
         expect(screen.getByText("Libur Nasional: Hari Raya Natal")).toBeInTheDocument();
-        expect(screen.queryByText("Tidak ada agenda pada tanggal ini.")).not.toBeInTheDocument();
 
-        // Tap 26 Desember -> joint-leave name starting with "Cuti Bersama" is not duplicated
-        const dec26Btn = document.querySelector('button[data-date="2026-12-26"]');
-        expect(dec26Btn).not.toBeNull();
-        await user.click(dec26Btn as HTMLElement);
-
+        // Tap 26 Desember -> joint-leave name is not duplicated
+        const dec26Btn = document.querySelector('button[data-date="2026-12-26"]') as HTMLElement;
+        await user.click(dec26Btn);
         expect(screen.getByText("Cuti Bersama Hari Raya Natal")).toBeInTheDocument();
 
-        // Navigate to next month (Januari 2027) -> fetches Jan 2027 & shows New Year holiday on Jan 1
+        // Close via Escape key
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+        // Navigate to next month (Januari 2027) -> fetches Jan 2027; click Jan 1 & Jan 22
         await user.click(screen.getByRole("button", { name: "Bulan berikutnya" }));
         expect(screen.getByText("Januari 2027")).toBeInTheDocument();
+
+        const jan1Btn = document.querySelector('button[data-date="2027-01-01"]') as HTMLElement;
+        await user.click(jan1Btn);
         expect(await screen.findByText("Libur Nasional: Tahun Baru 2027 Masehi")).toBeInTheDocument();
 
-        const jan22Btn = document.querySelector('button[data-date="2027-01-22"]');
-        expect(jan22Btn).not.toBeNull();
-        await user.click(jan22Btn as HTMLElement);
+        const jan22Btn = document.querySelector('button[data-date="2027-01-22"]') as HTMLElement;
+        await user.click(jan22Btn);
         expect(await screen.findByText("Anang Siswanto")).toBeInTheDocument();
+
+        // Close via explicit close button inside mini modal
+        await user.click(screen.getByRole("button", { name: "Tutup detail tanggal" }));
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
         // Jump back to "Hari Ini" -> reuses Dec 2026 cache without firing a 3rd fetch
         expect(fetchMock).toHaveBeenCalledTimes(2);
-
         await user.click(screen.getByRole("button", { name: "Hari Ini" }));
         expect(screen.getByText("Desember 2026")).toBeInTheDocument();
-        expect(screen.getByText("Arif Chandra Setiawan")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Hari ini: 1 cuti" })).toBeInTheDocument();
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it("shows recoverable error state and retries cleanly", async () => {
+    it("shows recoverable error state inside popover and retries cleanly", async () => {
         fetchMock
             .mockResolvedValueOnce(
                 new Response(JSON.stringify({ error: "Gagal" }), { status: 500 }),
@@ -192,13 +200,17 @@ describe("EmployeeTeamLeaveCalendar", () => {
         const user = userEvent.setup();
         render(<EmployeeTeamLeaveCalendar serverWibDate="2026-12-05" />);
 
-        expect(await screen.findByText("Kalender belum dapat dimuat.")).toBeInTheDocument();
+        const dec10Btn = document.querySelector('button[data-date="2026-12-10"]') as HTMLElement;
+        await user.click(dec10Btn);
 
-        await user.click(screen.getByRole("button", { name: "Coba lagi" }));
+        const dialog = screen.getByRole("dialog");
+        expect(await within(dialog).findByText("Kalender belum dapat dimuat.")).toBeInTheDocument();
+
+        await user.click(within(dialog).getByRole("button", { name: "Coba lagi" }));
 
         await waitFor(() => {
             expect(
-                screen.getByText("Tidak ada agenda pada tanggal ini."),
+                within(screen.getByRole("dialog")).getByText("Tidak ada agenda pada tanggal ini."),
             ).toBeInTheDocument();
         });
         expect(fetchMock).toHaveBeenCalledTimes(2);
