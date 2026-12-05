@@ -5,11 +5,6 @@ import { CalendarDays, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { useGlobalHolidays } from "@/hooks/useGlobalHolidays";
 import { INDONESIAN_MONTHS } from "@/lib/birthdayUtils";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
-import {
-    getLeaveTypeCalendarStyle,
-    LEAVE_TYPE_CALENDAR_STYLES,
-    LEAVE_TYPES,
-} from "@/lib/constants/leaveLabels";
 import type { IndonesianHoliday } from "@/lib/services/holidayService";
 import type { TeamLeaveCalendarItem } from "@/lib/services/leaveCalendarService";
 import {
@@ -98,29 +93,6 @@ function formatHolidayDisplayText(holiday: IndonesianHoliday): string {
     return `Libur Nasional: ${holiday.name}`;
 }
 
-/**
- * Pilih maksimal 3 warna titik untuk sel tanggal agar tetap rapi di layar
- * ponsel: prioritaskan jenis cuti yang berbeda terlebih dahulu supaya tidak
- * ada jenis cuti yang tertutup ketika beberapa orang cuti di hari yang sama.
- */
-function pickCellDotTypes(leaves: readonly TeamLeaveCalendarItem[]): string[] {
-    if (leaves.length === 0) return [];
-    const seen = new Set<string>();
-    const uniqueTypes: string[] = [];
-    const overflowTypes: string[] = [];
-
-    for (const leave of leaves) {
-        if (!seen.has(leave.type)) {
-            seen.add(leave.type);
-            uniqueTypes.push(leave.type);
-        } else {
-            overflowTypes.push(leave.type);
-        }
-    }
-
-    return [...uniqueTypes, ...overflowTypes].slice(0, MAX_CELL_DOTS);
-}
-
 export interface EmployeeTeamLeaveCalendarProps {
     /** Tanggal WIB dari konteks server (`/api/attendance/context`) bila tersedia. */
     serverWibDate?: string | null;
@@ -167,7 +139,7 @@ export default function EmployeeTeamLeaveCalendar({
     // Reuse cache tahunan kalender libur nasional & cuti bersama global (1 request / tahun).
     const { holidaysByDate } = useGlobalHolidays(viewYear);
 
-    // Ambil data cuti tim yang sudah disetujui untuk bulan aktif.
+    // Ambil data cuti disetujui untuk bulan aktif.
     useEffect(() => {
         const key = getMonthKey(viewYear, viewMonth);
         const cached = reloadToken === 0 ? getCachedMonthItems(key) : null;
@@ -195,7 +167,7 @@ export default function EmployeeTeamLeaveCalendar({
                 });
                 if (!response.ok) {
                     throw new Error(
-                        await getResponseErrorMessage(response, "Jadwal cuti belum dapat dimuat."),
+                        await getResponseErrorMessage(response, "Kalender belum dapat dimuat."),
                     );
                 }
                 const payload: unknown = await response.json();
@@ -233,13 +205,13 @@ export default function EmployeeTeamLeaveCalendar({
                 if (controller.signal.aborted) return;
                 reportClientError(
                     "EmployeeTeamLeaveCalendar",
-                    "Gagal memuat kalender cuti tim",
+                    "Gagal memuat kalender beranda karyawan",
                     err,
                     { year: viewYear, month: viewMonth },
                 );
                 setMonthItems([]);
                 setLeaveError(
-                    err instanceof Error ? err.message : "Jadwal cuti belum dapat dimuat.",
+                    err instanceof Error ? err.message : "Kalender belum dapat dimuat.",
                 );
                 setIsLoadingLeaves(false);
             }
@@ -352,14 +324,14 @@ export default function EmployeeTeamLeaveCalendar({
 
     return (
         <section
-            aria-label="Kalender Cuti"
+            aria-label="Kalender"
             className="emp-surface overflow-hidden"
         >
             {/* Header kalender & navigasi bulan */}
             <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2.5">
                 <h2 className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest flex items-center gap-1.5 shrink-0">
                     <CalendarDays className="w-3.5 h-3.5 text-[var(--primary)]" />
-                    Kalender Cuti
+                    Kalender
                 </h2>
 
                 <div className="flex items-center gap-1 min-w-0">
@@ -426,14 +398,14 @@ export default function EmployeeTeamLeaveCalendar({
                     const dayLeaves = leavesByDate.get(dateKey) ?? [];
                     const dayHolidays = holidaysByDate.get(dateKey) ?? [];
                     const hasHoliday = dayHolidays.length > 0;
-                    const dotTypes = pickCellDotTypes(dayLeaves);
+                    const dotCount = Math.min(dayLeaves.length, MAX_CELL_DOTS);
 
                     const ariaParts = [`${day} ${monthName} ${viewYear}`];
                     if (hasHoliday) {
                         ariaParts.push(dayHolidays.map((h) => h.name).join(", "));
                     }
                     if (dayLeaves.length > 0) {
-                        ariaParts.push(`${dayLeaves.length} karyawan cuti`);
+                        ariaParts.push(`${dayLeaves.length} orang cuti`);
                     }
 
                     let cellClass = "text-[var(--text-primary)] hover:bg-[var(--secondary)]";
@@ -467,15 +439,17 @@ export default function EmployeeTeamLeaveCalendar({
                                 className="h-2 mt-1 flex items-center justify-center gap-0.5"
                                 aria-hidden="true"
                             >
-                                {dotTypes.length > 0 ? (
-                                    dotTypes.map((type, dotIdx) => (
+                                {dotCount > 0 ? (
+                                    Array.from({ length: dotCount }).map((_, dotIdx) => (
                                         <span
                                             key={`${dateKey}-dot-${dotIdx}`}
                                             className={`w-1.5 h-1.5 rounded-full ${
                                                 isSelected ? "ring-1 ring-white/80" : ""
                                             }`}
                                             style={{
-                                                backgroundColor: getLeaveTypeCalendarStyle(type).dotVar,
+                                                backgroundColor: isSelected
+                                                    ? "rgba(255, 255, 255, 0.92)"
+                                                    : "var(--info)",
                                             }}
                                         />
                                     ))
@@ -503,7 +477,7 @@ export default function EmployeeTeamLeaveCalendar({
                     </p>
                     {isLoadingLeaves ? (
                         <Loader2
-                            aria-label="Memuat jadwal cuti"
+                            aria-label="Memuat kalender"
                             className="w-3.5 h-3.5 animate-spin text-[var(--primary)] shrink-0"
                         />
                     ) : selectedLeaves.length > 0 ? (
@@ -553,58 +527,47 @@ export default function EmployeeTeamLeaveCalendar({
                     </div>
                 ) : selectedLeaves.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
-                        {selectedLeaves.map((item) => {
-                            const style = getLeaveTypeCalendarStyle(item.type);
-                            return (
+                        {selectedLeaves.map((item) => (
+                            <span
+                                key={item.id}
+                                title={`${item.name} (CUTI)`}
+                                className="inline-flex items-center gap-1.5 max-w-full rounded-full px-2.5 py-1 text-[11px] font-semibold leading-tight"
+                                style={{
+                                    backgroundColor: "var(--info-bg)",
+                                    color: "var(--info)",
+                                    border: "1px solid var(--info-border)",
+                                }}
+                            >
                                 <span
-                                    key={item.id}
-                                    title={`${item.name} (${style.label})`}
-                                    className="inline-flex items-center gap-1.5 max-w-full rounded-full px-2.5 py-1 text-[11px] font-semibold leading-tight"
-                                    style={{
-                                        backgroundColor: style.bgVar,
-                                        color: style.textVar,
-                                        border: `1px solid ${style.borderVar}`,
-                                    }}
-                                >
-                                    <span
-                                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                                        style={{ backgroundColor: style.dotVar }}
-                                        aria-hidden="true"
-                                    />
-                                    <span className="truncate">{item.name}</span>
-                                    <span className="text-[10px] font-medium opacity-75 shrink-0">
-                                        {style.shortLabel}
-                                    </span>
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: "var(--info)" }}
+                                    aria-hidden="true"
+                                />
+                                <span className="truncate">{item.name}</span>
+                                <span className="text-[10px] font-bold opacity-80 shrink-0">
+                                    (CUTI)
                                 </span>
-                            );
-                        })}
+                            </span>
+                        ))}
                     </div>
                 ) : !isLoadingLeaves && selectedHolidays.length === 0 ? (
                     <p className="text-[11px] text-[var(--text-muted)]">
-                        Tidak ada karyawan yang cuti pada tanggal ini.
+                        Tidak ada agenda pada tanggal ini.
                     </p>
                 ) : null}
             </div>
 
             {/* Legenda ringkas */}
-            <div className="border-t border-[var(--border)] px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                {LEAVE_TYPES.map((type) => {
-                    const style = LEAVE_TYPE_CALENDAR_STYLES[type];
-                    return (
-                        <span
-                            key={type}
-                            className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]"
-                        >
-                            <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: style.dotVar }}
-                                aria-hidden="true"
-                            />
-                            {style.shortLabel}
-                        </span>
-                    );
-                })}
-                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]">
+            <div className="border-t border-[var(--border)] px-4 py-2 flex items-center gap-4">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]">
+                    <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: "var(--info)" }}
+                        aria-hidden="true"
+                    />
+                    Cuti
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]">
                     <span
                         className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: "var(--destructive-text)" }}

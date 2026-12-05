@@ -333,7 +333,7 @@ export default function EmployeeHomePage() {
                 </div>
             </button>
 
-            {/* ─── Kalender Cuti Tim ───────────────────────────── */}
+            {/* ─── Kalender ────────────────────────────────────── */}
             <EmployeeTeamLeaveCalendar serverWibDate={serverContext.displayWibDate} />
 
             {/* ─── Informasi / Pengumuman ──────────────────────── */}

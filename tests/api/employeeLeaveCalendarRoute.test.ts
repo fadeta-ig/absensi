@@ -74,7 +74,7 @@ describe("GET /api/employee/leave-calendar", () => {
         expect(mockFindMany).not.toHaveBeenCalled();
     });
 
-    it("returns only approved leaves with stripped academic titles and zero reason/PII fields", async () => {
+    it("returns only approved leaves with stripped academic titles and strictly zero type/reason/PII fields", async () => {
         vi.mocked(requireAuth).mockResolvedValue({
             userId: "u-1",
             employeeId: "EMP001",
@@ -84,7 +84,6 @@ describe("GET /api/employee/leave-calendar", () => {
         mockFindMany.mockResolvedValue([
             {
                 id: "lv-1",
-                type: "annual",
                 startDate: new Date("2026-12-24T00:00:00.000Z"),
                 endDate: new Date("2026-12-24T00:00:00.000Z"),
                 employee: {
@@ -93,7 +92,6 @@ describe("GET /api/employee/leave-calendar", () => {
             },
             {
                 id: "lv-2",
-                type: "sick",
                 startDate: new Date("2026-12-05T00:00:00.000Z"),
                 endDate: new Date("2026-12-06T00:00:00.000Z"),
                 employee: {
@@ -103,7 +101,6 @@ describe("GET /api/employee/leave-calendar", () => {
             {
                 // Out-of-month edge row caught by 1-day DB buffer should be filtered out
                 id: "lv-outside",
-                type: "personal",
                 startDate: new Date("2026-11-30T00:00:00.000Z"),
                 endDate: new Date("2026-11-30T00:00:00.000Z"),
                 employee: {
@@ -119,13 +116,12 @@ describe("GET /api/employee/leave-calendar", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("cache-control")).toBe("private, no-store");
 
-        // Verify query only asks for approved leaves and minimal non-sensitive fields
+        // Verify query only asks for approved leaves and minimal privacy-safe fields
         expect(mockFindMany).toHaveBeenCalledTimes(1);
         const queryArg = mockFindMany.mock.calls[0][0];
         expect(queryArg.where.status).toBe("approved");
         expect(queryArg.select).toEqual({
             id: true,
-            type: true,
             startDate: true,
             endDate: true,
             employee: {
@@ -134,6 +130,7 @@ describe("GET /api/employee/leave-calendar", () => {
                 },
             },
         });
+        expect(queryArg.select).not.toHaveProperty("type");
         expect(queryArg.select).not.toHaveProperty("reason");
         expect(queryArg.select).not.toHaveProperty("attachment");
         expect(queryArg.select).not.toHaveProperty("employeeId");
@@ -146,21 +143,19 @@ describe("GET /api/employee/leave-calendar", () => {
             {
                 id: "lv-2",
                 name: "Daffa Fakhuddin Arrozy",
-                type: "sick",
                 startDate: "2026-12-05",
                 endDate: "2026-12-06",
             },
             {
                 id: "lv-1",
                 name: "Anang Siswanto",
-                type: "annual",
                 startDate: "2026-12-24",
                 endDate: "2026-12-24",
             },
         ]);
 
         for (const item of json.items) {
-            expect(Object.keys(item).sort()).toEqual(["endDate", "id", "name", "startDate", "type"]);
+            expect(Object.keys(item).sort()).toEqual(["endDate", "id", "name", "startDate"]);
         }
     });
 });

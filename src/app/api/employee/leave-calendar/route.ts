@@ -17,9 +17,9 @@ import { toWIBDateString } from "@/lib/timezone";
 /**
  * GET /api/employee/leave-calendar?year=YYYY&month=MM
  *
- * Kalender cuti tim lintas karyawan (hanya yang berstatus `approved`) untuk
- * beranda portal karyawan. Tidak mengembalikan alasan, lampiran, jabatan, atau
- * data pengajuan yang masih pending/ditolak.
+ * Data cuti disetujui (`approved`) untuk kalender beranda portal karyawan.
+ * Demi privasi, tidak mengembalikan jenis cuti, alasan, lampiran, jabatan,
+ * maupun pengajuan yang masih pending/ditolak.
  */
 export async function GET(request: NextRequest) {
     const session = await requireAuth();
