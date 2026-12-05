@@ -19,6 +19,7 @@ import {
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import AllMenusSheet from "./components/AllMenusSheet";
+import EmployeeTeamLeaveCalendar from "@/components/employee/EmployeeTeamLeaveCalendar";
 import { useAttendanceServerContext } from "@/hooks/useAttendanceServerContext";
 
 interface NewsItem { id: string; title: string; audience?: "ALL" | "SELECTED"; }
@@ -331,6 +332,9 @@ export default function EmployeeHomePage() {
                     <ChevronDown className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--primary)] transition-colors" />
                 </div>
             </button>
+
+            {/* ─── Kalender Cuti Tim ───────────────────────────── */}
+            <EmployeeTeamLeaveCalendar serverWibDate={serverContext.displayWibDate} />
 
             {/* ─── Informasi / Pengumuman ──────────────────────── */}
             <div className="emp-surface overflow-hidden">

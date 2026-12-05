@@ -184,3 +184,74 @@ export function buildLeaveStepperSteps(leave: LeaveWorkflowSummaryInput): LeaveW
         },
     ];
 }
+
+export interface LeaveTypeCalendarStyle {
+    dotVar: string;
+    textVar: string;
+    bgVar: string;
+    borderVar: string;
+    label: string;
+    shortLabel: string;
+}
+
+/**
+ * Palet warna jenis cuti/izin yang mengikuti token tema WITS (terang & gelap).
+ * Warna Izin Sakit memakai `--category-6` (rose) agar tetap kontras terhadap
+ * Tanggal Merah / Libur Nasional (`--destructive-text`).
+ */
+export const LEAVE_TYPE_CALENDAR_STYLES: Record<LeaveType, LeaveTypeCalendarStyle> = {
+    annual: {
+        dotVar: "var(--info)",
+        textVar: "var(--info)",
+        bgVar: "var(--info-bg)",
+        borderVar: "var(--info-border)",
+        label: LEAVE_TYPE_LABELS.annual,
+        shortLabel: LEAVE_TYPE_SHORT_LABELS.annual,
+    },
+    sick: {
+        dotVar: "var(--category-6)",
+        textVar: "var(--category-6)",
+        bgVar: "var(--category-6-bg)",
+        borderVar: "color-mix(in srgb, var(--category-6) 30%, transparent)",
+        label: LEAVE_TYPE_LABELS.sick,
+        shortLabel: LEAVE_TYPE_SHORT_LABELS.sick,
+    },
+    personal: {
+        dotVar: "var(--warning)",
+        textVar: "var(--warning)",
+        bgVar: "var(--warning-bg)",
+        borderVar: "var(--warning-border)",
+        label: LEAVE_TYPE_LABELS.personal,
+        shortLabel: LEAVE_TYPE_SHORT_LABELS.personal,
+    },
+    maternity: {
+        dotVar: "var(--category-5)",
+        textVar: "var(--category-5)",
+        bgVar: "var(--category-5-bg)",
+        borderVar: "color-mix(in srgb, var(--category-5) 30%, transparent)",
+        label: LEAVE_TYPE_LABELS.maternity,
+        shortLabel: LEAVE_TYPE_SHORT_LABELS.maternity,
+    },
+    paternity: {
+        dotVar: "var(--success)",
+        textVar: "var(--success)",
+        bgVar: "var(--success-bg)",
+        borderVar: "var(--success-border)",
+        label: LEAVE_TYPE_LABELS.paternity,
+        shortLabel: LEAVE_TYPE_SHORT_LABELS.paternity,
+    },
+};
+
+export function getLeaveTypeCalendarStyle(type: string): LeaveTypeCalendarStyle {
+    if (type in LEAVE_TYPE_CALENDAR_STYLES) {
+        return LEAVE_TYPE_CALENDAR_STYLES[type as LeaveType];
+    }
+    return {
+        dotVar: "var(--neutral)",
+        textVar: "var(--neutral)",
+        bgVar: "var(--neutral-bg)",
+        borderVar: "var(--neutral-border)",
+        label: "Cuti",
+        shortLabel: "Cuti",
+    };
+}
