@@ -22,8 +22,11 @@ import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import ListSkeleton from "@/components/ui/ListSkeleton";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge, { type StatusTone } from "@/components/ui/StatusBadge";
+import { StepperTimeline } from "@/components/ui/StepperTimeline";
+import { NoticeBox } from "@/components/ui/NoticeBox";
 import DraftNotice from "@/components/ui/DraftNotice";
 import { formatDisplayDate, formatIndonesianDate } from "@/lib/utils";
+import { stripGelar } from "@/lib/utils/formatters";
 import {
     getFriendlyClientErrorMessage,
     getResponseErrorMessage,
@@ -40,13 +43,23 @@ import {
 import { useGlobalHolidays } from "@/hooks/useGlobalHolidays";
 import { useEmployeeDraft } from "@/hooks/useEmployeeDraft";
 import { formatReattachHint, isPlainObject } from "@/lib/formPersistence";
-import { LEAVE_TYPE_OPTIONS } from "@/lib/constants/leaveLabels";
+import {
+    LEAVE_TYPE_OPTIONS,
+    buildLeaveStepperSteps,
+    getLeaveApprovalStatusLabel,
+} from "@/lib/constants/leaveLabels";
+
+interface DirectManagerInfo {
+    employeeId: string;
+    name: string;
+}
 
 interface LeaveRequest {
     id: string;
     type: string;
     startDate: string;
     endDate: string;
+    workingDays?: number | null;
     reason: string;
     status: string;
     attachment?: string | null;
@@ -54,6 +67,13 @@ interface LeaveRequest {
     attachmentMime?: string | null;
     attachmentSize?: number | null;
     createdAt: string;
+    assignedManagerId?: string | null;
+    assignedManager?: { employeeId: string; name: string } | null;
+    decidedByNameSnapshot?: string | null;
+    decidedAt?: string | null;
+    decisionNote?: string | null;
+    hrAcknowledgedAt?: string | null;
+    hrAcknowledgedByName?: string | null;
     employee?: {
         totalLeave: number;
         usedLeave: number;
@@ -201,6 +221,8 @@ export default function LeavePage() {
 
     const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
     const [balance, setBalance] = useState<LeaveBalance | null>(null);
+    const [directManager, setDirectManager] = useState<DirectManagerInfo | null>(null);
+    const [directManagerKnown, setDirectManagerKnown] = useState(false);
     const [maxAttachmentMb, setMaxAttachmentMb] = useState<number>(2);
     const [showForm, setShowForm] = useState(false);
     const [form, setForm] = useState({
@@ -297,6 +319,14 @@ export default function LeavePage() {
                 }
                 if (typeof data.maxAttachmentMb === "number" && Number.isFinite(data.maxAttachmentMb) && data.maxAttachmentMb > 0) {
                     setMaxAttachmentMb(data.maxAttachmentMb);
+                }
+                if ("directManager" in data) {
+                    setDirectManager(
+                        data.directManager && typeof data.directManager.name === "string"
+                            ? (data.directManager as DirectManagerInfo)
+                            : null
+                    );
+                    setDirectManagerKnown(true);
                 }
             } else if (Array.isArray(data)) {
                 const leaveList = data as LeaveRequest[];
@@ -953,7 +983,7 @@ export default function LeavePage() {
                     <p className="text-xs text-[var(--text-muted)] mt-1">Terpakai</p>
                     {!initialLoading && pendingAnnualDays > 0 && (
                         <p className="text-[11px] font-medium text-[var(--warning)] mt-0.5">
-                            +{pendingAnnualDays} menunggu HR
+                            +{pendingAnnualDays} menunggu
                         </p>
                     )}
                 </div>
@@ -964,6 +994,15 @@ export default function LeavePage() {
                     <p className="text-xs text-[var(--text-muted)] mt-1">Sisa Tersedia</p>
                 </div>
             </div>
+
+            {/* Informasi Alur Peninjau */}
+            {!initialLoading && directManagerKnown && (
+                <NoticeBox kind="info">
+                    {directManager
+                        ? `Pengajuan cuti Anda akan ditinjau oleh ${stripGelar(directManager.name)} sebagai atasan langsung, lalu diteruskan ke HR untuk diketahui.`
+                        : "Atasan langsung belum diatur, sehingga pengajuan cuti Anda ditinjau langsung oleh Admin HR."}
+                </NoticeBox>
+            )}
 
             {/* Peringatan Kuota Ringkas */}
             {!initialLoading && availableAnnualLeave <= 0 ? (
@@ -977,7 +1016,7 @@ export default function LeavePage() {
                 >
                     {remainingLeave <= 0
                         ? "Anda tetap dapat mengajukan Izin Sakit, Izin Pribadi, Cuti Melahirkan, atau Cuti Ayah."
-                        : `${remainingLeave} hari sedang diproses HR. Jenis izin dan cuti lainnya tetap dapat diajukan.`}
+                        : `${remainingLeave} hari sedang menunggu persetujuan. Jenis izin dan cuti lainnya tetap dapat diajukan.`}
                 </FeedbackMessage>
             ) : !initialLoading && availableAnnualLeave <= 2 ? (
                 <FeedbackMessage
@@ -1481,8 +1520,18 @@ export default function LeavePage() {
                         {paginatedLeaves.map((l) => {
                             const info = getStatusInfo(l.status);
                             const StatusIcon = info.icon;
+                            const statusBadgeLabel = getLeaveApprovalStatusLabel(l);
                             const hasAttachment = Boolean(l.attachmentUrl || l.attachment);
-                            const days = calendarDaysInclusive(l.startDate, l.endDate);
+                            const days =
+                                typeof l.workingDays === "number" && l.workingDays >= 0
+                                    ? l.workingDays
+                                    : calendarDaysInclusive(l.startDate, l.endDate);
+                            const reviewerName = l.assignedManager?.name
+                                ? stripGelar(l.assignedManager.name)
+                                : null;
+                            const deciderName = l.decidedByNameSnapshot
+                                ? stripGelar(l.decidedByNameSnapshot)
+                                : null;
                             return (
                                 <div key={l.id} className="emp-surface p-4 space-y-2.5">
                                     <div className="flex items-center justify-between gap-2">
@@ -1501,7 +1550,7 @@ export default function LeavePage() {
                                             )}
                                         </div>
                                         <StatusBadge tone={info.tone} icon={StatusIcon}>
-                                            {info.label}
+                                            {statusBadgeLabel}
                                         </StatusBadge>
                                     </div>
 
@@ -1520,9 +1569,29 @@ export default function LeavePage() {
                                         {l.reason}
                                     </p>
 
-                                    <p className="text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border)]/50">
-                                        Diajukan {formatDisplayDate(l.createdAt)}
-                                    </p>
+                                    {l.decisionNote && (
+                                        <div className="rounded-lg border border-[var(--border)] bg-[var(--secondary)]/50 px-3 py-2 text-xs text-[var(--text-secondary)]">
+                                            <span className="font-semibold text-[var(--text-primary)]">Catatan peninjau: </span>
+                                            {l.decisionNote}
+                                        </div>
+                                    )}
+
+                                    <StepperTimeline steps={buildLeaveStepperSteps(l)} />
+
+                                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--text-muted)]">
+                                        <span>Diajukan {formatDisplayDate(l.createdAt)}</span>
+                                        <span>
+                                            {l.status === "pending"
+                                                ? reviewerName
+                                                    ? `Peninjau: ${reviewerName}`
+                                                    : "Peninjau: Admin HR"
+                                                : deciderName
+                                                    ? `Diputuskan oleh ${deciderName}`
+                                                    : l.assignedManagerId
+                                                        ? "Diputuskan atasan langsung"
+                                                        : "Diputuskan Admin HR"}
+                                        </span>
+                                    </div>
                                 </div>
                             );
                         })}

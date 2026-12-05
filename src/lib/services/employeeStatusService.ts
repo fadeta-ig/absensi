@@ -3,6 +3,7 @@ import { toWIBDateString } from "@/lib/timezone";
 import { PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
 import type { AuditActor } from "@/lib/services/auditService";
 import { revokeCleaningAssignments } from "@/lib/services/cleaningService";
+import { reassignPendingLeavesFromManager } from "@/lib/services/leaveRoutingService";
 import logger from "@/lib/logger";
 import type { Prisma } from "@prisma/client";
 
@@ -256,6 +257,8 @@ export async function changeEmployeeStatus(
                     data: { managerId: input.reassignManagerId ?? null },
                 });
             }
+            // Alihkan juga seluruh cuti pending yang sedang menunggu persetujuan atasan yang dinonaktifkan.
+            await reassignPendingLeavesFromManager(tx, employee.employeeId, input.reassignManagerId ?? null);
         }
 
         if (employee.userAccount) {

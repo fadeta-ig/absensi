@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
+import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody } from "@/lib/middleware/apiGuard";
 import {
     getLeaveRequests,
     getEmployeeLeaveBalance,
@@ -7,8 +7,10 @@ import {
     createLeaveRequestsBatch,
     updateLeaveRequest,
     updateLeaveRequestsBulk,
+    acknowledgeLeaveRequestsByHr,
     deleteLeaveRequest,
     resolveLeaveAttachmentLimitBytes,
+    type LeaveDecisionAuthContext,
 } from "@/lib/services/leaveService";
 import { leaveDeleteSchema, leaveRequestSchema, leaveUpdateSchema } from "@/lib/validations/validationSchemas";
 import { prisma } from "@/lib/prisma";
@@ -16,29 +18,9 @@ import { actorFromSession, logAction } from "@/lib/services/auditService";
 import logger from "@/lib/logger";
 import { validateLeaveDateRange } from "@/lib/services/leaveDateRange";
 import { canManageHr } from "@/lib/permissions";
-
-const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
-
-const KNOWN_LEAVE_ERROR_NAMES = new Set([
-    "LeaveAttachmentError",
-    "LeaveQuotaError",
-    "LeaveValidationError",
-    "LeaveConflictError",
-    "LeaveDateRangeError",
-    "ShiftAssignmentError",
-]);
-
-function mapLeaveRouteError(scope: string, err: unknown): NextResponse {
-    if (err instanceof Error && KNOWN_LEAVE_ERROR_NAMES.has(err.name)) {
-        const status = "statusCode" in err && typeof err.statusCode === "number" ? err.statusCode : 400;
-        const code = "code" in err && typeof err.code === "string" ? err.code : undefined;
-        return NextResponse.json(code ? { error: err.message, code } : { error: err.message }, { status });
-    }
-    if (err instanceof Error && err.message.includes("Sisa cuti")) {
-        return NextResponse.json({ error: err.message, code: "INSUFFICIENT_LEAVE_QUOTA" }, { status: 400 });
-    }
-    return serverErrorResponse(scope, err);
-}
+import { resolveActiveAssignedManager } from "@/lib/services/leaveRoutingService";
+import { notifyLeaveDecided, notifyLeaveSubmitted } from "@/lib/services/leaveNotify";
+import { formatLeavePeriodShort, LEAVE_NO_STORE_HEADERS, mapLeaveRouteError } from "@/lib/services/leaveRouteHelpers";
 
 export async function GET(request: NextRequest) {
     const session = await requireAuth();
@@ -48,26 +30,30 @@ export async function GET(request: NextRequest) {
         const withBalance = request?.nextUrl?.searchParams.get("withBalance") === "1";
         if (withBalance) {
             if (!session.employeeId) return forbiddenResponse();
-            const [leaves, limitBytes] = await Promise.all([
+            const [leaves, limitBytes, directManager] = await Promise.all([
                 getLeaveRequests(session.employeeId),
                 typeof resolveLeaveAttachmentLimitBytes === "function"
                     ? resolveLeaveAttachmentLimitBytes()
                     : Promise.resolve(2 * 1024 * 1024),
+                resolveActiveAssignedManager(prisma, session.employeeId).catch(() => null),
             ]);
             // Pakai ulang leaveBalance yang sudah dihitung getLeaveRequests bila tersedia (bebas hitung ulang).
             const balance = leaves[0]?.leaveBalance ?? await getEmployeeLeaveBalance(session.employeeId, leaves);
             const maxAttachmentMb = Number((limitBytes / (1024 * 1024)).toFixed(1));
-            return NextResponse.json({ leaves, balance, maxAttachmentMb }, { headers: NO_STORE_HEADERS });
+            return NextResponse.json(
+                { leaves, balance, maxAttachmentMb, directManager },
+                { headers: LEAVE_NO_STORE_HEADERS },
+            );
         }
 
         if (canManageHr(session) || session.role === "hr") {
             const leaves = await getLeaveRequests();
-            return NextResponse.json(leaves, { headers: NO_STORE_HEADERS });
+            return NextResponse.json(leaves, { headers: LEAVE_NO_STORE_HEADERS });
         }
         if (!session.employeeId) return forbiddenResponse();
 
         const leaves = await getLeaveRequests(session.employeeId);
-        return NextResponse.json(leaves, { headers: NO_STORE_HEADERS });
+        return NextResponse.json(leaves, { headers: LEAVE_NO_STORE_HEADERS });
     } catch (err) {
         return mapLeaveRouteError("LeaveGET", err);
     }
@@ -120,6 +106,19 @@ export async function POST(request: NextRequest) {
                     ).catch((e) => logger.error("Gagal mencatat audit log", { error: e }))
                 )
             );
+
+            if (createdLeaves.length > 0) {
+                const first = createdLeaves[0];
+                const last = createdLeaves[createdLeaves.length - 1];
+                void notifyLeaveSubmitted({
+                    leaveId: first.id,
+                    employeeName: session.name ?? session.username,
+                    type: body.type,
+                    periodLabel: formatLeavePeriodShort(first.startDate, last.endDate),
+                    assignedManagerId: first.assignedManagerId ?? null,
+                    batchCount: createdLeaves.length,
+                }).catch(() => undefined);
+            }
 
             return NextResponse.json({ created: createdLeaves, count: createdLeaves.length }, { status: 201 });
         }
@@ -177,8 +176,16 @@ export async function POST(request: NextRequest) {
             "LEAVE_REQUEST",
             actorFromSession(session),
             leave.id,
-            { type: body.type, startDate, endDate }
+            { type: body.type, startDate, endDate, assignedManagerId: leave.assignedManagerId ?? null }
         ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+
+        void notifyLeaveSubmitted({
+            leaveId: leave.id,
+            employeeName: session.name ?? session.username,
+            type: body.type,
+            periodLabel: formatLeavePeriodShort(startDate, endDate),
+            assignedManagerId: leave.assignedManagerId ?? null,
+        }).catch(() => undefined);
 
         return NextResponse.json(leave, { status: 201 });
     } catch (err) {
@@ -196,10 +203,52 @@ export async function PUT(request: NextRequest) {
         if ("error" in result) return result.error;
 
         const actor = actorFromSession(session);
+        const hrAuthContext: LeaveDecisionAuthContext = {
+            mode: "hr",
+            userId: session.userId,
+            displayName: session.name ?? session.username,
+        };
+
+        // Mode HR Mengetahui: tandai cuti yang sudah diputuskan atasan sebagai diketahui HR
+        if (result.data.action === "acknowledge") {
+            const targetIds = Array.isArray(result.data.ids) && result.data.ids.length > 0
+                ? result.data.ids
+                : result.data.id
+                    ? [result.data.id]
+                    : [];
+            const outcome = await acknowledgeLeaveRequestsByHr(targetIds, actor);
+
+            logger.info("HR acknowledged leave requests", {
+                acknowledgedBy: session.username,
+                acknowledgedCount: outcome.acknowledgedCount,
+            });
+
+            if (outcome.acknowledgedCount > 0 && outcome.ids.length > 0) {
+                await Promise.allSettled(
+                    outcome.ids.map((itemId) =>
+                        logAction(
+                            "ACKNOWLEDGE_LEAVE_HR",
+                            "LEAVE_REQUEST",
+                            actor,
+                            itemId,
+                            { acknowledgedBy: session.username },
+                        ).catch((e) => logger.error("Gagal mencatat audit log", { error: e })),
+                    ),
+                );
+            }
+
+            return NextResponse.json(outcome);
+        }
 
         if (Array.isArray(result.data.ids) && result.data.ids.length > 0) {
             const bulkStatus = result.data.status as "approved" | "rejected";
-            const outcome = await updateLeaveRequestsBulk(result.data.ids, bulkStatus, actor);
+            const outcome = await updateLeaveRequestsBulk(
+                result.data.ids,
+                bulkStatus,
+                actor,
+                hrAuthContext,
+                result.data.decisionNote ?? undefined,
+            );
 
             logger.info("Leave requests bulk updated", {
                 updatedBy: session.username,
@@ -215,17 +264,36 @@ export async function PUT(request: NextRequest) {
                         "LEAVE_REQUEST",
                         actor,
                         itemId,
-                        { status: bulkStatus, bulk: true }
+                        { status: bulkStatus, bulk: true, decisionNote: result.data.decisionNote ?? null }
                     ).catch((e) => logger.error("Gagal mencatat audit log", { error: e }))
                 )
             );
 
+            if (outcome.updated.length > 0) {
+                await Promise.allSettled(
+                    outcome.updated.map((item) =>
+                        notifyLeaveDecided({
+                            leaveId: item.id,
+                            employeeId: item.employeeId,
+                            employeeName: item.employeeId,
+                            type: item.type,
+                            periodLabel: formatLeavePeriodShort(item.startDate, item.endDate),
+                            status: bulkStatus,
+                            decidedByName: session.name ?? "Admin HR",
+                            decisionNote: result.data.decisionNote ?? null,
+                            hadAssignedManager: false,
+                        }),
+                    ),
+                );
+            }
+
             return NextResponse.json(outcome);
         }
 
-        const { id, ...data } = result.data as { id: string } & Record<string, unknown>;
+        const { id, action: _omitAction, ...data } = result.data as { id: string; action?: string } & Record<string, unknown>;
+        void _omitAction;
 
-        const updated = await updateLeaveRequest(id, data, actor);
+        const updated = await updateLeaveRequest(id, data, actor, hrAuthContext);
         if (!updated) {
             return NextResponse.json({ error: "Permohonan cuti tidak ditemukan." }, { status: 404 });
         }
@@ -240,6 +308,20 @@ export async function PUT(request: NextRequest) {
             id,
             data
         ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+
+        if (data.status === "approved" || data.status === "rejected") {
+            void notifyLeaveDecided({
+                leaveId: updated.id,
+                employeeId: updated.employeeId,
+                employeeName: updated.employeeId,
+                type: updated.type,
+                periodLabel: formatLeavePeriodShort(updated.startDate, updated.endDate),
+                status: data.status,
+                decidedByName: session.name ?? "Admin HR",
+                decisionNote: typeof data.decisionNote === "string" ? data.decisionNote : null,
+                hadAssignedManager: false,
+            }).catch(() => undefined);
+        }
 
         return NextResponse.json(updated);
     } catch (err: unknown) {

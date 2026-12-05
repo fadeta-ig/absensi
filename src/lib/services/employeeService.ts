@@ -7,6 +7,7 @@ import type { AuditActor } from "@/lib/services/auditService";
 import { applyEmployeePrivateData, employeePrivateRelations } from "@/lib/services/employeePrivateService";
 import { normalizeEmployeeId } from "@/lib/security/pii";
 import { currentLeavePeriodYear, recordLeaveBalanceLedger } from "@/lib/services/leaveBalanceService";
+import { syncPendingLeaveAssignedManager } from "@/lib/services/leaveRoutingService";
 
 export const employeeRelations = {
     locations: { select: { id: true, name: true } },
@@ -250,6 +251,7 @@ export async function updateEmployee(
                 employmentEndDate: true,
                 departmentId: true,
                 divisionId: true,
+                managerId: true,
                 totalLeave: true,
                 usedLeave: true,
             },
@@ -277,15 +279,29 @@ export async function updateEmployee(
             if (!resolvedDivisionId || resolvedDivisionId !== department.divisionId) throw new Error("Departemen tidak berada pada divisi yang dipilih.");
         }
 
-        if (data.managerId !== undefined && data.managerId !== null) {
+        const normalizedManagerId = data.managerId === undefined ? undefined : (data.managerId || null);
+
+        if (normalizedManagerId !== undefined && normalizedManagerId !== null) {
             // Prevent self-assignment
-            if (data.managerId === existingEmployee.employeeId) {
+            if (normalizedManagerId === existingEmployee.employeeId) {
                 throw new Error("Karyawan tidak dapat menjadi atasan untuk dirinya sendiri.");
             }
 
+            // Pastikan atasan langsung yang dipilih benar-benar ada dan berstatus aktif
+            const directManagerRow = await prisma.employee.findUnique({
+                where: { employeeId: normalizedManagerId },
+                select: { employeeId: true, isActive: true, managerId: true },
+            });
+            if (!directManagerRow) {
+                throw new Error("Atasan langsung yang dipilih tidak ditemukan.");
+            }
+            if (!directManagerRow.isActive) {
+                throw new Error("Atasan langsung yang dipilih berstatus nonaktif. Pilih atasan aktif.");
+            }
+
             // DFS Cycle Detection
-            let currentManagerId: string | null = data.managerId;
-            const visited = new Set<string>();
+            let currentManagerId: string | null = directManagerRow.managerId;
+            const visited = new Set<string>([normalizedManagerId]);
 
             while (currentManagerId) {
                 if (visited.has(currentManagerId)) {
@@ -308,10 +324,11 @@ export async function updateEmployee(
         const row = await prisma.$transaction(async (tx) => {
             const beforeUpdate = (await tx.employee.findUnique({
                 where: { id },
-                select: { totalLeave: true, usedLeave: true },
+                select: { totalLeave: true, usedLeave: true, managerId: true },
             })) ?? {
                 totalLeave: existingEmployee.totalLeave,
                 usedLeave: existingEmployee.usedLeave,
+                managerId: existingEmployee.managerId,
             };
 
             const updated = await tx.employee.update({
@@ -328,7 +345,7 @@ export async function updateEmployee(
                 ...(data.departmentId !== undefined && { departmentId: data.departmentId }),
                 ...(resolvedDivisionId !== undefined && { divisionId: resolvedDivisionId }),
                 ...(data.positionId !== undefined && { positionId: data.positionId }),
-                ...(data.managerId !== undefined && { managerId: data.managerId || null }),
+                ...(normalizedManagerId !== undefined && { managerId: normalizedManagerId }),
                 ...(data.joinDate !== undefined && { joinDate: new Date(data.joinDate + "T00:00:00.000Z") }),
                 ...(data.employmentStartDate !== undefined && { employmentStartDate: data.employmentStartDate ? new Date(`${data.employmentStartDate}T00:00:00.000Z`) : null }),
                 ...(data.employmentEndDate !== undefined && { employmentEndDate: data.employmentEndDate ? new Date(`${data.employmentEndDate}T00:00:00.000Z`) : null }),
@@ -376,6 +393,10 @@ export async function updateEmployee(
                     actorUserId: actor.userId ?? null,
                     actorIdentifier: actor.identifier,
                 });
+            }
+
+            if (normalizedManagerId !== undefined && updated.managerId !== beforeUpdate.managerId) {
+                await syncPendingLeaveAssignedManager(tx, updated.employeeId, updated.managerId ?? null);
             }
 
             if (data.name !== undefined || data.email !== undefined) {

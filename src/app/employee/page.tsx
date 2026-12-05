@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { 
-    Clock, CalendarOff, Newspaper, ClipboardList, TrendingUp, 
+    Clock, CalendarOff, CalendarCheck2, Newspaper, ClipboardList, TrendingUp, 
     ChevronRight, LogIn, Receipt, Bell, LayoutDashboard, Loader2,
     Grid, ChevronDown, CalendarClock, ListChecks
 } from "lucide-react";
@@ -43,6 +43,10 @@ export default function EmployeeHomePage() {
     const [equipmentCaps, setEquipmentCaps] = useState<{ canExecute: boolean; canReview: boolean; canTopView: boolean; canApprove: boolean; canManageSettings: boolean } | null>(null);
     const [canMonitorMeeting, setCanMonitorMeeting] = useState<boolean | null>(null);
     const [canAccessAssetTasks, setCanAccessAssetTasks] = useState<boolean | null>(null);
+    const [leaveApprovalCaps, setLeaveApprovalCaps] = useState<{ hasAccess: boolean; pendingCount: number }>({
+        hasAccess: false,
+        pendingCount: 0,
+    });
     const [loadingData, setLoadingData] = useState(true);
     const [loadError, setLoadError] = useState("");
     const [isAllMenusOpen, setIsAllMenusOpen] = useState(false);
@@ -63,7 +67,7 @@ export default function EmployeeHomePage() {
             setLoadingData(true);
             setLoadError("");
             try {
-                const [userRes, newsRes, attendanceRes, capsRes, equipCapsRes, monitorCapsRes, greetingRes, assetTaskCapsRes] = await Promise.all([
+                const [userRes, newsRes, attendanceRes, capsRes, equipCapsRes, monitorCapsRes, greetingRes, assetTaskCapsRes, leaveApprovalCapsRes] = await Promise.all([
                     fetch("/api/auth/me"),
                     fetch("/api/news"),
                     fetch("/api/attendance"),
@@ -72,6 +76,7 @@ export default function EmployeeHomePage() {
                     fetch("/api/employee/meeting-capabilities").catch(() => null),
                     fetch("/api/employee/greeting", { cache: "no-store" }).catch(() => null),
                     fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store" }).catch(() => null),
+                    fetch("/api/employee/leave-approvals?countOnly=1", { cache: "no-store" }).catch(() => null),
                 ]);
 
                 if (!userRes.ok) throw new Error(await getResponseErrorMessage(userRes, "Gagal memuat data profil."));
@@ -136,6 +141,15 @@ export default function EmployeeHomePage() {
                     setCanAccessAssetTasks(assetTaskJson?.data?.hasAccess === true);
                 } catch {
                     setCanAccessAssetTasks(false);
+                }
+                try {
+                    const leaveAppJson = leaveApprovalCapsRes && leaveApprovalCapsRes.ok ? await leaveApprovalCapsRes.json() : null;
+                    setLeaveApprovalCaps({
+                        hasAccess: leaveAppJson?.hasAccess === true,
+                        pendingCount: typeof leaveAppJson?.pendingCount === "number" ? leaveAppJson.pendingCount : 0,
+                    });
+                } catch {
+                    setLeaveApprovalCaps({ hasAccess: false, pendingCount: 0 });
                 }
                 setNews(Array.isArray(newsData) ? newsData : []);
                 setAttendance(Array.isArray(attendanceData) ? attendanceData : []);
@@ -246,6 +260,31 @@ export default function EmployeeHomePage() {
                 )}
             </figure>
 
+            {/* ─── Banner Persetujuan Cuti Tim (untuk Atasan Langsung) ─── */}
+            {leaveApprovalCaps.pendingCount > 0 && (
+                <Link
+                    href="/employee/monitoring/cuti"
+                    className="block rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 transition-all hover:opacity-95 active:scale-[0.99]"
+                >
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                                <CalendarCheck2 className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-[var(--text-primary)] leading-snug">
+                                    {leaveApprovalCaps.pendingCount} pengajuan cuti tim menunggu persetujuan Anda
+                                </p>
+                                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                                    Tinjau sekarang agar jadwal tim dan catatan HR segera terbarui.
+                                </p>
+                            </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--warning)] shrink-0" />
+                    </div>
+                </Link>
+            )}
+
             {/* ─── Quick Actions ───────────────────────────────── */}
             <div className="grid grid-cols-4 gap-y-4 gap-x-2">
                 {[
@@ -347,7 +386,7 @@ export default function EmployeeHomePage() {
             <AllMenusSheet
                 isOpen={isAllMenusOpen}
                 onClose={() => setIsAllMenusOpen(false)}
-                hasSubordinates={Boolean(user?.hasSubordinates || (Array.isArray(user?.subordinates) && user.subordinates.length > 0))}
+                hasSubordinates={Boolean(user?.hasSubordinates)}
                 canReviewCleaning={cleaningCaps ? cleaningCaps.isReviewer : null}
                 canTopViewCleaning={cleaningCaps ? cleaningCaps.isTopViewer : null}
                 canUseEquipment={equipmentCaps ? equipmentCaps.canExecute || equipmentCaps.canReview || equipmentCaps.canTopView || equipmentCaps.canApprove : null}
@@ -359,6 +398,8 @@ export default function EmployeeHomePage() {
                 canMonitorMeeting={canMonitorMeeting}
                 canEditGreeting={canEditGreeting}
                 canAccessAssetTasks={canAccessAssetTasks}
+                canApproveLeave={leaveApprovalCaps.hasAccess}
+                pendingLeaveApprovalCount={leaveApprovalCaps.pendingCount}
             />
 
         </div>

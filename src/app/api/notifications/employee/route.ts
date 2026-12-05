@@ -38,8 +38,8 @@ export async function GET(request: Request) {
         sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
         // Fetch semua data secara paralel
-        const [leaves, overtimes, corrections, appointmentInvites, appointmentOwnCancelled, appointmentFollowedCancelled, appointmentDeclined] = await Promise.all([
-            // Pengajuan cuti yang baru diperbarui statusnya (bukan pending)
+        const [leaves, managerPendingLeaves, overtimes, corrections, appointmentInvites, appointmentOwnCancelled, appointmentFollowedCancelled, appointmentDeclined] = await Promise.all([
+            // Pengajuan cuti milik sendiri yang baru diperbarui statusnya (bukan pending)
             prisma.leaveRequest.findMany({
                 where: {
                     employeeId,
@@ -48,7 +48,33 @@ export async function GET(request: Request) {
                 },
                 orderBy: { updatedAt: "desc" },
                 take: 5,
-                select: { id: true, status: true, type: true, createdAt: true, updatedAt: true, startDate: true },
+                select: {
+                    id: true,
+                    status: true,
+                    type: true,
+                    createdAt: true,
+                    updatedAt: true,
+                    decidedAt: true,
+                    decidedByNameSnapshot: true,
+                    startDate: true,
+                },
+            }),
+            // Pengajuan cuti bawahan langsung yang menunggu persetujuan atasan ini
+            prisma.leaveRequest.findMany({
+                where: {
+                    assignedManagerId: employeeId,
+                    employeeId: { not: employeeId },
+                    status: "pending",
+                },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+                select: {
+                    id: true,
+                    type: true,
+                    startDate: true,
+                    createdAt: true,
+                    employee: { select: { id: true, name: true } },
+                },
             }),
             // Pengajuan lembur yang baru diperbarui statusnya
             prisma.overtimeRequest.findMany({
@@ -145,14 +171,32 @@ export async function GET(request: Request) {
 
         for (const leave of leaves) {
             const typeLabel = getLeaveTypeLabel(leave.type, "lower");
-            const decidedAt = leave.updatedAt ?? leave.createdAt;
+            const decidedAt = leave.decidedAt ?? leave.updatedAt ?? leave.createdAt;
+            const approverLabel = leave.decidedByNameSnapshot ? stripGelar(leave.decidedByNameSnapshot) : "HR";
+            const dateStr = new Date(leave.startDate).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" });
             notifications.push({
                 id:      `leave-${leave.id}`,
                 type:    "leave",
                 title:   leave.status === "approved" ? "Pengajuan Cuti Disetujui" : "Pengajuan Cuti Ditolak",
-                message: `Pengajuan ${typeLabel} mulai ${new Date(leave.startDate).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" })} ${leave.status === "approved" ? "telah disetujui" : "ditolak oleh HR"}`,
+                message: `Pengajuan ${typeLabel} mulai ${dateStr} ${leave.status === "approved" ? `disetujui oleh ${approverLabel}` : `ditolak oleh ${approverLabel}`}`,
                 href:    "/employee/leave",
                 time:    decidedAt.toISOString(),
+                isRead:  false,
+            });
+        }
+
+        for (const pendingSub of managerPendingLeaves) {
+            const typeLabel = getLeaveTypeLabel(pendingSub.type, "lower");
+            const dateStr = new Date(pendingSub.startDate).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" });
+            notifications.push({
+                id:      `leave-approval-${pendingSub.id}`,
+                type:    "leave",
+                title:   "Persetujuan Cuti Tim",
+                message: `${stripGelar(pendingSub.employee.name)} mengajukan ${typeLabel} mulai ${dateStr}`,
+                href:    pendingSub.employee?.id
+                    ? `/employee/monitoring/${pendingSub.employee.id}?tab=leaves`
+                    : "/employee/monitoring/cuti",
+                time:    pendingSub.createdAt.toISOString(),
                 isRead:  false,
             });
         }

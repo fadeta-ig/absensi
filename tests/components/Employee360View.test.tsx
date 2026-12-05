@@ -41,4 +41,10 @@ describe("Employee360View date/time presentation", () => {
         expect(screen.getByText("Belum ada data presensi")).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Status Kerja" })).not.toBeInTheDocument();
     });
+
+    it("supports opening directly on the leaves tab via initialTab while remaining read-only by default", () => {
+        render(<Employee360View {...employee360Fixture} compact initialTab="leaves" />);
+        expect(screen.getByRole("button", { name: "Cuti" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getAllByText("5 Okt 2026").length).toBeGreaterThan(0);
+    });
 });

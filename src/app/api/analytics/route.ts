@@ -31,6 +31,11 @@ export async function GET() {
         const presentToday = todayAttendance.filter((a) => a.status === "present" || a.status === "late").length;
         const lateToday = todayAttendance.filter((a) => a.status === "late").length;
         const pendingLeaves = allLeaves.filter((l) => l.status === "pending").length;
+        const pendingLeavesForHr = allLeaves.filter((l) => l.status === "pending" && !l.assignedManagerId).length;
+        const pendingLeavesForManager = allLeaves.filter((l) => l.status === "pending" && Boolean(l.assignedManagerId)).length;
+        const unacknowledgedManagerLeaves = allLeaves.filter(
+            (l) => Boolean(l.assignedManagerId) && (l.status === "approved" || l.status === "rejected") && !l.hrAcknowledgedAt,
+        ).length;
         const pendingVisits = allVisits.filter((v) => v.status === "pending").length;
         const pendingOvertime = allOvertime.filter((o) => o.status === "pending").length;
 
@@ -113,6 +118,9 @@ export async function GET() {
                 activeToday: presentToday,
                 lateToday,
                 pendingLeaves,
+                pendingLeavesForHr,
+                pendingLeavesForManager,
+                unacknowledgedManagerLeaves,
                 pendingVisits,
                 pendingOvertime,
             },

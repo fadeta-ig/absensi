@@ -47,7 +47,8 @@ model Employee {
   subordinates                 Employee[]                         @relation("Hierarchy")
   shift                        WorkShift?                         @relation(fields: [shiftId], references: [id])
   shiftAssignments             ShiftAssignment[]
-  leaves                       LeaveRequest[]
+  leaves                       LeaveRequest[]                     @relation("LeaveRequester")
+  assignedLeaveApprovals       LeaveRequest[]                     @relation("LeaveAssignedManager")
   leaveBalanceLedgers          LeaveBalanceLedger[]
   overtimes                    OvertimeRequest[]
   payslips                     PayslipRecord[]
@@ -759,25 +760,36 @@ model ShiftAssignment {
 }
 
 model LeaveRequest {
-  id             String               @id @default(uuid())
-  employeeId     String               @map("employee_id")
-  type           String
-  startDate      DateTime             @map("start_date")
-  endDate        DateTime             @map("end_date")
-  workingDays    Int?                 @map("working_days")
-  reason         String               @db.Text
-  status         String               @default("pending")
-  createdAt      DateTime             @default(now()) @map("created_at")
-  updatedAt      DateTime?            @updatedAt @map("updated_at")
-  attachment     String?              @db.LongText
-  attachmentPath String?              @map("attachment_path") @db.VarChar(500)
-  attachmentMime String?              @map("attachment_mime") @db.VarChar(150)
-  attachmentSize Int?                 @map("attachment_size")
-  employee       Employee             @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
-  balanceLedgers LeaveBalanceLedger[]
+  id                     String               @id @default(uuid())
+  employeeId             String               @map("employee_id")
+  assignedManagerId      String?              @map("assigned_manager_id")
+  type                   String
+  startDate              DateTime             @map("start_date")
+  endDate                DateTime             @map("end_date")
+  workingDays            Int?                 @map("working_days")
+  reason                 String               @db.Text
+  status                 String               @default("pending")
+  decidedByEmployeeId    String?              @map("decided_by_employee_id") @db.VarChar(191)
+  decidedByUserId        String?              @map("decided_by_user_id") @db.VarChar(191)
+  decidedByNameSnapshot  String?              @map("decided_by_name_snapshot") @db.VarChar(191)
+  decidedAt              DateTime?            @map("decided_at")
+  decisionNote           String?              @map("decision_note") @db.Text
+  hrAcknowledgedAt       DateTime?            @map("hr_acknowledged_at")
+  hrAcknowledgedByUserId String?              @map("hr_acknowledged_by_user_id") @db.VarChar(191)
+  hrAcknowledgedByName   String?              @map("hr_acknowledged_by_name") @db.VarChar(191)
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime?            @updatedAt @map("updated_at")
+  attachment             String?              @db.LongText
+  attachmentPath         String?              @map("attachment_path") @db.VarChar(500)
+  attachmentMime         String?              @map("attachment_mime") @db.VarChar(150)
+  attachmentSize         Int?                 @map("attachment_size")
+  employee               Employee             @relation("LeaveRequester", fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  assignedManager        Employee?            @relation("LeaveAssignedManager", fields: [assignedManagerId], references: [employeeId], onDelete: SetNull)
+  balanceLedgers         LeaveBalanceLedger[]
 
   @@index([employeeId], map: "leave_requests_employee_id_fkey")
   @@index([employeeId, status, type], map: "idx_leave_requests_emp_status_type")
+  @@index([assignedManagerId, status], map: "idx_leave_requests_manager_status")
   @@map("leave_requests")
 }
 

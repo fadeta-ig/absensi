@@ -39,6 +39,7 @@ interface MenuItem {
     icon: LucideIcon;
     bg: string;
     color: string;
+    badge?: number;
 }
 
 interface MenuCategory {
@@ -69,6 +70,10 @@ interface AllMenusSheetProps {
     canEditGreeting?: boolean;
     /** Karyawan yang pernah/sedang menerima delegasi tiket aset GA dari WIG002. */
     canAccessAssetTasks?: boolean | null;
+    /** Atasan langsung yang memiliki akses menu persetujuan cuti tim. */
+    canApproveLeave?: boolean;
+    /** Jumlah pengajuan cuti bawahan langsung yang masih menunggu keputusan. */
+    pendingLeaveApprovalCount?: number;
 }
 
 export default function AllMenusSheet({
@@ -86,6 +91,8 @@ export default function AllMenusSheet({
     canMonitorMeeting,
     canEditGreeting = false,
     canAccessAssetTasks = null,
+    canApproveLeave = false,
+    pendingLeaveApprovalCount = 0,
 }: AllMenusSheetProps) {
     const router = useRouter();
     const { logout } = useEmployeeLogout();
@@ -373,13 +380,14 @@ export default function AllMenusSheet({
                     bg: "bg-rose-50 dark:bg-rose-950/40",
                     color: "text-rose-600 dark:text-rose-400",
                 },
-                ...(hasSubordinates ? [{
+                ...(hasSubordinates || canApproveLeave ? [{
                     href: "/employee/monitoring",
                     label: "Monitoring Tim",
-                    description: "Pantau kehadiran dan status tim bawahan langsung",
+                    description: "Pantau tim dan setujui pengajuan cuti bawahan langsung",
                     icon: Users,
                     bg: "bg-cyan-50 dark:bg-cyan-950/40",
                     color: "text-cyan-600 dark:text-cyan-400",
+                    badge: pendingLeaveApprovalCount > 0 ? pendingLeaveApprovalCount : undefined,
                 }] : []),
             ],
         },
@@ -425,9 +433,16 @@ export default function AllMenusSheet({
                                         <Icon className={`w-5 h-5 ${item.color} stroke-[1.8]`} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <p className="text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--primary)] transition-colors leading-snug truncate">
-                                            {item.label}
-                                        </p>
+                                        <div className="flex items-center gap-2">
+                                            <p className="text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--primary)] transition-colors leading-snug truncate">
+                                                {item.label}
+                                            </p>
+                                            {typeof item.badge === "number" && item.badge > 0 && (
+                                                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold tabular-nums shrink-0">
+                                                    {item.badge}
+                                                </span>
+                                            )}
+                                        </div>
                                         <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                                             {item.description}
                                         </p>

@@ -13,6 +13,7 @@ import {
     Calendar,
     Info,
     Check,
+    CheckCheck,
     X,
     LayoutDashboard,
     Loader2,
@@ -22,17 +23,28 @@ import {
     FileSpreadsheet,
     Trash2
 } from "lucide-react";
-import { formatIndonesianDate } from "@/lib/utils";
+import { formatDisplayDate, formatIndonesianDate } from "@/lib/utils";
+import { stripGelar } from "@/lib/utils/formatters";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import BulkActionBar from "@/components/ui/BulkActionBar";
+import { NoticeBox } from "@/components/ui/NoticeBox";
+import { StepperTimeline } from "@/components/ui/StepperTimeline";
 import { Table, TableHeader, TableBody, TableRow, TableHead } from "@/components/ui/table";
 import { exportToExcel } from "@/lib/export";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useTablePagination } from "@/hooks/useTablePagination";
 import { getThisMonthRange, getLastMonthRange, getThisYearRange, isRangeOverlapping } from "@/lib/datePresets";
-import { getLeaveStatusLabel, getLeaveTypeLabel, LEAVE_TYPES, LEAVE_TYPE_SHORT_LABELS } from "@/lib/constants/leaveLabels";
+import {
+    LEAVE_TYPES,
+    LEAVE_TYPE_SHORT_LABELS,
+    buildLeaveStepperSteps,
+    getLeaveApprovalStatusLabel,
+    getLeaveHrAcknowledgeLabel,
+    getLeaveStatusLabel,
+    getLeaveTypeLabel,
+} from "@/lib/constants/leaveLabels";
 import type { EmployeeLeaveBalance } from "@/lib/services/leaveBalanceService";
 
 interface LeaveRequest {
@@ -51,6 +63,15 @@ interface LeaveRequest {
     attachmentMime?: string | null;
     attachmentSize?: number | null;
     createdAt: string;
+    assignedManagerId?: string | null;
+    assignedManager?: { employeeId: string; name: string } | null;
+    decidedByEmployeeId?: string | null;
+    decidedByNameSnapshot?: string | null;
+    decidedAt?: string | null;
+    decisionNote?: string | null;
+    hrAcknowledgedAt?: string | null;
+    hrAcknowledgedByUserId?: string | null;
+    hrAcknowledgedByName?: string | null;
 }
 
 interface DeleteLeaveResponse {
@@ -70,6 +91,7 @@ function LeaveManagementContent() {
     const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
     const [filterStatus, setFilterStatus] = useState("all");
     const [filterType, setFilterType] = useState("all");
+    const [filterScope, setFilterScope] = useState<"all" | "hr_direct" | "manager_flow" | "unacknowledged">("all");
     const [searchTerm, setSearchTerm] = useState("");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
@@ -85,6 +107,7 @@ function LeaveManagementContent() {
     const [editEndDate, setEditEndDate] = useState("");
     const [isUpdating, setIsUpdating] = useState(false);
     const [updatingId, setUpdatingId] = useState<string | null>(null);
+    const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const [initialLoading, setInitialLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
@@ -115,19 +138,30 @@ function LeaveManagementContent() {
         void loadInitialData();
     }, [fetchLeaves, toast]);
 
+    const isHrDirectLeave = (l: Pick<LeaveRequest, "assignedManagerId">) => !l.assignedManagerId;
+
     const filtered = useMemo(() => {
         const normalizedSearch = searchTerm.trim().toLowerCase();
         return leaves.filter((l) => {
             const matchesStatus = filterStatus === "all" || l.status === filterStatus;
             const matchesType = filterType === "all" || l.type === filterType;
+            const matchesScope =
+                filterScope === "all" ||
+                (filterScope === "hr_direct"
+                    ? !l.assignedManagerId
+                    : filterScope === "manager_flow"
+                        ? Boolean(l.assignedManagerId)
+                        : Boolean(l.assignedManagerId) && l.status !== "pending" && !l.hrAcknowledgedAt);
             const matchesSearch = !normalizedSearch ||
                 Boolean(l.employee?.name.toLowerCase().includes(normalizedSearch)) ||
                 l.employeeId.toLowerCase().includes(normalizedSearch) ||
-                l.reason.toLowerCase().includes(normalizedSearch);
+                l.reason.toLowerCase().includes(normalizedSearch) ||
+                Boolean(l.assignedManager?.name.toLowerCase().includes(normalizedSearch)) ||
+                Boolean(l.decidedByNameSnapshot?.toLowerCase().includes(normalizedSearch));
             const matchesDate = isRangeOverlapping(l.startDate, l.endDate, startDate || undefined, endDate || undefined);
-            return matchesStatus && matchesType && matchesSearch && matchesDate;
+            return matchesStatus && matchesType && matchesScope && matchesSearch && matchesDate;
         });
-    }, [leaves, filterStatus, filterType, searchTerm, startDate, endDate]);
+    }, [leaves, filterStatus, filterType, filterScope, searchTerm, startDate, endDate]);
 
     // Pagination with URL sync, localStorage pageSize, and smart clamping
     const {
@@ -142,24 +176,28 @@ function LeaveManagementContent() {
     });
 
     // Reset pagination to page 1 ONLY on explicit filter changes
-    const prevFiltersRef = useRef({ filterStatus, filterType, searchTerm, startDate, endDate });
+    const prevFiltersRef = useRef({ filterStatus, filterType, filterScope, searchTerm, startDate, endDate });
     useEffect(() => {
         const prev = prevFiltersRef.current;
         if (
             prev.filterStatus !== filterStatus ||
             prev.filterType !== filterType ||
+            prev.filterScope !== filterScope ||
             prev.searchTerm !== searchTerm ||
             prev.startDate !== startDate ||
             prev.endDate !== endDate
         ) {
             resetPage();
-            prevFiltersRef.current = { filterStatus, filterType, searchTerm, startDate, endDate };
+            prevFiltersRef.current = { filterStatus, filterType, filterScope, searchTerm, startDate, endDate };
         }
-    }, [filterStatus, filterType, searchTerm, startDate, endDate, resetPage]);
+    }, [filterStatus, filterType, filterScope, searchTerm, startDate, endDate, resetPage]);
 
     const stats = useMemo(() => ({
         total: leaves.length,
         pending: leaves.filter(l => l.status === "pending").length,
+        pendingHr: leaves.filter(l => l.status === "pending" && !l.assignedManagerId).length,
+        pendingManager: leaves.filter(l => l.status === "pending" && Boolean(l.assignedManagerId)).length,
+        unacknowledged: leaves.filter(l => Boolean(l.assignedManagerId) && l.status !== "pending" && !l.hrAcknowledgedAt).length,
         approved: leaves.filter(l => l.status === "approved").length,
         rejected: leaves.filter(l => l.status === "rejected").length,
     }), [leaves]);
@@ -175,10 +213,17 @@ function LeaveManagementContent() {
     const isAllFilteredSelected = filtered.length > 0 && filtered.every(l => selectedIds.has(l.id));
 
     const selectedPendingLeaves = useMemo(() => {
-        return leaves.filter(l => selectedIds.has(l.id) && l.status === "pending");
+        return leaves.filter(l => selectedIds.has(l.id) && l.status === "pending" && !l.assignedManagerId);
+    }, [leaves, selectedIds]);
+
+    const selectedUnacknowledgedLeaves = useMemo(() => {
+        return leaves.filter(
+            l => selectedIds.has(l.id) && Boolean(l.assignedManagerId) && l.status !== "pending" && !l.hrAcknowledgedAt
+        );
     }, [leaves, selectedIds]);
 
     const pendingLeavesCount = selectedPendingLeaves.length;
+    const unacknowledgedSelectedCount = selectedUnacknowledgedLeaves.length;
     const skippedLeavesCount = selectedIds.size - pendingLeavesCount;
 
     const toggleSelectAllCurrentPage = () => {
@@ -404,10 +449,68 @@ function LeaveManagementContent() {
         }
     };
 
+    const handleAcknowledgeLeaves = async (ids: string[], singleId?: string) => {
+        if (ids.length === 0 || acknowledgingId || bulkProcessing) return;
+        if (singleId) {
+            setAcknowledgingId(singleId);
+        } else {
+            setBulkProcessing(true);
+        }
+        try {
+            const payload =
+                ids.length === 1
+                    ? { id: ids[0], action: "acknowledge" }
+                    : { ids, action: "acknowledge" };
+            const res = await fetch("/api/leave", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            if (!res.ok) {
+                throw new Error(await getResponseErrorMessage(res, "Gagal menandai diketahui oleh HR."));
+            }
+            const outcome = await res.json();
+            const acknowledgedIds: string[] = Array.isArray(outcome?.ids) ? outcome.ids : ids;
+            const acknowledgedCount =
+                typeof outcome?.acknowledgedCount === "number" ? outcome.acknowledgedCount : acknowledgedIds.length;
+            await fetchLeaves();
+            if (selectedLeave && acknowledgedIds.includes(selectedLeave.id)) {
+                setSelectedLeave((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              hrAcknowledgedAt: new Date().toISOString(),
+                              hrAcknowledgedByName: prev.hrAcknowledgedByName ?? "HR",
+                          }
+                        : prev
+                );
+            }
+            if (!singleId) {
+                setSelectedIds((prev) => {
+                    const next = new Set(prev);
+                    acknowledgedIds.forEach((id) => next.delete(id));
+                    return next;
+                });
+            }
+            toast(
+                acknowledgedCount > 1
+                    ? `${acknowledgedCount} pengajuan cuti ditandai diketahui oleh HR.`
+                    : "Pengajuan cuti ditandai diketahui oleh HR.",
+                "success"
+            );
+        } catch (error) {
+            reportClientError("LeaveManagementPage", "Gagal menandai diketahui HR", error, { ids });
+            toast(error instanceof Error ? error.message : "Gagal menandai diketahui oleh HR.", "error");
+        } finally {
+            setAcknowledgingId(null);
+            setBulkProcessing(false);
+        }
+    };
+
     const handleBulkStatusUpdate = async (status: "approved" | "rejected") => {
         if (bulkProcessing) return;
         if (selectedPendingLeaves.length === 0) {
-            toast("Tidak ada pengajuan cuti berstatus menunggu yang dipilih.", "warning");
+            toast("Tidak ada pengajuan menunggu wewenang HR yang dipilih.", "warning");
             return;
         }
 
@@ -472,6 +575,10 @@ function LeaveManagementContent() {
             endDate: l.endDate,
             duration: `${getEffectiveDays(l)} hari`,
             reason: l.reason,
+            approver: l.assignedManager?.name ? stripGelar(l.assignedManager.name) : "Langsung ke HR",
+            decidedBy: l.decidedByNameSnapshot || "-",
+            hrStatus: getLeaveHrAcknowledgeLabel(l),
+            decisionNote: l.decisionNote || "-",
             status: getStatusInfo(l.status).label,
             createdAt: new Date(l.createdAt).toLocaleDateString("id-ID")
         }));
@@ -486,6 +593,10 @@ function LeaveManagementContent() {
                 { key: "endDate", label: "Tgl Selesai" },
                 { key: "duration", label: "Durasi" },
                 { key: "reason", label: "Alasan" },
+                { key: "approver", label: "Peninjau" },
+                { key: "decidedBy", label: "Diputuskan Oleh" },
+                { key: "hrStatus", label: "Status HR" },
+                { key: "decisionNote", label: "Catatan Keputusan" },
                 { key: "status", label: "Status" },
                 { key: "createdAt", label: "Tgl Pengajuan" }
             ],
@@ -533,10 +644,26 @@ function LeaveManagementContent() {
     };
 
     const statsConfig = [
-        { label: "Total Pengajuan", value: stats.total, icon: LayoutDashboard, color: "text-[var(--primary)]", bg: "bg-[var(--primary)]/10" },
-        { label: "Menunggu", value: stats.pending, icon: Clock, color: "text-orange-600", bg: "bg-orange-500/10", highlight: stats.pending > 0 },
-        { label: "Disetujui", value: stats.approved, icon: CheckCircle, color: "text-green-600", bg: "bg-green-500/10" },
-        { label: "Ditolak", value: stats.rejected, icon: XCircle, color: "text-red-600", bg: "bg-red-500/10" },
+        { label: "Total Pengajuan", value: stats.total, sub: undefined as string | undefined, icon: LayoutDashboard, color: "text-[var(--primary)]", bg: "bg-[var(--primary)]/10", highlight: false },
+        {
+            label: "Menunggu",
+            value: stats.pending,
+            sub: stats.pending > 0 ? `${stats.pendingHr} HR · ${stats.pendingManager} atasan` : undefined,
+            icon: Clock,
+            color: "text-orange-600",
+            bg: "bg-orange-500/10",
+            highlight: stats.pendingHr > 0,
+        },
+        {
+            label: "Disetujui",
+            value: stats.approved,
+            sub: stats.unacknowledged > 0 ? `${stats.unacknowledged} belum diketahui HR` : undefined,
+            icon: CheckCircle,
+            color: "text-green-600",
+            bg: "bg-green-500/10",
+            highlight: false,
+        },
+        { label: "Ditolak", value: stats.rejected, sub: undefined as string | undefined, icon: XCircle, color: "text-red-600", bg: "bg-red-500/10", highlight: false },
     ];
 
     const applyDatePreset = (preset: "all" | "this_month" | "last_month" | "this_year") => {
@@ -563,6 +690,7 @@ function LeaveManagementContent() {
         setSearchTerm("");
         setFilterStatus("all");
         setFilterType("all");
+        setFilterScope("all");
         setStartDate("");
         setEndDate("");
         setDatePreset("all");
@@ -572,6 +700,7 @@ function LeaveManagementContent() {
         searchTerm ||
         filterStatus !== "all" ||
         filterType !== "all" ||
+        filterScope !== "all" ||
         startDate ||
         endDate
     );
@@ -580,6 +709,7 @@ function LeaveManagementContent() {
         Boolean(searchTerm),
         filterStatus !== "all",
         filterType !== "all",
+        filterScope !== "all",
         Boolean(startDate || endDate),
     ].filter(Boolean).length;
 
@@ -592,9 +722,13 @@ function LeaveManagementContent() {
                         <CalendarOff className="w-5 h-5 text-[var(--primary)]" />
                         Manajemen Cuti
                     </h1>
-                    <p className="text-sm text-[var(--text-muted)] mt-1">Kelola dan tinjau pengajuan cuti karyawan</p>
+                    <p className="text-sm text-[var(--text-muted)] mt-1">Pantau pengajuan cuti tim dan putuskan pengajuan tanpa atasan langsung</p>
                 </div>
             </div>
+
+            <NoticeBox kind="info">
+                Pengajuan dari karyawan yang memiliki Atasan Langsung diputuskan oleh atasan terkait, sementara HR melihat detail dan menandai diketahui. Pengajuan tanpa atasan langsung dapat disetujui atau ditolak langsung oleh HR.
+            </NoticeBox>
 
             {loadError && (
                 <div className="flex items-start gap-2 rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 p-3 text-sm text-[var(--destructive)]">
@@ -616,6 +750,9 @@ function LeaveManagementContent() {
                                 <div>
                                     <p className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">{s.label}</p>
                                     <h3 className="text-xl font-bold text-[var(--text-primary)]">{s.value}</h3>
+                                    {s.sub && (
+                                        <p className="text-[10px] text-[var(--text-muted)] mt-0.5">{s.sub}</p>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -632,7 +769,7 @@ function LeaveManagementContent() {
                         <input
                             type="text"
                             className="form-input pl-10 w-full"
-                            placeholder="Cari nama, NIP, atau alasan cuti..."
+                            placeholder="Cari nama, NIP, atasan, atau alasan cuti..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                         />
@@ -689,32 +826,45 @@ function LeaveManagementContent() {
                     </div>
                 </div>
 
-                {/* Secondary Row: Quick Date Presets & Reset */}
+                {/* Secondary Row: Alur Persetujuan, Quick Date Presets & Reset */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border)]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-medium text-[var(--text-muted)] mr-1 flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5" />
-                            Periode:
-                        </span>
-                        {[
-                            { key: "all", label: "Semua" },
-                            { key: "this_month", label: "Bulan Ini" },
-                            { key: "last_month", label: "Bulan Lalu" },
-                            { key: "this_year", label: "Tahun Ini" },
-                        ].map((preset) => (
-                            <button
-                                key={preset.key}
-                                type="button"
-                                onClick={() => applyDatePreset(preset.key as "all" | "this_month" | "last_month" | "this_year")}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                                    datePreset === preset.key
-                                        ? "bg-[var(--primary)] text-white shadow-sm"
-                                        : "bg-[var(--secondary)]/50 text-[var(--text-secondary)] hover:bg-[var(--secondary)]"
-                                }`}
-                            >
-                                {preset.label}
-                            </button>
-                        ))}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <select
+                            className="form-select !py-1 text-xs w-auto min-w-[190px]"
+                            aria-label="Filter alur persetujuan"
+                            value={filterScope}
+                            onChange={(e) => setFilterScope(e.target.value as "all" | "hr_direct" | "manager_flow" | "unacknowledged")}
+                        >
+                            <option value="all">Semua Alur Persetujuan</option>
+                            <option value="hr_direct">Wewenang Langsung HR</option>
+                            <option value="manager_flow">Wewenang Atasan Langsung</option>
+                            <option value="unacknowledged">Belum Diketahui HR ({stats.unacknowledged})</option>
+                        </select>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-medium text-[var(--text-muted)] mr-1 flex items-center gap-1">
+                                <Calendar className="w-3.5 h-3.5" />
+                                Periode:
+                            </span>
+                            {[
+                                { key: "all", label: "Semua" },
+                                { key: "this_month", label: "Bulan Ini" },
+                                { key: "last_month", label: "Bulan Lalu" },
+                                { key: "this_year", label: "Tahun Ini" },
+                            ].map((preset) => (
+                                <button
+                                    key={preset.key}
+                                    type="button"
+                                    onClick={() => applyDatePreset(preset.key as "all" | "this_month" | "last_month" | "this_year")}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                                        datePreset === preset.key
+                                            ? "bg-[var(--primary)] text-white shadow-sm"
+                                            : "bg-[var(--secondary)]/50 text-[var(--text-secondary)] hover:bg-[var(--secondary)]"
+                                    }`}
+                                >
+                                    {preset.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -762,6 +912,7 @@ function LeaveManagementContent() {
                             <TableHead className="text-center">Durasi</TableHead>
                             <TableHead>Sisa Kuota Cuti</TableHead>
                             <TableHead className="hidden lg:table-cell">Alasan</TableHead>
+                            <TableHead className="hidden md:table-cell">Peninjau</TableHead>
                             <TableHead>Status</TableHead>
                             <TableHead className="text-right">Aksi</TableHead>
                         </TableRow>
@@ -769,14 +920,14 @@ function LeaveManagementContent() {
                     <TableBody>
                             {initialLoading ? (
                                 <tr>
-                                    <td colSpan={9} className="text-center py-12 text-sm text-[var(--text-muted)]">
+                                    <td colSpan={10} className="text-center py-12 text-sm text-[var(--text-muted)]">
                                         <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[var(--primary)] opacity-60" />
                                         Memuat pengajuan cuti...
                                     </td>
                                 </tr>
                             ) : filtered.length === 0 ? (
                                 <tr>
-                                    <td colSpan={9} className="text-center py-10 text-sm text-[var(--text-muted)]">
+                                    <td colSpan={10} className="text-center py-10 text-sm text-[var(--text-muted)]">
                                         Tidak ada pengajuan cuti yang cocok
                                     </td>
                                 </tr>
@@ -868,15 +1019,46 @@ function LeaveManagementContent() {
                                                     </button>
                                                 )}
                                             </td>
+                                            <td className="hidden md:table-cell text-xs">
+                                                {l.assignedManagerId ? (
+                                                    <div className="space-y-0.5">
+                                                        <p className="font-medium text-[var(--text-primary)] leading-tight">
+                                                            {l.assignedManager?.name ? stripGelar(l.assignedManager.name) : l.assignedManagerId}
+                                                        </p>
+                                                        <span
+                                                            className={`inline-block text-[10px] font-semibold ${
+                                                                l.status === "pending"
+                                                                    ? "text-[var(--warning)]"
+                                                                    : l.hrAcknowledgedAt
+                                                                        ? "text-[var(--success)]"
+                                                                        : "text-[var(--primary)]"
+                                                            }`}
+                                                        >
+                                                            {getLeaveHrAcknowledgeLabel(l)}
+                                                        </span>
+                                                    </div>
+                                                ) : (
+                                                    <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--secondary)]/60 px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                                                        Langsung ke HR
+                                                    </span>
+                                                )}
+                                            </td>
                                             <td>
-                                                <span className={`badge ${info.badge} flex items-center gap-1 w-fit`}>
-                                                    <StatusIcon className="w-3 h-3" />
-                                                    {info.label}
-                                                </span>
+                                                <div className="flex flex-col items-start gap-0.5">
+                                                    <span className={`badge ${info.badge} flex items-center gap-1 w-fit`}>
+                                                        <StatusIcon className="w-3 h-3" />
+                                                        {getLeaveApprovalStatusLabel(l)}
+                                                    </span>
+                                                    {l.assignedManagerId && l.status !== "pending" && !l.hrAcknowledgedAt && (
+                                                        <span className="text-[10px] font-medium text-[var(--primary)] md:hidden">
+                                                            Belum diketahui HR
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </td>
                                             <td className="text-right">
                                                 <div className="flex items-center justify-end gap-1">
-                                                    {l.status === "pending" && (
+                                                    {l.status === "pending" && isHrDirectLeave(l) && (
                                                         <>
                                                             {(() => {
                                                                 const busy = updatingId === l.id;
@@ -905,6 +1087,23 @@ function LeaveManagementContent() {
                                                                 );
                                                             })()}
                                                         </>
+                                                    )}
+                                                    {l.status !== "pending" && Boolean(l.assignedManagerId) && !l.hrAcknowledgedAt && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleAcknowledgeLeaves([l.id], l.id)}
+                                                            disabled={Boolean(acknowledgingId || bulkProcessing)}
+                                                            className="btn btn-ghost btn-sm !px-2 text-[var(--primary)] hover:bg-[var(--primary)]/10 disabled:opacity-40 min-h-[40px] inline-flex items-center gap-1 text-xs font-semibold"
+                                                            title="Tandai pengajuan ini sudah diketahui oleh HR"
+                                                            aria-label={`Tandai diketahui HR untuk cuti ${l.employee?.name || l.employeeId}`}
+                                                        >
+                                                            {acknowledgingId === l.id ? (
+                                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                            ) : (
+                                                                <CheckCheck className="w-3.5 h-3.5" />
+                                                            )}
+                                                            <span className="hidden xl:inline">Diketahui</span>
+                                                        </button>
                                                     )}
                                                     {l.status === "approved" && (
                                                         <button
@@ -962,29 +1161,41 @@ function LeaveManagementContent() {
                 itemLabel="pengajuan"
                 subtitle={
                     selectedIds.size > 0
-                        ? `${pendingLeavesCount} menunggu konfirmasi${skippedLeavesCount > 0 ? `, ${skippedLeavesCount} sudah diproses` : ""}`
+                        ? `${pendingLeavesCount} menunggu ACC HR${unacknowledgedSelectedCount > 0 ? `, ${unacknowledgedSelectedCount} belum diketahui HR` : ""}${skippedLeavesCount > 0 && unacknowledgedSelectedCount === 0 ? `, ${skippedLeavesCount} diputuskan atasan / sudah selesai` : ""}`
                         : undefined
                 }
             >
+                {unacknowledgedSelectedCount > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => void handleAcknowledgeLeaves(selectedUnacknowledgedLeaves.map((item) => item.id))}
+                        disabled={bulkProcessing}
+                        className="btn btn-primary btn-sm flex items-center gap-1.5 disabled:opacity-50"
+                        title={`Tandai ${unacknowledgedSelectedCount} pengajuan sudah diketahui HR`}
+                    >
+                        {bulkProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCheck className="w-3.5 h-3.5" />}
+                        Tandai Diketahui ({unacknowledgedSelectedCount})
+                    </button>
+                )}
                 <button
                     type="button"
                     onClick={() => handleBulkStatusUpdate("approved")}
                     disabled={bulkProcessing || pendingLeavesCount === 0}
                     className="btn btn-success btn-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={pendingLeavesCount === 0 ? "Pilih minimal 1 pengajuan berstatus menunggu" : `Setujui ${pendingLeavesCount} pengajuan cuti`}
+                    title={pendingLeavesCount === 0 ? "Pilih minimal 1 pengajuan menunggu wewenang HR" : `Setujui ${pendingLeavesCount} pengajuan cuti`}
                 >
                     {bulkProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                    Setujui {pendingLeavesCount > 0 ? `(${pendingLeavesCount} Pending)` : "Terpilih"}
+                    Setujui {pendingLeavesCount > 0 ? `(${pendingLeavesCount} HR)` : "Terpilih"}
                 </button>
                 <button
                     type="button"
                     onClick={() => handleBulkStatusUpdate("rejected")}
                     disabled={bulkProcessing || pendingLeavesCount === 0}
                     className="btn btn-danger btn-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={pendingLeavesCount === 0 ? "Pilih minimal 1 pengajuan berstatus menunggu" : `Tolak ${pendingLeavesCount} pengajuan cuti`}
+                    title={pendingLeavesCount === 0 ? "Pilih minimal 1 pengajuan menunggu wewenang HR" : `Tolak ${pendingLeavesCount} pengajuan cuti`}
                 >
                     {bulkProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
-                    Tolak {pendingLeavesCount > 0 ? `(${pendingLeavesCount} Pending)` : "Terpilih"}
+                    Tolak {pendingLeavesCount > 0 ? `(${pendingLeavesCount} HR)` : "Terpilih"}
                 </button>
                 <button
                     type="button"
@@ -1018,9 +1229,56 @@ function LeaveManagementContent() {
                                 <span className="form-label">Status Saat Ini</span>
                                 <span className={`badge ${getStatusInfo(selectedLeave.status).badge} flex items-center gap-1`}>
                                     {(() => { const Icon = getStatusInfo(selectedLeave.status).icon; return <Icon className="w-3 h-3" />; })()}
-                                    {getStatusInfo(selectedLeave.status).label}
+                                    {getLeaveApprovalStatusLabel(selectedLeave)}
                                 </span>
                             </div>
+
+                            <StepperTimeline steps={buildLeaveStepperSteps(selectedLeave)} />
+
+                            {/* Metadata Peninjau & Status Mengetahui HR */}
+                            <div className="rounded-lg border border-[var(--border)] bg-[var(--secondary)]/30 p-3.5 space-y-1.5 text-xs">
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-[var(--text-muted)]">Alur Peninjau</span>
+                                    <span className="font-semibold text-[var(--text-primary)]">
+                                        {selectedLeave.assignedManagerId
+                                            ? `${selectedLeave.assignedManager?.name ? stripGelar(selectedLeave.assignedManager.name) : selectedLeave.assignedManagerId} (${selectedLeave.assignedManagerId})`
+                                            : "Langsung ke HR"}
+                                    </span>
+                                </div>
+                                {selectedLeave.decidedByNameSnapshot && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-[var(--text-muted)]">Diputuskan oleh</span>
+                                        <span className="font-semibold text-[var(--text-primary)]">
+                                            {selectedLeave.decidedByNameSnapshot}
+                                            {selectedLeave.decidedAt ? ` · ${formatDisplayDate(selectedLeave.decidedAt)}` : ""}
+                                        </span>
+                                    </div>
+                                )}
+                                {selectedLeave.assignedManagerId && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-[var(--text-muted)]">Status Mengetahui HR</span>
+                                        <span className="font-semibold text-[var(--text-primary)]">
+                                            {selectedLeave.hrAcknowledgedAt
+                                                ? `Diketahui ${selectedLeave.hrAcknowledgedByName || "HR"} (${formatDisplayDate(selectedLeave.hrAcknowledgedAt)})`
+                                                : selectedLeave.status === "pending"
+                                                    ? "Menunggu keputusan atasan"
+                                                    : "Belum ditandai diketahui"}
+                                        </span>
+                                    </div>
+                                )}
+                                {selectedLeave.decisionNote && (
+                                    <div className="pt-1.5 mt-1 border-t border-[var(--border)]">
+                                        <p className="text-[var(--text-muted)] mb-0.5">Catatan Keputusan</p>
+                                        <p className="text-[var(--text-primary)]">{selectedLeave.decisionNote}</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            {selectedLeave.assignedManagerId && selectedLeave.status === "pending" && (
+                                <NoticeBox kind="info">
+                                    Wewenang persetujuan berada pada atasan langsung ({selectedLeave.assignedManager?.name ? stripGelar(selectedLeave.assignedManager.name) : selectedLeave.assignedManagerId}). HR memantau progres dan menandai diketahui setelah keputusan dibuat.
+                                </NoticeBox>
+                            )}
 
                             <div className="bg-[var(--secondary)]/30 p-4 rounded-lg border border-[var(--border)] border-dashed space-y-3">
                                 <div className="flex items-center justify-between">
@@ -1043,42 +1301,44 @@ function LeaveManagementContent() {
                                 </div>
                             </div>
 
-                            <div className="bg-[var(--primary)]/5 p-4 rounded-lg border border-[var(--primary)]/20 space-y-3">
-                                <p className="text-[10px] font-bold text-[var(--primary)] uppercase flex items-center gap-1.5">
-                                    <CheckCircle className="w-3 h-3" /> Periode Realisasi (Partial Approval)
-                                </p>
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="text-[10px] text-[var(--text-muted)] mb-1 block uppercase font-medium">Ubah Mulai</label>
-                                        <input
-                                            type="date"
-                                            className="form-input text-xs"
-                                            value={editStartDate}
-                                            onChange={(e) => setEditStartDate(e.target.value)}
-                                            readOnly={selectedLeave.status !== "pending"}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="text-[10px] text-[var(--text-muted)] mb-1 block uppercase font-medium">Ubah Selesai</label>
-                                        <input
-                                            type="date"
-                                            className="form-input text-xs"
-                                            value={editEndDate}
-                                            onChange={(e) => setEditEndDate(e.target.value)}
-                                            readOnly={selectedLeave.status !== "pending"}
-                                        />
-                                    </div>
-                                </div>
-                                <div className="flex items-center justify-between pt-2 border-t border-[var(--primary)]/10">
-                                    <span className="text-xs font-medium text-[var(--text-secondary)]">Durasi Disetujui</span>
-                                    <span className="text-lg font-bold text-[var(--primary)]">{calculateDays(editStartDate, editEndDate)} Hari</span>
-                                </div>
-                                {selectedLeave.status === "pending" && (
-                                    <p className="text-[10px] text-[var(--text-muted)] flex items-center gap-1 italic">
-                                        <Info className="w-3 h-3 text-[var(--primary)]" /> Anda dapat mengubah tanggal di atas jika cuti disetujui sebagian.
+                            {isHrDirectLeave(selectedLeave) && (
+                                <div className="bg-[var(--primary)]/5 p-4 rounded-lg border border-[var(--primary)]/20 space-y-3">
+                                    <p className="text-[10px] font-bold text-[var(--primary)] uppercase flex items-center gap-1.5">
+                                        <CheckCircle className="w-3 h-3" /> Periode Realisasi (Partial Approval)
                                     </p>
-                                )}
-                            </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="text-[10px] text-[var(--text-muted)] mb-1 block uppercase font-medium">Ubah Mulai</label>
+                                            <input
+                                                type="date"
+                                                className="form-input text-xs"
+                                                value={editStartDate}
+                                                onChange={(e) => setEditStartDate(e.target.value)}
+                                                readOnly={selectedLeave.status !== "pending"}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-[10px] text-[var(--text-muted)] mb-1 block uppercase font-medium">Ubah Selesai</label>
+                                            <input
+                                                type="date"
+                                                className="form-input text-xs"
+                                                value={editEndDate}
+                                                onChange={(e) => setEditEndDate(e.target.value)}
+                                                readOnly={selectedLeave.status !== "pending"}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center justify-between pt-2 border-t border-[var(--primary)]/10">
+                                        <span className="text-xs font-medium text-[var(--text-secondary)]">Durasi Disetujui</span>
+                                        <span className="text-lg font-bold text-[var(--primary)]">{calculateDays(editStartDate, editEndDate)} Hari</span>
+                                    </div>
+                                    {selectedLeave.status === "pending" && (
+                                        <p className="text-[10px] text-[var(--text-muted)] flex items-center gap-1 italic">
+                                            <Info className="w-3 h-3 text-[var(--primary)]" /> Anda dapat mengubah tanggal di atas jika cuti disetujui sebagian.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
 
                             <div>
                                 <p className="form-label mb-2">Alasan Pengajuan</p>
@@ -1143,7 +1403,7 @@ function LeaveManagementContent() {
                         </div>
 
                         <div className="p-6 border-t border-[var(--border)] bg-[var(--secondary)]/50 shrink-0">
-                            {selectedLeave.status === "pending" ? (
+                            {selectedLeave.status === "pending" && isHrDirectLeave(selectedLeave) ? (
                                 <div className="flex gap-3">
                                     <button
                                         type="button"
@@ -1172,18 +1432,33 @@ function LeaveManagementContent() {
                                     </button>
                                 </div>
                             ) : (
-                                <div className="flex gap-3">
+                                <div className="flex flex-wrap gap-2.5">
                                     <button
                                         type="button"
-                                        disabled={deletingId === selectedLeave.id}
+                                        disabled={deletingId === selectedLeave.id || acknowledgingId === selectedLeave.id}
                                         onClick={() => setIsModalOpen(false)}
                                         className="btn btn-secondary flex-1"
                                     >
                                         Tutup
                                     </button>
+                                    {selectedLeave.status !== "pending" && Boolean(selectedLeave.assignedManagerId) && !selectedLeave.hrAcknowledgedAt && (
+                                        <button
+                                            type="button"
+                                            disabled={Boolean(acknowledgingId || deletingId)}
+                                            onClick={() => void handleAcknowledgeLeaves([selectedLeave.id], selectedLeave.id)}
+                                            className="btn btn-primary flex-1 disabled:opacity-50"
+                                        >
+                                            {acknowledgingId === selectedLeave.id ? (
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : (
+                                                <CheckCheck className="w-4 h-4" />
+                                            )}
+                                            Tandai Diketahui
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
-                                        disabled={Boolean(deletingId)}
+                                        disabled={Boolean(deletingId || acknowledgingId)}
                                         onClick={() => handleDeleteLeave(selectedLeave)}
                                         className="btn btn-danger flex-1 disabled:opacity-50"
                                     >

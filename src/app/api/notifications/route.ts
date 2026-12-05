@@ -27,21 +27,49 @@ export async function GET(request: Request) {
         const countOnly = new URL(request.url).searchParams.get("countOnly") === "1";
         const notifications: Notification[] = [];
 
-        // Pending leave requests — include employee in single query (eliminates N+1)
-        const pendingLeaves = await prisma.leaveRequest.findMany({
-            where: { status: "pending" },
-            orderBy: { createdAt: "desc" },
-            take: 5,
-            include: { employee: { select: { name: true } } },
-        });
-        for (const l of pendingLeaves) {
+        // 1) Pengajuan cuti tanpa atasan langsung (perlu persetujuan langsung HR WIG001)
+        // 2) Cuti yang sudah diputuskan atasan tetapi belum ditandai "Diketahui HR"
+        const [directHrPendingLeaves, managerDecidedInfoLeaves] = await Promise.all([
+            prisma.leaveRequest.findMany({
+                where: { status: "pending", assignedManagerId: null },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+                include: { employee: { select: { name: true } } },
+            }),
+            prisma.leaveRequest.findMany({
+                where: {
+                    assignedManagerId: { not: null },
+                    status: { in: ["approved", "rejected"] },
+                    hrAcknowledgedAt: null,
+                },
+                orderBy: { decidedAt: "desc" },
+                take: 5,
+                include: { employee: { select: { name: true } } },
+            }),
+        ]);
+
+        for (const l of directHrPendingLeaves) {
             notifications.push({
                 id: `leave-${l.id}`,
                 type: "leave",
-                title: "Pengajuan Cuti & Izin",
+                title: "Pengajuan Cuti (Perlu Persetujuan HR)",
                 message: `${l.employee.name} mengajukan ${getLeaveTypeLabel(l.type, "lower")}`,
                 href: "/dashboard/leave",
                 time: l.createdAt.toISOString(),
+                isRead: false,
+            });
+        }
+
+        for (const l of managerDecidedInfoLeaves) {
+            const approver = l.decidedByNameSnapshot ?? "Atasan";
+            const verb = l.status === "approved" ? "menyetujui" : "menolak";
+            notifications.push({
+                id: `leave-hr-info-${l.id}`,
+                type: "leave",
+                title: l.status === "approved" ? "Info Cuti Disetujui Atasan" : "Info Cuti Ditolak Atasan",
+                message: `${approver} ${verb} ${getLeaveTypeLabel(l.type, "lower")} ${l.employee.name}`,
+                href: "/dashboard/leave",
+                time: (l.decidedAt ?? l.updatedAt ?? l.createdAt).toISOString(),
                 isRead: false,
             });
         }

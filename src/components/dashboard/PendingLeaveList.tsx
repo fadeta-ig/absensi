@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDisplayDate } from "@/lib/utils";
+import { stripGelar } from "@/lib/utils/formatters";
 import { LEAVE_TYPE_SHORT_LABELS } from "@/lib/constants/leaveLabels";
 
 import { useState } from "react";
@@ -13,6 +14,8 @@ interface LeaveItem {
     type: string;
     startDate: string;
     endDate: string;
+    assignedManagerId?: string | null;
+    assignedManager?: { employeeId: string; name: string } | null;
 }
 
 interface PendingLeaveListProps {
@@ -58,14 +61,17 @@ export default function PendingLeaveList({ leaves, getEmployeeName }: PendingLea
                                         <div>
                                             <p className="text-sm font-medium text-[var(--text-primary)]">{getEmployeeName(l.employeeId)}</p>
                                             <p className="text-[10px] text-[var(--text-muted)]">
-                                                {TYPE_LABELS[l.type] || l.type} •{" "}
+                                                {TYPE_LABELS[l.type] || l.type} ·{" "}
                                                 {l.startDate.slice(0, 10) === l.endDate.slice(0, 10)
                                                     ? formatDisplayDate(l.startDate)
-                                                    : `${formatDisplayDate(l.startDate)} — ${formatDisplayDate(l.endDate)}`}
+                                                    : `${formatDisplayDate(l.startDate)} s.d. ${formatDisplayDate(l.endDate)}`}
+                                                {l.assignedManager?.name ? ` · Atasan: ${stripGelar(l.assignedManager.name)}` : ""}
                                             </p>
                                         </div>
                                     </div>
-                                    <span className="badge badge-warning">Pending</span>
+                                    <span className={`badge ${l.assignedManagerId ? "badge-info" : "badge-warning"} shrink-0`}>
+                                        {l.assignedManagerId ? "Menunggu Atasan" : "Perlu ACC HR"}
+                                    </span>
                                 </div>
                             ))}
                         </div>

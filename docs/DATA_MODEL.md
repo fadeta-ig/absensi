@@ -2,7 +2,7 @@
 
 > **Purpose**: Persistent data and schema knowledge.  
 > **Source of Truth**: `prisma/schema.prisma` and live database tables.  
-> **Last Verified**: 2026-12-03
+> **Last Verified**: 2026-12-04
 
 Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **105 model Prisma** dan **33 enum**; setiap model dipetakan ke tabel fisik.
 
@@ -77,7 +77,7 @@ Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melal
 38. `EmployeePayrollComponent` (`employee_payroll_components`): Komponen gaji spesifik karyawan.
 39. `PayslipRecord` (`payslip_records`): Master slip gaji bulanan per karyawan.
 40. `PayslipItem` (`payslip_items`): Rincian baris slip gaji (`type`, `name`, `amount`).
-41. `LeaveRequest` (`leave_requests`): Permohonan cuti karyawan (`updatedAt` untuk sortir keputusan terbaru; kolom `workingDays` menyimpan snapshot hari kerja efektif saat pengajuan/persetujuan agar perubahan shift di kemudian hari tidak mengubah histori perhitungan kuota; indeks komposit `idx_leave_requests_emp_status_type` pada `[employeeId, status, type]`).
+41. `LeaveRequest` (`leave_requests`): Permohonan cuti karyawan (`updatedAt` untuk sortir keputusan terbaru; kolom `workingDays` menyimpan snapshot hari kerja efektif saat pengajuan/persetujuan agar perubahan shift di kemudian hari tidak mengubah histori perhitungan kuota; kolom alur persetujuan atasan langsung: `assignedManagerId` FK opsional ke `employees.employee_id` (`onDelete: SetNull`), `decidedByEmployeeId`, `decidedByUserId`, `decidedByNameSnapshot`, `decidedAt`, `decisionNote`, serta kolom status HR mengetahui: `hrAcknowledgedAt`, `hrAcknowledgedByUserId`, `hrAcknowledgedByName`; indeks komposit `idx_leave_requests_emp_status_type` pada `[employeeId, status, type]` dan `idx_leave_requests_manager_status` pada `[assignedManagerId, status]`).
 41b. `LeaveBalanceLedger` (`leave_balance_ledgers`): Buku besar mutasi saldo cuti tahunan (*append-only* audit ledger) dengan enum `LeaveLedgerEntryType` (`OPENING_BALANCE`, `ENTITLEMENT_UPDATE`, `LEAVE_APPROVED`, `LEAVE_REJECTED`, `LEAVE_DELETED`, `LEAVE_ADJUSTED`, `ANNUAL_RESET`, `MANUAL_ADJUSTMENT`). Mencatat `periodYear`, `deltaTotal`, `deltaUsed`, `balanceTotalAfter`, `balanceUsedAfter`, `remainingAfter`, relasi `employee` (`onDelete: Restrict`), relasi opsional `leaveRequest` (`onDelete: SetNull`), alasan, dan identitas aktor. Backfill awal idempoten melalui `prisma/backfillLeaveBalanceLedger.ts`.
 42. `OvertimeRequest` (`overtime_requests`): Permohonan lembur karyawan (`updatedAt` untuk sortir keputusan terbaru).
 43. `LetterRequest` (`letter_requests`): Permohonan surat keterangan resmi.

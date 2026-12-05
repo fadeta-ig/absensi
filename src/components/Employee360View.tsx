@@ -27,6 +27,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 
 import { formatDisplayDate, formatDisplayDateTime, formatDisplayTime, toDateString } from "@/lib/utils";
 import { getLeaveStatusLabel, getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
+import { ManagerLeaveApprovalList } from "@/components/monitoring/ManagerLeaveApprovalList";
 
 interface Employee360ViewProps {
     employee: Employee;
@@ -50,7 +51,12 @@ interface Employee360ViewProps {
     statusHistory?: EmployeeStatusHistory[];
     backLink: string;
     compact?: boolean;
+    initialTab?: string;
+    enableManagerLeaveApproval?: boolean;
+    pendingLeaveApprovalCount?: number;
 }
+
+const VALID_360_TABS = new Set(["attendance", "visits", "leaves", "assets", "status"]);
 
 export function Employee360View({
     employee,
@@ -63,9 +69,17 @@ export function Employee360View({
     assignedAssets,
     statusHistory,
     backLink,
-    compact = false
+    compact = false,
+    initialTab,
+    enableManagerLeaveApproval = false,
+    pendingLeaveApprovalCount = 0,
 }: Employee360ViewProps) {
-    const [activeTab, setActiveTab] = useState("attendance");
+    const resolvedInitialTab =
+        initialTab && VALID_360_TABS.has(initialTab) && (initialTab !== "status" || Boolean(statusHistory))
+            ? initialTab
+            : "attendance";
+    const [activeTab, setActiveTab] = useState(resolvedInitialTab);
+    const [livePendingLeaveCount, setLivePendingLeaveCount] = useState(pendingLeaveApprovalCount);
     const effectiveShiftTitle = effectiveShift?.source === "assignment"
         ? "Roster yang berlaku hari ini"
         : effectiveShift?.source === "fallback"
@@ -204,12 +218,17 @@ export function Employee360View({
                                 type="button"
                                 aria-pressed={activeTab === tab.id}
                                 onClick={() => setActiveTab(tab.id)}
-                                className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${activeTab === tab.id
+                                className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] inline-flex items-center justify-center gap-1.5 ${activeTab === tab.id
                                         ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm"
                                         : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
                                     }`}
                             >
-                                {tab.label}
+                                <span>{tab.label}</span>
+                                {tab.id === "leaves" && enableManagerLeaveApproval && livePendingLeaveCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold tabular-nums">
+                                        {livePendingLeaveCount}
+                                    </span>
+                                )}
                             </button>
                         ))}
                     </div>
@@ -266,28 +285,37 @@ export function Employee360View({
 
                     {/* Tab Content: Leave */}
                     {activeTab === "leaves" && (
-                        <ProfileHistoryTable
-                            title="Riwayat cuti"
-                            compact={compact}
-                            headers={["Periode", "Tipe", "Status"]}
-                            emptyMessage="Belum ada riwayat cuti"
-                            rows={recentLeaves.map(l => ({
-                                id: l.id,
-                                cells: [
-                                    <div key="dates" className="flex items-start gap-2">
-                                        <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]" />
-                                        <div className="font-medium text-[var(--text-primary)]">
-                                            <p>{formatDisplayDate(l.startDate)}</p>
-                                            <p className="text-xs text-[var(--text-muted)]">s/d {formatDisplayDate(l.endDate)}</p>
-                                        </div>
-                                    </div>,
-                                    <span key="type" className="badge badge-info">{getLeaveTypeLabel(l.type, "short")}</span>,
-                                    <span key="status" className={`badge ${l.status === "approved" ? "badge-success" : l.status === "pending" ? "badge-warning" : "badge-error"}`}>
-                                        {getLeaveStatusLabel(l.status)}
-                                    </span>,
-                                ],
-                            }))}
-                        />
+                        enableManagerLeaveApproval ? (
+                            <ManagerLeaveApprovalList
+                                mode="employee"
+                                targetEmployeeId={employee.employeeId}
+                                targetEmployeeName={employee.name}
+                                onPendingCountChange={setLivePendingLeaveCount}
+                            />
+                        ) : (
+                            <ProfileHistoryTable
+                                title="Riwayat cuti"
+                                compact={compact}
+                                headers={["Periode", "Tipe", "Status"]}
+                                emptyMessage="Belum ada riwayat cuti"
+                                rows={recentLeaves.map(l => ({
+                                    id: l.id,
+                                    cells: [
+                                        <div key="dates" className="flex items-start gap-2">
+                                            <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]" />
+                                            <div className="font-medium text-[var(--text-primary)]">
+                                                <p>{formatDisplayDate(l.startDate)}</p>
+                                                <p className="text-xs text-[var(--text-muted)]">s/d {formatDisplayDate(l.endDate)}</p>
+                                            </div>
+                                        </div>,
+                                        <span key="type" className="badge badge-info">{getLeaveTypeLabel(l.type, "short")}</span>,
+                                        <span key="status" className={`badge ${l.status === "approved" ? "badge-success" : l.status === "pending" ? "badge-warning" : "badge-error"}`}>
+                                            {getLeaveStatusLabel(l.status)}
+                                        </span>,
+                                    ],
+                                }))}
+                            />
+                        )
                     )}
 
                     {/* Tab Content: Assets */}

@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { Users, Search, Activity, Layers, RotateCcw } from "lucide-react";
+import { Users, Search, Activity, Layers, RotateCcw, CalendarCheck2 } from "lucide-react";
 import Link from "next/link";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import EmptyState from "@/components/ui/EmptyState";
+import PageHeader from "@/components/ui/PageHeader";
 import StateCard from "@/components/ui/StateCard";
 import StatusBadge from "@/components/ui/StatusBadge";
+import { MonitoringNavTabs } from "@/components/monitoring/MonitoringNavTabs";
 
 const MONITORING_FILTER_KEY = "employee-monitoring-filter";
 
@@ -38,6 +40,8 @@ interface Employee {
 
 export default function MonitoringPage() {
     const [employees, setEmployees] = useState<Employee[]>([]);
+    const [pendingLeaveTotal, setPendingLeaveTotal] = useState(0);
+    const [pendingLeaveByEmployee, setPendingLeaveByEmployee] = useState<Record<string, number>>({});
     const [search, setSearch] = useState(() => readMonitoringFilter().search ?? "");
     const [deptFilter, setDeptFilter] = useState(() => readMonitoringFilter().dept ?? "all");
 
@@ -63,10 +67,28 @@ export default function MonitoringPage() {
             setLoadError("");
             setForbidden(false);
             try {
-                const meRes = await fetch("/api/auth/me", { credentials: "same-origin" });
+                const [meRes, leaveMetaRes] = await Promise.all([
+                    fetch("/api/auth/me", { credentials: "same-origin" }),
+                    fetch("/api/employee/leave-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" }).catch(() => null),
+                ]);
+
+                let hasLeaveAccess = false;
+                if (leaveMetaRes && leaveMetaRes.ok) {
+                    const meta = await leaveMetaRes.json().catch(() => null);
+                    hasLeaveAccess = meta?.hasAccess === true;
+                    setPendingLeaveTotal(typeof meta?.pendingCount === "number" ? meta.pendingCount : 0);
+                    if (meta?.pendingByEmployeeId && typeof meta.pendingByEmployeeId === "object") {
+                        setPendingLeaveByEmployee(meta.pendingByEmployeeId as Record<string, number>);
+                    }
+                }
+
                 if (meRes.ok) {
                     const me = await meRes.json();
-                    if (!Array.isArray(me?.subordinates) || me.subordinates.length === 0) {
+                    const hasActiveSubs =
+                        typeof me?.hasSubordinates === "boolean"
+                            ? me.hasSubordinates
+                            : Array.isArray(me?.subordinates) && me.subordinates.length > 0;
+                    if (!hasActiveSubs && !hasLeaveAccess) {
                         setForbidden(true);
                         return;
                     }
@@ -101,14 +123,21 @@ export default function MonitoringPage() {
     }, [employees]);
 
     const filtered = useMemo(() => {
-        return employees.filter((e) => {
-            const matchSearch = e.name.toLowerCase().includes(search.toLowerCase()) ||
-                e.employeeId.toLowerCase().includes(search.toLowerCase()) ||
-                e.department.toLowerCase().includes(search.toLowerCase());
-            const matchDept = deptFilter === "all" || e.department === deptFilter;
-            return matchSearch && matchDept;
-        });
-    }, [employees, search, deptFilter]);
+        return employees
+            .filter((e) => {
+                const matchSearch = e.name.toLowerCase().includes(search.toLowerCase()) ||
+                    e.employeeId.toLowerCase().includes(search.toLowerCase()) ||
+                    e.department.toLowerCase().includes(search.toLowerCase());
+                const matchDept = deptFilter === "all" || e.department === deptFilter;
+                return matchSearch && matchDept;
+            })
+            .sort((a, b) => {
+                const pendingA = pendingLeaveByEmployee[a.employeeId] ?? 0;
+                const pendingB = pendingLeaveByEmployee[b.employeeId] ?? 0;
+                if (pendingA !== pendingB) return pendingB - pendingA;
+                return a.name.localeCompare(b.name, "id");
+            });
+    }, [employees, search, deptFilter, pendingLeaveByEmployee]);
 
     const totalPages = Math.ceil(filtered.length / pageSize) || 1;
     const paginatedEmployees = useMemo(() => {
@@ -147,17 +176,13 @@ export default function MonitoringPage() {
     return (
         <div className="space-y-5 animate-[fadeIn_0.5s_ease]">
             {/* Header */}
-            <div className="flex items-start justify-between">
-                <div>
-                    <h1 className="text-xl font-extrabold tracking-tight text-[var(--text-primary)] flex items-center gap-2">
-                        <Activity className="w-5 h-5 text-[var(--primary)]" />
-                        Monitoring Tim
-                    </h1>
-                    <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-1">
-                        Monitoring performa dan profil anggota tim Anda secara real-time.
-                    </p>
-                </div>
-            </div>
+            <PageHeader
+                title="Monitoring Tim"
+                subtitle="Pantau profil anggota tim dan putuskan pengajuan cuti bawahan langsung Anda."
+                icon={Activity}
+            />
+
+            <MonitoringNavTabs pendingLeaveCount={pendingLeaveTotal} />
 
             {/* Filter Bar */}
             <div className="emp-surface p-4 space-y-3">
@@ -212,13 +237,17 @@ export default function MonitoringPage() {
             ) : (
                 <div className="space-y-4">
                     <div className="grid grid-cols-1 gap-3">
-                        {paginatedEmployees.map((e) => (
+                        {paginatedEmployees.map((e) => {
+                            const pendingLeaves = pendingLeaveByEmployee[e.employeeId] ?? 0;
+                            return (
                             <div
                                 key={e.id}
-                                className="emp-surface p-4 flex flex-col justify-between space-y-3 border-l-4 border-l-[var(--primary)]"
+                                className={`emp-surface p-4 flex flex-col justify-between space-y-3 border-l-4 ${
+                                    pendingLeaves > 0 ? "border-l-[var(--warning)]" : "border-l-[var(--primary)]"
+                                }`}
                             >
                                 {/* Card Header */}
-                                <div className="flex justify-between items-start">
+                                <div className="flex justify-between items-start gap-2">
                                     <div className="flex items-center gap-2.5 min-w-0">
                                         <div className="w-9 h-9 rounded-full bg-[var(--primary)] text-white flex items-center justify-center font-bold text-xs shrink-0">
                                             {e.name.charAt(0)}
@@ -228,9 +257,16 @@ export default function MonitoringPage() {
                                             <p className="text-[10px] text-[var(--text-muted)] font-mono">{e.employeeId}</p>
                                         </div>
                                     </div>
-                                    <StatusBadge tone={e.isActive ? "success" : "danger"} className="shrink-0">
-                                        {e.isActive ? "Aktif" : "Nonaktif"}
-                                    </StatusBadge>
+                                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                                        {pendingLeaves > 0 && (
+                                            <StatusBadge tone="warning">
+                                                {pendingLeaves} cuti menunggu
+                                            </StatusBadge>
+                                        )}
+                                        <StatusBadge tone={e.isActive ? "success" : "danger"}>
+                                            {e.isActive ? "Aktif" : "Nonaktif"}
+                                        </StatusBadge>
+                                    </div>
                                 </div>
 
                                 {/* Card Content */}
@@ -241,22 +277,32 @@ export default function MonitoringPage() {
                                     </div>
                                     <div className="flex justify-between">
                                         <span className="text-[var(--text-muted)]">Jabatan</span>
-                                        <span className="font-medium text-[var(--text-primary)] truncate max-w-[120px]">{e.position}</span>
+                                        <span className="font-medium text-[var(--text-primary)] truncate max-w-[160px]">{e.position}</span>
                                     </div>
                                 </div>
 
                                 {/* Action */}
-                                <div className="pt-1">
+                                <div className="pt-1 flex flex-wrap gap-2">
+                                    {pendingLeaves > 0 && (
+                                        <Link
+                                            href={`/employee/monitoring/${e.id}?tab=leaves`}
+                                            className="btn btn-primary btn-sm flex-1 min-h-[40px] flex items-center justify-center gap-1.5 text-xs"
+                                        >
+                                            <CalendarCheck2 className="w-3.5 h-3.5" />
+                                            Tinjau Cuti ({pendingLeaves})
+                                        </Link>
+                                    )}
                                     <Link
                                         href={`/employee/monitoring/${e.id}`}
-                                        className="btn btn-secondary btn-sm w-full flex items-center justify-center gap-1.5 text-xs"
+                                        className="btn btn-secondary btn-sm flex-1 min-h-[40px] flex items-center justify-center gap-1.5 text-xs"
                                     >
                                         <Layers className="w-3.5 h-3.5 text-[var(--success)]" />
                                         Lihat Profil 360
                                     </Link>
                                 </div>
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>
 
                     <div className="emp-surface overflow-hidden">
