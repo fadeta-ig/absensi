@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     createLeaveRequest: vi.fn(),
     createLeaveRequestsBatch: vi.fn(),
     updateLeaveRequestsBulk: vi.fn(),
+    acknowledgeLeaveRequestsByHr: vi.fn(),
     deleteLeaveRequest: vi.fn(),
     getEmployeeLeaveBalance: vi.fn(),
     employeeFindUnique: vi.fn(),
@@ -29,7 +30,9 @@ vi.mock("@/lib/services/leaveService", () => ({
     createLeaveRequestsBatch: mocks.createLeaveRequestsBatch,
     updateLeaveRequest: vi.fn(),
     updateLeaveRequestsBulk: mocks.updateLeaveRequestsBulk,
+    acknowledgeLeaveRequestsByHr: mocks.acknowledgeLeaveRequestsByHr,
     deleteLeaveRequest: mocks.deleteLeaveRequest,
+    resolveLeaveAttachmentLimitBytes: vi.fn(async () => 2 * 1024 * 1024),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -177,7 +180,56 @@ describe("leave POST dated-roster authority", () => {
         expect(response.status).toBe(200);
         const json = await response.json();
         expect(json.succeededIds).toEqual(["leave-b1", "leave-b2"]);
-        expect(mocks.updateLeaveRequestsBulk).toHaveBeenCalledWith(["leave-b1", "leave-b2"], "approved", expect.anything());
+        expect(mocks.updateLeaveRequestsBulk).toHaveBeenCalledWith(
+            ["leave-b1", "leave-b2"],
+            "approved",
+            expect.anything(),
+            expect.objectContaining({ mode: "hr" }),
+            undefined,
+        );
+    });
+
+    it("delegates PUT action=acknowledge to acknowledgeLeaveRequestsByHr for HR Mengetahui", async () => {
+        mocks.requireAuth.mockResolvedValue({
+            userId: "user-hr-1",
+            employeeId: null,
+            username: "WIG001",
+            name: "Admin HR",
+            role: "hr",
+            permissions: ["hr.manage"],
+        });
+        mocks.validateBody.mockResolvedValue({
+            data: {
+                id: "leave-mgr-1",
+                action: "acknowledge",
+            },
+        });
+        mocks.acknowledgeLeaveRequestsByHr.mockResolvedValue({
+            acknowledgedCount: 1,
+            ids: ["leave-mgr-1"],
+        });
+
+        const response = await PUT(new NextRequest("http://localhost/api/leave", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({}),
+        }));
+
+        expect(response.status).toBe(200);
+        const json = await response.json();
+        expect(json.acknowledgedCount).toBe(1);
+        expect(json.ids).toEqual(["leave-mgr-1"]);
+        expect(mocks.acknowledgeLeaveRequestsByHr).toHaveBeenCalledWith(
+            ["leave-mgr-1"],
+            expect.anything(),
+        );
+        expect(mocks.logAction).toHaveBeenCalledWith(
+            "ACKNOWLEDGE_LEAVE_HR",
+            "LEAVE_REQUEST",
+            expect.anything(),
+            "leave-mgr-1",
+            expect.objectContaining({ acknowledgedBy: "WIG001" }),
+        );
     });
 
     it("enforces hr.manage permission on DELETE /api/leave and returns restored quota payload", async () => {

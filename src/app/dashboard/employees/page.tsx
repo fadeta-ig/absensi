@@ -17,6 +17,7 @@ import { exportToExcel } from "@/lib/export";
 import { useToast } from "@/components/Toast";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useTablePagination } from "@/hooks/useTablePagination";
+import { stripGelar } from "@/lib/utils/formatters";
 
 interface ShiftDay { dayOfWeek: number; startTime: string; endTime: string; isOff: boolean; }
 interface WorkShift { id: string; name: string; isDefault: boolean; days: ShiftDay[]; }
@@ -26,6 +27,8 @@ interface Employee {
     department: string; division?: string | null; position: string; isActive: boolean; joinDate: string; shiftId?: string;
     employmentType: "PERMANENT" | "CONTRACT" | "PROBATION" | "INTERN";
     bypassLocation: boolean; locations?: { id: string; name: string }[];
+    managerId?: string | null;
+    manager?: { id: string; employeeId: string; name: string; isActive?: boolean } | null;
 }
 
 function EmployeesPageContent() {
@@ -47,6 +50,7 @@ function EmployeesPageContent() {
     const [departmentFilter, setDepartmentFilter] = useState("all");
     const [typeFilter, setTypeFilter] = useState("all");
     const [shiftFilter, setShiftFilter] = useState("all");
+    const [managerFilter, setManagerFilter] = useState<"all" | "has_manager" | "no_manager">("all");
 
     // Multi-Select
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -130,14 +134,19 @@ null>(null);
                 || employee.employmentType === typeFilter;
             const matchesShift = shiftFilter === "all"
                 || (rosterMap[employee.employeeId]?.shiftId ?? employee.shiftId) === shiftFilter;
+            const hasActiveManager = Boolean(employee.managerId && employee.manager?.isActive !== false);
+            const matchesManager = managerFilter === "all"
+                || (managerFilter === "has_manager" ? hasActiveManager : !hasActiveManager);
             const matchesSearch = !query
                 || employee.name.toLowerCase().includes(query)
                 || employee.employeeId.toLowerCase().includes(query)
                 || employee.department.toLowerCase().includes(query)
-                || Boolean(employee.division?.toLowerCase().includes(query));
-            return matchesStatus && matchesDivision && matchesDepartment && matchesType && matchesShift && matchesSearch;
+                || Boolean(employee.division?.toLowerCase().includes(query))
+                || Boolean(employee.manager?.name.toLowerCase().includes(query))
+                || Boolean(employee.managerId?.toLowerCase().includes(query));
+            return matchesStatus && matchesDivision && matchesDepartment && matchesType && matchesShift && matchesManager && matchesSearch;
         });
-    }, [employees, search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter, rosterMap]);
+    }, [employees, search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter, managerFilter, rosterMap]);
 
     // Pagination with URL sync, localStorage pageSize, and smart clamping
     const {
@@ -152,7 +161,7 @@ null>(null);
     });
 
     // Reset pagination to page 1 ONLY on explicit filter/search changes (not initial load)
-    const prevFiltersRef = useRef({ search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter });
+    const prevFiltersRef = useRef({ search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter, managerFilter });
     useEffect(() => {
         const prev = prevFiltersRef.current;
         if (
@@ -161,12 +170,13 @@ null>(null);
             prev.divisionFilter !== divisionFilter ||
             prev.departmentFilter !== departmentFilter ||
             prev.typeFilter !== typeFilter ||
-            prev.shiftFilter !== shiftFilter
+            prev.shiftFilter !== shiftFilter ||
+            prev.managerFilter !== managerFilter
         ) {
             resetPage();
-            prevFiltersRef.current = { search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter };
+            prevFiltersRef.current = { search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter, managerFilter };
         }
-    }, [search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter, resetPage]);
+    }, [search, statusFilter, divisionFilter, departmentFilter, typeFilter, shiftFilter, managerFilter, resetPage]);
 
     const totalPages = Math.ceil(filtered.length / pageSize) || 1;
     const paginatedEmployees = useMemo(() => {
@@ -239,9 +249,10 @@ null>(null);
         setDepartmentFilter("all");
         setTypeFilter("all");
         setShiftFilter("all");
+        setManagerFilter("all");
     };
 
-    const hasActiveFilters = Boolean(search || statusFilter !== "all" || divisionFilter !== "all" || departmentFilter !== "all" || typeFilter !== "all" || shiftFilter !== "all");
+    const hasActiveFilters = Boolean(search || statusFilter !== "all" || divisionFilter !== "all" || departmentFilter !== "all" || typeFilter !== "all" || shiftFilter !== "all" || managerFilter !== "all");
 
     const activeFilterCount = [
         Boolean(search),
@@ -250,6 +261,7 @@ null>(null);
         departmentFilter !== "all",
         typeFilter !== "all",
         shiftFilter !== "all",
+        managerFilter !== "all",
     ].filter(Boolean).length;
 
     const getShiftName = (sId?: string) => {
@@ -371,6 +383,7 @@ null>(null);
             department: e.department,
             division: e.division || "-",
             position: e.position,
+            manager: e.manager ? `${e.manager.name} (${e.manager.employeeId})` : "Langsung ke HR",
             status: e.isActive ? "Aktif" : "Nonaktif",
             employmentType: ({ PERMANENT: "Tetap", CONTRACT: "Kontrak", PROBATION: "Probation", INTERN: "Magang" } as const)[e.employmentType] || "Tetap",
             joinDate: e.joinDate ? new Date(e.joinDate).toLocaleDateString("id-ID") : "-"
@@ -386,6 +399,7 @@ null>(null);
                 { key: "department", label: "Departemen" },
                 { key: "division", label: "Divisi" },
                 { key: "position", label: "Jabatan" },
+                { key: "manager", label: "Atasan Langsung" },
                 { key: "employmentType", label: "Status Kerja" },
                 { key: "status", label: "Keaktifan" },
                 { key: "joinDate", label: "Tanggal Bergabung" }
@@ -436,7 +450,7 @@ null>(null);
                         <input
                             type="text"
                             className="form-input pl-10 w-full"
-                            placeholder="Cari nama, NIP, dept, atau divisi..."
+                            placeholder="Cari nama, NIP, dept, divisi, atau atasan..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                         />
@@ -502,23 +516,35 @@ null>(null);
                     </div>
                 </div>
 
-                {/* Secondary row: Status segmented toggle, Counter, and Reset */}
+                {/* Secondary row: Status segmented toggle, Manager approval scope, Counter, and Reset */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border)]">
-                    <div className="flex w-fit rounded-xl border border-[var(--border)] bg-[var(--secondary)]/40 p-1">
-                        {([
-                            { key: "all", label: "Semua", count: counts.all },
-                            { key: "active", label: "Aktif", count: counts.active },
-                            { key: "inactive", label: "Nonaktif", count: counts.inactive },
-                        ] as const).map((item) => (
-                            <button
-                                key={item.key}
-                                type="button"
-                                onClick={() => setStatusFilter(item.key)}
-                                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${statusFilter === item.key ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"}`}
-                            >
-                                {item.label} <span className="ml-1 opacity-70">{item.count}</span>
-                            </button>
-                        ))}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex w-fit rounded-xl border border-[var(--border)] bg-[var(--secondary)]/40 p-1">
+                            {([
+                                { key: "all", label: "Semua", count: counts.all },
+                                { key: "active", label: "Aktif", count: counts.active },
+                                { key: "inactive", label: "Nonaktif", count: counts.inactive },
+                            ] as const).map((item) => (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    onClick={() => setStatusFilter(item.key)}
+                                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${statusFilter === item.key ? "bg-[var(--card)] text-[var(--text-primary)] shadow-sm" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"}`}
+                                >
+                                    {item.label} <span className="ml-1 opacity-70">{item.count}</span>
+                                </button>
+                            ))}
+                        </div>
+                        <select
+                            className="form-select !py-1.5 text-xs w-auto min-w-[180px]"
+                            aria-label="Filter atasan langsung"
+                            value={managerFilter}
+                            onChange={(e) => setManagerFilter(e.target.value as "all" | "has_manager" | "no_manager")}
+                        >
+                            <option value="all">Semua Atasan Langsung</option>
+                            <option value="has_manager">Sudah ada Atasan Langsung</option>
+                            <option value="no_manager">Tanpa Atasan (Cuti ke HR)</option>
+                        </select>
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -564,6 +590,7 @@ null>(null);
                             <TableHead>Nama</TableHead>
                             <TableHead className="hidden md:table-cell">Dept / Divisi</TableHead>
                             <TableHead>Jabatan</TableHead>
+                            <TableHead className="hidden xl:table-cell">Atasan Langsung</TableHead>
                             <TableHead className="hidden lg:table-cell">Lokasi</TableHead>
                             <TableHead className="hidden lg:table-cell">Jam Kerja</TableHead>
                             <TableHead>Status</TableHead>
@@ -572,9 +599,9 @@ null>(null);
                     </TableHeader>
                     <TableBody>
                             {loadingEmployees ? (
-                                <tr><td colSpan={9} className="text-center py-12 text-sm text-[var(--text-muted)]"><Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[var(--primary)] opacity-60" />Memuat karyawan...</td></tr>
+                                <tr><td colSpan={10} className="text-center py-12 text-sm text-[var(--text-muted)]"><Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[var(--primary)] opacity-60" />Memuat karyawan...</td></tr>
                             ) : filtered.length === 0 ? (
-                                <tr><td colSpan={9} className="text-center py-10 text-sm text-[var(--text-muted)]">Tidak ada karyawan yang cocok dengan filter</td></tr>
+                                <tr><td colSpan={10} className="text-center py-10 text-sm text-[var(--text-muted)]">Tidak ada karyawan yang cocok dengan filter</td></tr>
                             ) : (
                                 paginatedEmployees.map((e) => {
                                     const isSelected = selectedIds.has(e.id);
@@ -607,7 +634,29 @@ null>(null);
                                                 <div className="text-xs font-semibold text-[var(--text-primary)]">{e.department}</div>
                                                 {e.division && <div className="text-[10px] text-[var(--text-muted)]">{e.division}</div>}
                                             </td>
-                                            <td className="text-xs">{e.position}</td>
+                                            <td className="text-xs">
+                                                <div>{e.position}</div>
+                                                <div className="text-[10px] text-[var(--text-muted)] xl:hidden mt-0.5">
+                                                    {e.manager ? `Atasan: ${stripGelar(e.manager.name)}` : "Cuti ke HR"}
+                                                </div>
+                                            </td>
+                                            <td className="hidden xl:table-cell text-xs">
+                                                {e.manager ? (
+                                                    <div>
+                                                        <p className="font-medium text-[var(--text-primary)] leading-tight">
+                                                            {stripGelar(e.manager.name)}
+                                                        </p>
+                                                        <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                                                            {e.manager.employeeId}
+                                                            {e.manager.isActive === false ? " (Nonaktif)" : ""}
+                                                        </p>
+                                                    </div>
+                                                ) : (
+                                                    <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--secondary)]/60 px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                                                        Langsung ke HR
+                                                    </span>
+                                                )}
+                                            </td>
                                             <td className="hidden lg:table-cell">
                                                 {e.bypassLocation ? (
                                                     <span className="text-[10px] text-blue-600 font-medium">Bypass</span>

@@ -85,6 +85,50 @@ describe("serve privat lampiran cuti", () => {
         expect(hr.status).toBe(200);
     });
 
+    it("mengizinkan atasan langsung (assignedManagerId) melihat lampiran bawahan, menolak atasan lain", async () => {
+        mockOwnedFile("%PDF-lampiran-bawahan");
+        mocks.leaveFindFirst.mockResolvedValue({
+            id: "leave-sub-1",
+            employeeId: "ID-25020044",
+            assignedManagerId: "ID-25040046",
+            attachmentMime: "application/pdf",
+        });
+
+        const request = new NextRequest(`http://localhost/api/leave/attachments/${LEAVE_FILENAME}`);
+
+        mocks.requireAuth.mockResolvedValue({
+            username: "ID-25040046",
+            employeeId: "ID-25040046",
+            permissions: ["employee.self"],
+        });
+        const managerRes = await GET_LEAVE(request, { params: Promise.resolve({ filename: LEAVE_FILENAME }) });
+        expect(managerRes.status).toBe(200);
+
+        mocks.requireAuth.mockResolvedValue({
+            username: "ID-24070021",
+            employeeId: "ID-24070021",
+            permissions: ["employee.self"],
+        });
+        const otherRes = await GET_LEAVE(request, { params: Promise.resolve({ filename: LEAVE_FILENAME }) });
+        expect(otherRes.status).toBe(403);
+
+        // Lampiran cuti historis (assignedManagerId=null) tetap dapat dibuka oleh atasan langsung aktif karyawan
+        mocks.leaveFindFirst.mockResolvedValue({
+            id: "leave-legacy-1",
+            employeeId: "ID-25020044",
+            assignedManagerId: null,
+            employee: { managerId: "ID-25040046" },
+            attachmentMime: "application/pdf",
+        });
+        mocks.requireAuth.mockResolvedValue({
+            username: "ID-25040046",
+            employeeId: "ID-25040046",
+            permissions: ["employee.self"],
+        });
+        const legacyMgrRes = await GET_LEAVE(request, { params: Promise.resolve({ filename: LEAVE_FILENAME }) });
+        expect(legacyMgrRes.status).toBe(200);
+    });
+
     it("404 bila baris lampiran tak dikenal atau berkas hilang", async () => {
         mocks.requireAuth.mockResolvedValue({ username: "WIG001", employeeId: "EMP001", permissions: ["hr.manage"] });
         mocks.leaveFindFirst.mockResolvedValue(null);

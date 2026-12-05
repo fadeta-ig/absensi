@@ -51,7 +51,7 @@ export function JobSection({
             <div className="grid grid-cols-2 gap-4">
                 <div className="form-group !mb-0">
                     <label className="form-label">Jabatan</label>
-                    <select className="form-select" value={form.positionId} onChange={(e) => setForm({ ...form, positionId: e.target.value, managerId: "" })} required>
+                    <select className="form-select" value={form.positionId} onChange={(e) => setForm({ ...form, positionId: e.target.value })} required>
                         <option value="">Pilih Jabatan</option>
                         {masterPositions.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
@@ -67,16 +67,19 @@ export function JobSection({
                 </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-                <div className="form-group !mb-0">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="form-group !mb-0 sm:col-span-2">
                     <label className="form-label"><span className="flex items-center gap-1"><UserCog className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Atasan Langsung</span></label>
                     <select className="form-select" value={form.managerId} onChange={(e) => setForm({ ...form, managerId: e.target.value })}>
-                        <option value="">Tidak Ada / Langsung ke CEO</option>
+                        <option value="">Tidak Ada (Persetujuan Cuti ke HR)</option>
                         {allEmployees
                             .filter(e => e.employeeId !== (initialData?.employeeId || ""))
                             .map(e => <option key={e.employeeId} value={e.employeeId}>{e.name} ({e.employeeId})</option>)
                         }
                     </select>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
+                        Jika diisi, persetujuan cuti yang masih menunggu maupun pengajuan baru otomatis diarahkan ke atasan ini, sementara HR hanya melihat dan menandai diketahui. Jika kosong, persetujuan ditangani langsung oleh HR.
+                    </p>
                 </div>
             </div>
 

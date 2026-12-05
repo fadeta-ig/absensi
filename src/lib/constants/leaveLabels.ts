@@ -112,3 +112,75 @@ export function getLeaveLedgerEntryLabel(entryType: string): string {
     }
     return entryType;
 }
+
+export interface LeaveWorkflowStepItem {
+    label: string;
+    state: "done" | "active" | "todo" | "failed";
+}
+
+export interface LeaveWorkflowSummaryInput {
+    status: string;
+    assignedManagerId?: string | null;
+    hrAcknowledgedAt?: string | null;
+}
+
+/**
+ * Label ringkas status pengajuan dengan konteks peninjau (Atasan Langsung vs HR).
+ */
+export function getLeaveApprovalStatusLabel(leave: LeaveWorkflowSummaryInput): string {
+    if (leave.status === "pending") {
+        return leave.assignedManagerId ? "Menunggu Atasan" : "Menunggu HR";
+    }
+    if (leave.status === "approved") return "Disetujui";
+    if (leave.status === "rejected") return "Ditolak";
+    return "Menunggu";
+}
+
+/**
+ * Label status "Diketahui HR" untuk pengajuan yang ditangani atasan langsung.
+ */
+export function getLeaveHrAcknowledgeLabel(leave: LeaveWorkflowSummaryInput): string {
+    if (!leave.assignedManagerId) return "Ditangani HR";
+    if (leave.status === "pending") return "Menunggu Atasan";
+    return leave.hrAcknowledgedAt ? "Diketahui HR" : "Belum Diketahui HR";
+}
+
+/**
+ * Stepper 3 tahap seragam (reuse bersama `<StepperTimeline />`) di portal karyawan, atasan, dan HR.
+ */
+export function buildLeaveStepperSteps(leave: LeaveWorkflowSummaryInput): LeaveWorkflowStepItem[] {
+    const hasManager = Boolean(leave.assignedManagerId);
+    const isApproved = leave.status === "approved";
+    const isRejected = leave.status === "rejected";
+    const isDecided = isApproved || isRejected;
+
+    if (hasManager) {
+        return [
+            { label: "Diajukan", state: "done" },
+            {
+                label: "Persetujuan Atasan",
+                state: isApproved ? "done" : isRejected ? "failed" : "active",
+            },
+            {
+                label: "Diketahui HR",
+                state: !isDecided
+                    ? "todo"
+                    : leave.hrAcknowledgedAt
+                        ? "done"
+                        : "active",
+            },
+        ];
+    }
+
+    return [
+        { label: "Diajukan", state: "done" },
+        {
+            label: "Persetujuan HR",
+            state: isApproved ? "done" : isRejected ? "failed" : "active",
+        },
+        {
+            label: "Selesai",
+            state: !isDecided ? "todo" : isApproved ? "done" : "failed",
+        },
+    ];
+}

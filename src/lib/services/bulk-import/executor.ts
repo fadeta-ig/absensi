@@ -8,6 +8,7 @@ import { applyEmployeePrivateData } from "@/lib/services/employeePrivateService"
 import { normalizeEmployeeId } from "@/lib/security/pii";
 import { SYSTEM_ROLES } from "@/lib/permissions";
 import { currentLeavePeriodYear, recordLeaveBalanceLedger } from "@/lib/services/leaveBalanceService";
+import { reassignPendingLeavesFromManager, syncPendingLeaveAssignedManager } from "@/lib/services/leaveRoutingService";
 import { prepareImport } from "./validator";
 import type { ImportOptions, ImportResult } from "./types";
 
@@ -180,7 +181,7 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
 
                 const current = await tx.employee.findUnique({
                     where: { employeeId: row.employeeId },
-                    select: { isActive: true, totalLeave: true, usedLeave: true },
+                    select: { isActive: true, managerId: true, totalLeave: true, usedLeave: true },
                 });
                 if (!current) throw new Error(`Karyawan ${row.employeeId} tidak ditemukan saat eksekusi.`);
                 const coreUpdate: Prisma.EmployeeUncheckedUpdateInput = {};
@@ -208,6 +209,9 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                 if (statusChanged) coreUpdate.statusChangedAt = new Date();
 
                 await tx.employee.update({ where: { employeeId: row.employeeId }, data: coreUpdate });
+                if (row.managerId !== undefined && (row.managerId ?? null) !== (current.managerId ?? null)) {
+                    await syncPendingLeaveAssignedManager(tx, row.employeeId, row.managerId ?? null);
+                }
                 if (row.totalLeave !== undefined && row.totalLeave !== null && row.totalLeave !== current.totalLeave) {
                     await recordLeaveBalanceLedger(tx, {
                         employeeId: row.employeeId,
@@ -239,6 +243,10 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                 if (statusChanged) {
                     const user = await tx.userAccount.findUnique({ where: { employeeId: row.employeeId }, select: { id: true } });
                     if (user && row.isActive === false) await tx.pushSubscription.deleteMany({ where: { userId: user.id } });
+                    if (row.isActive === false) {
+                        // Alihkan cuti pending bawahan agar tidak tertahan di atasan yang dinonaktifkan lewat impor massal.
+                        await reassignPendingLeavesFromManager(tx, row.employeeId, null);
+                    }
                     await tx.employeeStatusHistory.create({
                         data: {
                             employeeId: row.employeeId,

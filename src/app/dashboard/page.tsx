@@ -36,7 +36,16 @@ interface AnalyticsData {
 
 interface Employee { id: string; employeeId: string; name: string; department: string; position: string; isActive: boolean; }
 interface AttendanceRecord { employeeId: string; date: string; status: string; clockIn?: string; clockOut?: string; }
-interface LeaveRequest { id: string; employeeId: string; type: string; startDate: string; endDate: string; status: string; }
+interface LeaveRequest {
+    id: string;
+    employeeId: string;
+    type: string;
+    startDate: string;
+    endDate: string;
+    status: string;
+    assignedManagerId?: string | null;
+    assignedManager?: { employeeId: string; name: string } | null;
+}
 interface NewsItem { id: string; title: string; category: string; createdAt: string; }
 
 // ─── Page ─────────────────────────────────────────────────────

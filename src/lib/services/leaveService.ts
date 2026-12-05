@@ -26,6 +26,7 @@ import {
     type LeaveBalanceLedgerItem,
 } from "@/lib/services/leaveBalanceService";
 import type { AuditActor } from "@/lib/services/auditService";
+import { resolveActiveAssignedManagerId } from "@/lib/services/leaveRoutingService";
 
 export const DISCRETE_LEAVE_MAX_WINDOW_DAYS = 30;
 
@@ -92,6 +93,22 @@ export class LeaveConflictError extends Error {
     }
 }
 
+export class LeaveForbiddenError extends Error {
+    readonly statusCode = 403;
+    readonly code = "LEAVE_FORBIDDEN";
+    constructor(message: string) {
+        super(message);
+        this.name = "LeaveForbiddenError";
+    }
+}
+
+export interface LeaveDecisionAuthContext {
+    mode: "manager" | "hr";
+    employeeId?: string | null;
+    userId?: string | null;
+    displayName?: string | null;
+}
+
 /**
  * LeaveRequest untuk pembaca (page/modal): `attachment` adalah base64 lama
  * (baris lawas), `attachmentUrl` menunjuk serve privat bila ada path baru.
@@ -104,11 +121,16 @@ export interface LeaveRequestWithAttachment extends LeaveRequest {
 }
 
 export type LeaveRequestWithEmployee = LeaveRequestWithAttachment & {
+    canDecide?: boolean;
     employee: {
+        id?: string;
         name: string;
         employeeId: string;
         totalLeave: number;
         usedLeave: number;
+        managerId?: string | null;
+        departmentRel?: { name: string } | null;
+        positionRel?: { name: string } | null;
     };
     leaveBalance?: EmployeeLeaveBalance;
 };
@@ -208,44 +230,83 @@ export async function saveLeaveAttachment(
 
 /** Mapper aman: mengkonversi Date fields Prisma menjadi string ISO untuk LeaveRequest */
 function toLeaveRequest(row: Prisma.LeaveRequestGetPayload<Record<string, never>>): LeaveRequestWithAttachment {
-    const attachmentPath = (row as { attachmentPath?: string | null }).attachmentPath ?? null;
-    const attachmentMime = (row as { attachmentMime?: string | null }).attachmentMime ?? null;
-    const attachmentSize = (row as { attachmentSize?: number | null }).attachmentSize ?? null;
-    const workingDays = (row as { workingDays?: number | null }).workingDays ?? null;
+    const ext = row as unknown as {
+        attachmentPath?: string | null;
+        attachmentMime?: string | null;
+        attachmentSize?: number | null;
+        workingDays?: number | null;
+        assignedManagerId?: string | null;
+        assignedManager?: { employeeId: string; name: string; isActive?: boolean } | null;
+        decidedByEmployeeId?: string | null;
+        decidedByUserId?: string | null;
+        decidedByNameSnapshot?: string | null;
+        decidedAt?: Date | string | null;
+        decisionNote?: string | null;
+        hrAcknowledgedAt?: Date | string | null;
+        hrAcknowledgedByUserId?: string | null;
+        hrAcknowledgedByName?: string | null;
+    };
+    const attachmentPath = ext.attachmentPath ?? null;
+    const attachmentMime = ext.attachmentMime ?? null;
+    const attachmentSize = ext.attachmentSize ?? null;
+    const workingDays = ext.workingDays ?? null;
     return {
         id: row.id,
         employeeId: row.employeeId,
+        assignedManagerId: ext.assignedManagerId ?? null,
+        ...(ext.assignedManager !== undefined ? { assignedManager: ext.assignedManager } : {}),
         type: row.type as LeaveRequest["type"],
         startDate: row.startDate instanceof Date ? row.startDate.toISOString().split("T")[0] : String(row.startDate),
         endDate: row.endDate instanceof Date ? row.endDate.toISOString().split("T")[0] : String(row.endDate),
         ...(workingDays !== null ? { workingDays } : {}),
         reason: row.reason,
         status: row.status as LeaveRequest["status"],
+        decidedByEmployeeId: ext.decidedByEmployeeId ?? null,
+        decidedByUserId: ext.decidedByUserId ?? null,
+        decidedByNameSnapshot: ext.decidedByNameSnapshot ?? null,
+        decidedAt: ext.decidedAt instanceof Date ? ext.decidedAt.toISOString() : (ext.decidedAt ?? null),
+        decisionNote: ext.decisionNote ?? null,
+        hrAcknowledgedAt: ext.hrAcknowledgedAt instanceof Date ? ext.hrAcknowledgedAt.toISOString() : (ext.hrAcknowledgedAt ?? null),
+        hrAcknowledgedByUserId: ext.hrAcknowledgedByUserId ?? null,
+        hrAcknowledgedByName: ext.hrAcknowledgedByName ?? null,
         attachment: row.attachment ?? null,
         createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
-        // Dual reader: path baru → URL serve privat; kosong → base64 lama di `attachment`.
+        // Dual reader: path baru -> URL serve privat; kosong -> base64 lama di `attachment`.
         attachmentUrl: attachmentPath ? leaveAttachmentUrl(path.basename(attachmentPath)) : null,
         attachmentMime,
         attachmentSize,
     };
 }
 
-export async function getLeaveRequests(employeeId?: string): Promise<LeaveRequestWithEmployee[]> {
-    const rows = await prisma.leaveRequest.findMany({
-        where: employeeId ? { employeeId } : undefined,
-        include: {
-            employee: {
-                select: {
-                    name: true,
-                    employeeId: true,
-                    totalLeave: true,
-                    usedLeave: true,
-                },
-            },
+const leaveListInclude = {
+    employee: {
+        select: {
+            id: true,
+            name: true,
+            employeeId: true,
+            totalLeave: true,
+            usedLeave: true,
+            managerId: true,
+            departmentRel: { select: { name: true } },
+            positionRel: { select: { name: true } },
         },
-        orderBy: { createdAt: "desc" },
-    });
+    },
+    assignedManager: {
+        select: {
+            employeeId: true,
+            name: true,
+            isActive: true,
+        },
+    },
+} as const;
 
+async function enrichLeaveRowsWithBalances(
+    rows: Array<
+        Prisma.LeaveRequestGetPayload<Record<string, never>> & {
+            employee: LeaveRequestWithEmployee["employee"];
+        }
+    >,
+): Promise<LeaveRequestWithEmployee[]> {
     const mapped = rows.map((row) => ({
         ...toLeaveRequest(row),
         employee: row.employee,
@@ -290,6 +351,119 @@ export async function getLeaveRequests(employeeId?: string): Promise<LeaveReques
         ...item,
         ...(balanceByEmployee.has(item.employeeId) ? { leaveBalance: balanceByEmployee.get(item.employeeId) } : {}),
     }));
+}
+
+export async function getLeaveRequests(employeeId?: string): Promise<LeaveRequestWithEmployee[]> {
+    const rows = await prisma.leaveRequest.findMany({
+        where: employeeId ? { employeeId } : undefined,
+        include: leaveListInclude,
+        orderBy: { createdAt: "desc" },
+    });
+
+    return enrichLeaveRowsWithBalances(rows);
+}
+
+/**
+ * Mengambil seluruh pengajuan cuti bawahan langsung yang ditugaskan ke atasan tertentu (`assignedManagerId`).
+ * Pengajuan milik atasan itu sendiri selalu dikecualikan di level query (anti self-approval).
+ * Bila `targetEmployeeId` diberikan (dipakai Profil 360) dan karyawan tersebut saat ini adalah bawahan langsung,
+ * seluruh riwayat cuti karyawan (termasuk histori lama pra-fitur yang disetujui HR) turut ditampilkan read-only,
+ * sementara flag `canDecide` hanya `true` untuk baris `pending` yang ditugaskan ke atasan ini.
+ */
+export async function getManagerLeaveRequests(
+    managerEmployeeId: string,
+    targetEmployeeId?: string,
+): Promise<LeaveRequestWithEmployee[]> {
+    if (!managerEmployeeId) return [];
+    const normalizedTarget = targetEmployeeId?.trim();
+    if (normalizedTarget && normalizedTarget === managerEmployeeId) {
+        return [];
+    }
+
+    let isCurrentDirectSubordinate = false;
+    if (normalizedTarget && typeof prisma.employee?.findUnique === "function") {
+        const targetRow = await prisma.employee.findUnique({
+            where: { employeeId: normalizedTarget },
+            select: { managerId: true },
+        });
+        isCurrentDirectSubordinate = targetRow?.managerId === managerEmployeeId;
+    }
+
+    const whereClause = normalizedTarget
+        ? isCurrentDirectSubordinate
+            ? { employeeId: normalizedTarget }
+            : { assignedManagerId: managerEmployeeId, employeeId: normalizedTarget }
+        : {
+              assignedManagerId: managerEmployeeId,
+              employeeId: { not: managerEmployeeId },
+          };
+
+    const rows = await prisma.leaveRequest.findMany({
+        where: whereClause,
+        include: leaveListInclude,
+        orderBy: { createdAt: "desc" },
+    });
+
+    const enriched = await enrichLeaveRowsWithBalances(rows);
+    return enriched.map((item) => ({
+        ...item,
+        canDecide:
+            item.status === "pending" &&
+            item.assignedManagerId === managerEmployeeId &&
+            item.employeeId !== managerEmployeeId,
+    }));
+}
+
+/** Hitung cepat antrean cuti menunggu untuk badge navigasi atasan (memanfaatkan idx_leave_requests_manager_status). */
+export async function getManagerPendingLeaveCount(managerEmployeeId: string): Promise<number> {
+    if (!managerEmployeeId) return 0;
+    return prisma.leaveRequest.count({
+        where: {
+            assignedManagerId: managerEmployeeId,
+            status: "pending",
+            employeeId: { not: managerEmployeeId },
+        },
+    });
+}
+
+/**
+ * Hitung ringkas jumlah cuti pending per bawahan langsung dalam satu query teragregasi
+ * (dipakai untuk badge per kartu pada halaman Monitoring Tim + badge total sidebar).
+ */
+export async function getManagerPendingLeaveBreakdown(
+    managerEmployeeId: string,
+): Promise<{ pendingCount: number; pendingByEmployeeId: Record<string, number> }> {
+    if (!managerEmployeeId) {
+        return { pendingCount: 0, pendingByEmployeeId: {} };
+    }
+    const groupByFn = (
+        prisma.leaveRequest as unknown as {
+            groupBy?: (args: Record<string, unknown>) => Promise<Array<{ employeeId: string; _count: { _all: number } }>>;
+        }
+    ).groupBy;
+
+    if (typeof groupByFn === "function") {
+        const grouped = await groupByFn({
+            by: ["employeeId"],
+            where: {
+                assignedManagerId: managerEmployeeId,
+                status: "pending",
+                employeeId: { not: managerEmployeeId },
+            },
+            _count: { _all: true },
+        });
+        const pendingByEmployeeId: Record<string, number> = {};
+        let pendingCount = 0;
+        for (const row of grouped) {
+            const count = row._count._all;
+            pendingByEmployeeId[row.employeeId] = count;
+            pendingCount += count;
+        }
+        return { pendingCount, pendingByEmployeeId };
+    }
+
+    const pendingCount = await getManagerPendingLeaveCount(managerEmployeeId);
+    return { pendingCount, pendingByEmployeeId: {} };
 }
 
 function buildLeaveConflictError(conflict: {
@@ -487,11 +661,13 @@ export async function createLeaveRequest(data: Omit<LeaveRequest, "id">, opts?: 
     }
 
     const snapshotDays = data.type === "maternity" || data.type === "paternity" ? calendarDays : requestedDays;
+    const assignedManagerId = await resolveActiveAssignedManagerId(prisma, data.employeeId);
     const attachmentColumns = await resolveLeaveAttachmentColumns(data.attachment, opts?.attachmentMaxBytes);
     try {
         const row = await prisma.leaveRequest.create({
             data: {
                 employeeId: data.employeeId,
+                assignedManagerId,
                 type: data.type,
                 startDate: toUTCDateKey(startDate),
                 endDate: toUTCDateKey(endDate),
@@ -606,13 +782,17 @@ export async function createLeaveRequestsBatch(
     }
 
     // Simpan lampiran 1 kali ke disk privat untuk dipakai bersama oleh semua baris dalam batch
-    const attachmentColumns = await resolveLeaveAttachmentColumns(data.attachment, opts?.attachmentMaxBytes);
+    const [assignedManagerId, attachmentColumns] = await Promise.all([
+        resolveActiveAssignedManagerId(prisma, data.employeeId),
+        resolveLeaveAttachmentColumns(data.attachment, opts?.attachmentMaxBytes),
+    ]);
 
     try {
         const createOperations = normalizedDates.map((dateKey) =>
             prisma.leaveRequest.create({
                 data: {
                     employeeId: data.employeeId,
+                    assignedManagerId,
                     type: data.type,
                     startDate: toUTCDateKey(dateKey),
                     endDate: toUTCDateKey(dateKey),
@@ -665,6 +845,7 @@ export async function updateLeaveRequest(
     id: string,
     data: Partial<LeaveRequest>,
     actor?: AuditActor,
+    authContext?: LeaveDecisionAuthContext,
 ): Promise<LeaveRequest | null> {
     const { countWorkingDaysForEmployee } = await import("@/lib/services/shiftAssignmentService");
 
@@ -675,6 +856,34 @@ export async function updateLeaveRequest(
         });
 
         if (!existing) return null;
+
+        // Penegakan wewenang persetujuan berbasis assignedManagerId:
+        // - Ada atasan langsung (`assignedManagerId != null`) -> hanya atasan tsb (portal employee) yang berhak ACC/Tolak.
+        //   HR (`WIG001`) hanya melihat & menandai diketahui.
+        // - Tanpa atasan langsung (`assignedManagerId == null`) -> langsung menjadi wewenang HR (`WIG001`).
+        const assignedMgrId = (existing as { assignedManagerId?: string | null }).assignedManagerId ?? null;
+        if (authContext) {
+            if (authContext.mode === "manager") {
+                if (!authContext.employeeId) {
+                    throw new LeaveForbiddenError("Akun Anda tidak terhubung dengan data karyawan.");
+                }
+                if (existing.employeeId === authContext.employeeId) {
+                    throw new LeaveForbiddenError("Anda tidak dapat menyetujui atau menolak pengajuan cuti milik sendiri.");
+                }
+                if (!assignedMgrId || assignedMgrId !== authContext.employeeId) {
+                    throw new LeaveForbiddenError("Pengajuan cuti ini bukan berada di bawah persetujuan Anda.");
+                }
+                if (existing.status !== "pending") {
+                    throw new LeaveConflictError("Pengajuan cuti ini sudah diproses sebelumnya.");
+                }
+            } else if (authContext.mode === "hr") {
+                if (assignedMgrId !== null) {
+                    throw new LeaveForbiddenError(
+                        "Pengajuan cuti ini menjadi wewenang atasan langsung karyawan. Admin HR hanya dapat melihat dan menandai diketahui.",
+                    );
+                }
+            }
+        }
 
         const existingStartDate = toDateString(existing.startDate);
         const existingEndDate = toDateString(existing.endDate);
@@ -748,12 +957,29 @@ export async function updateLeaveRequest(
             nextWorkingDays = calendarDays;
         }
 
+        const isDecisionTransition = data.status === "approved" || data.status === "rejected";
+        const decidedAtNow = isDecisionTransition ? new Date() : undefined;
+        const decidedByName = authContext?.displayName ?? actor?.name ?? actor?.identifier ?? null;
+        const autoHrAck = isDecisionTransition && authContext?.mode === "hr";
+
         const updateLeaveData = {
             ...(data.status !== undefined && { status: data.status }),
             ...(data.startDate !== undefined && { startDate: toUTCDateKey(startDate) }),
             ...(data.endDate !== undefined && { endDate: toUTCDateKey(endDate) }),
             ...(nextWorkingDays !== undefined && { workingDays: nextWorkingDays }),
             ...(data.reason !== undefined && { reason: data.reason }),
+            ...(data.decisionNote !== undefined && { decisionNote: data.decisionNote || null }),
+            ...(isDecisionTransition && {
+                decidedByEmployeeId: authContext?.employeeId ?? null,
+                decidedByUserId: actor?.userId ?? authContext?.userId ?? null,
+                decidedByNameSnapshot: decidedByName,
+                decidedAt: decidedAtNow,
+            }),
+            ...(autoHrAck && {
+                hrAcknowledgedAt: decidedAtNow,
+                hrAcknowledgedByUserId: actor?.userId ?? authContext?.userId ?? null,
+                hrAcknowledgedByName: decidedByName,
+            }),
         };
 
         const leaveDelegate = tx.leaveRequest as typeof tx.leaveRequest & {
@@ -772,7 +998,8 @@ export async function updateLeaveRequest(
             throw new LeaveQuotaError("Sisa cuti karyawan tidak mencukupi untuk persetujuan ini.");
         }
 
-        // CAS (Compare-And-Swap) pada LeaveRequest: cegah dua request paralel memproses transisi status yang sama dua kali.
+        // CAS (Compare-And-Swap) pada LeaveRequest: cegah dua request paralel memproses transisi status
+        // yang sama dua kali, sekaligus cegah approval basi bila assignedManagerId baru saja dialihkan HR.
         let updatedRow: Prisma.LeaveRequestGetPayload<Record<string, never>>;
         if (typeof leaveDelegate.updateMany === "function") {
             const casResult = await leaveDelegate.updateMany({
@@ -781,6 +1008,7 @@ export async function updateLeaveRequest(
                     status: existing.status,
                     startDate: existing.startDate,
                     endDate: existing.endDate,
+                    ...(authContext ? { assignedManagerId: assignedMgrId } : {}),
                 },
                 data: updateLeaveData,
             });
@@ -1052,6 +1280,8 @@ export async function updateLeaveRequestsBulk(
     ids: string[],
     status: "approved" | "rejected",
     actor?: AuditActor,
+    authContext?: LeaveDecisionAuthContext,
+    decisionNote?: string | null,
 ): Promise<BulkLeaveUpdateOutcome> {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
     const updated: LeaveRequestWithAttachment[] = [];
@@ -1060,7 +1290,15 @@ export async function updateLeaveRequestsBulk(
 
     for (const id of uniqueIds) {
         try {
-            const row = await updateLeaveRequest(id, { status }, actor);
+            const row = await updateLeaveRequest(
+                id,
+                {
+                    status,
+                    ...(decisionNote !== undefined ? { decisionNote } : {}),
+                },
+                actor,
+                authContext,
+            );
             if (!row) {
                 failed.push({ id, error: "Permohonan cuti tidak ditemukan." });
                 continue;
@@ -1076,6 +1314,63 @@ export async function updateLeaveRequestsBulk(
     }
 
     return { updated, succeededIds, failed };
+}
+
+export interface HrAcknowledgeOutcome {
+    acknowledgedCount: number;
+    ids: string[];
+}
+
+/**
+ * Menandai pengajuan cuti yang sudah diputuskan atasan sebagai "Diketahui HR" (`WIG001`).
+ * Idempoten: baris yang belum diputuskan (masih `pending`) atau sudah ditandai diketahui akan dilewati.
+ */
+export async function acknowledgeLeaveRequestsByHr(
+    ids: string[],
+    actor: AuditActor,
+): Promise<HrAcknowledgeOutcome> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) {
+        return { acknowledgedCount: 0, ids: [] };
+    }
+
+    const now = new Date();
+    let eligibleIds = uniqueIds;
+    if (typeof prisma.leaveRequest?.findMany === "function") {
+        const eligibleRows = await prisma.leaveRequest.findMany({
+            where: {
+                id: { in: uniqueIds },
+                status: { in: ["approved", "rejected"] },
+                hrAcknowledgedAt: null,
+            },
+            select: { id: true },
+        });
+        if (Array.isArray(eligibleRows)) {
+            eligibleIds = eligibleRows.map((row) => row.id);
+        }
+    }
+
+    if (eligibleIds.length === 0) {
+        return { acknowledgedCount: 0, ids: [] };
+    }
+
+    const res = await prisma.leaveRequest.updateMany({
+        where: {
+            id: { in: eligibleIds },
+            status: { in: ["approved", "rejected"] },
+            hrAcknowledgedAt: null,
+        },
+        data: {
+            hrAcknowledgedAt: now,
+            hrAcknowledgedByUserId: actor.userId ?? null,
+            hrAcknowledgedByName: actor.name ?? actor.identifier,
+        },
+    });
+
+    return {
+        acknowledgedCount: res.count,
+        ids: res.count > 0 ? eligibleIds : [],
+    };
 }
 
 function assertSupportedLeaveRange(startDate: string, endDate: string): number {

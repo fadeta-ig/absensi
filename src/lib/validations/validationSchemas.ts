@@ -279,7 +279,7 @@ export const leaveRequestSchema = z.object({
             context.addIssue({
                 code: "custom",
                 path: ["dates"],
-                message: "Cuti melahirkan dan paternity harus menggunakan rentang tanggal mulai dan selesai.",
+                message: "Cuti melahirkan dan cuti ayah harus menggunakan rentang tanggal mulai dan selesai.",
             });
             return;
         }
@@ -314,14 +314,26 @@ export const leaveUpdateSchema = z.object({
         .min(1, "Pilih minimal 1 pengajuan cuti")
         .max(200, "Maksimal 200 pengajuan cuti dalam satu aksi massal")
         .optional(),
+    action: z.enum(["decide", "acknowledge"]).optional(),
     status: z.enum(["pending", "approved", "rejected"]).optional(),
     startDate: leaveStartDateSchema.optional(),
     endDate: leaveEndDateSchema.optional(),
     reason: z.string().optional(),
+    decisionNote: z.string().trim().max(500, "Catatan keputusan maksimal 500 karakter").nullable().optional(),
     attachment: z.string().nullable().optional(),
     // ⛔ employeeId tidak bisa diubah via update
 }).superRefine((data, context) => {
     const hasIds = Array.isArray(data.ids) && data.ids.length > 0;
+    if (data.action === "acknowledge") {
+        if (!hasIds && !data.id) {
+            context.addIssue({
+                code: "custom",
+                path: ["id"],
+                message: "Pilih pengajuan cuti yang ingin ditandai diketahui.",
+            });
+        }
+        return;
+    }
     if (hasIds) {
         if (data.status !== "approved" && data.status !== "rejected") {
             context.addIssue({

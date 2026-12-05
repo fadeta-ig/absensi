@@ -200,12 +200,26 @@ export type WorkShift = {
 export type LeaveRequest = {
     id: string;
     employeeId: string;
+    assignedManagerId?: string | null;
+    assignedManager?: {
+        employeeId: string;
+        name: string;
+        isActive?: boolean;
+    } | null;
     type: "annual" | "sick" | "personal" | "maternity" | "paternity";
     startDate: string;
     endDate: string;
     workingDays?: number | null;
     reason: string;
     status: "pending" | "approved" | "rejected";
+    decidedByEmployeeId?: string | null;
+    decidedByUserId?: string | null;
+    decidedByNameSnapshot?: string | null;
+    decidedAt?: string | null;
+    decisionNote?: string | null;
+    hrAcknowledgedAt?: string | null;
+    hrAcknowledgedByUserId?: string | null;
+    hrAcknowledgedByName?: string | null;
     attachment?: string | null;
     createdAt: string;
 };

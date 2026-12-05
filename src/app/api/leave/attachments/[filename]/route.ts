@@ -26,12 +26,23 @@ export async function GET(
 
         const leave = await prisma.leaveRequest.findFirst({
             where: { attachmentPath: filename },
-            select: { id: true, employeeId: true, attachmentMime: true },
+            select: {
+                id: true,
+                employeeId: true,
+                assignedManagerId: true,
+                attachmentMime: true,
+                employee: { select: { managerId: true } },
+            },
         });
         if (!leave) {
             return NextResponse.json({ error: "Berkas lampiran tidak ditemukan." }, { status: 404 });
         }
-        if (!canManageHr(session) && leave.employeeId !== session.employeeId) {
+        const isAssignedManager = Boolean(session.employeeId) && leave.assignedManagerId === session.employeeId;
+        const isCurrentDirectManager =
+            Boolean(session.employeeId) &&
+            leave.employeeId !== session.employeeId &&
+            leave.employee?.managerId === session.employeeId;
+        if (!canManageHr(session) && leave.employeeId !== session.employeeId && !isAssignedManager && !isCurrentDirectManager) {
             return forbiddenResponse();
         }
 

@@ -116,6 +116,8 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     const [monitorVisible, setMonitorVisible] = useState(false);
     const [assetTasksVisible, setAssetTasksVisible] = useState(false);
     const [assetTasksOpenCount, setAssetTasksOpenCount] = useState(0);
+    const [leaveApprovalsVisible, setLeaveApprovalsVisible] = useState(false);
+    const [leaveApprovalsPendingCount, setLeaveApprovalsPendingCount] = useState(0);
     const fetchedRef = useRef(false);
 
     const checkAuth = useCallback(async () => {
@@ -141,7 +143,10 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
             }
             setUser({
                 ...data,
-                hasSubordinates: Array.isArray(data.subordinates) && data.subordinates.length > 0,
+                hasSubordinates:
+                    typeof data.hasSubordinates === "boolean"
+                        ? data.hasSubordinates
+                        : Array.isArray(data.subordinates) && data.subordinates.length > 0,
             });
         } catch (error) {
             reportClientError("EmployeeLayout", "Gagal memverifikasi sesi employee", error);
@@ -214,6 +219,24 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         };
     }, [user, pathname]);
 
+    // Persetujuan Cuti Tim tampil otomatis bagi atasan langsung (punya bawahan aktif atau riwayat approval).
+    useEffect(() => {
+        if (!user) return;
+        let cancelled = false;
+        fetch("/api/employee/leave-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((json: unknown) => {
+                if (cancelled || !json || typeof json !== "object") return;
+                const data = json as { hasAccess?: boolean; pendingCount?: number };
+                setLeaveApprovalsVisible(data.hasAccess === true);
+                setLeaveApprovalsPendingCount(typeof data.pendingCount === "number" ? data.pendingCount : 0);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [user, pathname]);
+
     useEffect(() => subscribeAuthChanged((event) => {
         if (event.reason === "logout") {
             clearAllEmployeeDrafts();
@@ -238,21 +261,34 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         return <AppShellLoading message="Memuat..." />;
     }
 
-    // Monitoring Tim hanya untuk karyawan yang punya bawahan (berdasarkan pohon managerId)
-    const monitoringNav = user.hasSubordinates ? (
+    // Menu Management: satu pintu Monitoring Tim (memuat Anggota Tim + Persetujuan Cuti + Profil 360)
+    const showManagementSection = Boolean(user.hasSubordinates || leaveApprovalsVisible);
+    const monitoringNav = showManagementSection ? (
         <div className="mt-4 pt-4 border-t border-[var(--border)]">
             <p className="text-[10px] font-bold text-[var(--text-muted)] px-3 mb-2 uppercase tracking-widest">
                 Management
             </p>
             <button
                 onClick={() => router.push("/employee/monitoring")}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 w-full text-left ${pathname === "/employee/monitoring"
+                className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 w-full text-left ${pathname.startsWith("/employee/monitoring")
                     ? "bg-[var(--primary)] text-white shadow-sm"
                     : "text-[var(--text-secondary)] hover:bg-[var(--secondary)] hover:text-[var(--text-primary)]"
                     }`}
             >
-                <Users className="w-[18px] h-[18px] shrink-0" />
-                <span>Monitoring Tim</span>
+                <span className="flex items-center gap-3 min-w-0">
+                    <Users className="w-[18px] h-[18px] shrink-0" />
+                    <span className="truncate">Monitoring Tim</span>
+                </span>
+                {leaveApprovalsPendingCount > 0 && (
+                    <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${pathname.startsWith("/employee/monitoring")
+                            ? "bg-white/20 text-white"
+                            : "bg-amber-500 text-white"
+                            }`}
+                    >
+                        {leaveApprovalsPendingCount}
+                    </span>
+                )}
             </button>
         </div>
     ) : null;

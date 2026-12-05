@@ -78,13 +78,41 @@ export async function backfillLeaveBalanceLedger(client?: PrismaClient) {
             await prisma.leaveBalanceLedger.createMany({ data: ledgerToCreate });
         }
 
+        // 3. Backfill assignedManagerId for any pending leave requests whose employee has an active direct manager
+        const pendingWithoutManager = await prisma.leaveRequest.findMany({
+            where: { status: "pending", assignedManagerId: null },
+            select: {
+                id: true,
+                employeeId: true,
+                employee: {
+                    select: {
+                        managerId: true,
+                        manager: { select: { employeeId: true, isActive: true } },
+                    },
+                },
+            },
+        });
+
+        let syncedPendingManagers = 0;
+        for (const pending of pendingWithoutManager) {
+            const mgr = pending.employee?.manager;
+            if (mgr && mgr.isActive && mgr.employeeId !== pending.employeeId) {
+                await prisma.leaveRequest.update({
+                    where: { id: pending.id },
+                    data: { assignedManagerId: mgr.employeeId },
+                });
+                syncedPendingManagers += 1;
+            }
+        }
+
         console.log(
-            `[backfillLeaveBalanceLedger] Done: workingDays backfilled=${updatedLeavesCount}, opening ledger rows inserted=${ledgerToCreate.length} (total employees=${employees.length}, year=${currentYear}).`,
+            `[backfillLeaveBalanceLedger] Done: workingDays backfilled=${updatedLeavesCount}, opening ledger rows inserted=${ledgerToCreate.length}, pending assignedManagerId synced=${syncedPendingManagers} (total employees=${employees.length}, year=${currentYear}).`,
         );
 
         return {
             updatedLeavesCount,
             insertedLedgerCount: ledgerToCreate.length,
+            syncedPendingManagers,
             totalEmployees: employees.length,
             periodYear: currentYear,
         };
