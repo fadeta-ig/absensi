@@ -1,148 +1,140 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse, validateBody } from "@/lib/middleware/apiGuard";
-import { prisma } from "@/lib/prisma";
 import { z } from "zod";
+import {
+    forbiddenResponse,
+    requireAuth,
+    serverErrorResponse,
+    unauthorizedResponse,
+    validateBody,
+} from "@/lib/middleware/apiGuard";
+import {
+    LETTER_NOTES_MAX_LENGTH,
+    LETTER_PURPOSE_MAX_LENGTH,
+    LETTER_PURPOSE_MIN_LENGTH,
+    LETTER_TYPES,
+} from "@/lib/constants/letterLabels";
 import logger from "@/lib/logger";
+import { PERMISSIONS } from "@/lib/permissions";
+import {
+    createLetterRequest,
+    LetterRequestNotFoundError,
+    listAllLetterRequests,
+    listEmployeeLetterRequests,
+    updateLetterRequestStatus,
+} from "@/lib/services/letterRequestService";
 
-// ─── Schema Validasi ──────────────────────────────────────────────────────────
-
-const LETTER_TYPES = ["SK_KERJA", "KET_PENGHASILAN", "KET_MASIH_BEKERJA", "BPJS"] as const;
-type LetterType = (typeof LETTER_TYPES)[number];
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
 
 const letterRequestCreateSchema = z.object({
-    type:    z.enum(LETTER_TYPES, { message: "Jenis surat tidak valid" }),
-    purpose: z.string().min(5, "Tujuan surat minimal 5 karakter").max(500, "Tujuan terlalu panjang"),
+    type: z.enum(LETTER_TYPES, { message: "Jenis surat tidak valid." }),
+    purpose: z
+        .string()
+        .trim()
+        .min(
+            LETTER_PURPOSE_MIN_LENGTH,
+            `Keperluan surat minimal ${LETTER_PURPOSE_MIN_LENGTH} karakter.`,
+        )
+        .max(
+            LETTER_PURPOSE_MAX_LENGTH,
+            `Keperluan surat maksimal ${LETTER_PURPOSE_MAX_LENGTH} karakter.`,
+        ),
 });
 
 const letterRequestUpdateSchema = z.object({
-    id:     z.string().min(1, "ID harus diisi"),
-    status: z.enum(["PROCESSING", "READY", "REJECTED"], { message: "Status tidak valid" }),
-    notes:  z.string().max(500, "Catatan terlalu panjang").nullable().optional(),
+    id: z.string().trim().min(1, "ID permintaan surat wajib diisi."),
+    status: z.enum(["PROCESSING", "READY", "REJECTED"], { message: "Status tidak valid." }),
+    notes: z
+        .string()
+        .max(LETTER_NOTES_MAX_LENGTH, `Catatan maksimal ${LETTER_NOTES_MAX_LENGTH} karakter.`)
+        .nullable()
+        .optional(),
 });
 
 export type LetterRequestCreateBody = z.infer<typeof letterRequestCreateSchema>;
 
-// ─── DTO ─────────────────────────────────────────────────────────────────────
-
-interface LetterRequestRow {
-    id: string;
-    employeeId: string;
-    type: string;
-    purpose: string;
-    status: string;
-    notes: string | null;
-    createdAt: Date;
-    updatedAt: Date;
+function isHrSession(session: { role?: string; permissions?: string[] }): boolean {
+    return (
+        session.role === "hr"
+        || Boolean(session.permissions?.includes(PERMISSIONS.HR_MANAGE))
+    );
 }
 
-interface LetterWithEmployee extends LetterRequestRow {
-    employee: { name: string };
+function hasEmployeeSelfAccess(session: {
+    employeeId?: string | null;
+    permissions?: string[];
+}): boolean {
+    return (
+        Boolean(session.employeeId)
+        && (session.permissions === undefined
+            || session.permissions.includes(PERMISSIONS.EMPLOYEE_SELF))
+    );
 }
-
-function toLetterDTO(row: LetterRequestRow, employeeName?: string) {
-    return {
-        id:           row.id,
-        type:         row.type as LetterType,
-        purpose:      row.purpose,
-        status:       row.status,
-        notes:        row.notes,
-        employeeId:   row.employeeId,
-        employeeName: employeeName ?? null,
-        createdAt:    row.createdAt.toISOString(),
-        updatedAt:    row.updatedAt.toISOString(),
-    };
-}
-
-// ─── GET ──────────────────────────────────────────────────────────────────────
-// HR → semua request (dengan nama karyawan)
-// Employee → hanya milik sendiri
 
 export async function GET() {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
 
     try {
-        if (session.role === "hr") {
-            const rows = await prisma.letterRequest.findMany({
-                orderBy: { createdAt: "desc" },
-                include: { employee: { select: { name: true } } },
-            });
-
-            return NextResponse.json(
-                rows.map((r) => {
-                    const row = r as unknown as LetterWithEmployee;
-                    return toLetterDTO(row, row.employee?.name);
-                })
-            );
+        if (isHrSession(session)) {
+            const rows = await listAllLetterRequests();
+            return NextResponse.json(rows, { headers: NO_STORE_HEADERS });
         }
-        if (!session.employeeId) return forbiddenResponse();
 
-        const rows = await prisma.letterRequest.findMany({
-            where: { employeeId: session.employeeId },
-            orderBy: { createdAt: "desc" },
-        });
+        if (!hasEmployeeSelfAccess(session) || !session.employeeId) {
+            return forbiddenResponse();
+        }
 
-        return NextResponse.json(rows.map((r) => toLetterDTO(r as unknown as LetterRequestRow)));
+        const rows = await listEmployeeLetterRequests(session.employeeId);
+        return NextResponse.json(rows, { headers: NO_STORE_HEADERS });
     } catch (err) {
         return serverErrorResponse("LetterRequestGET", err);
     }
 }
 
-// ─── POST ─────────────────────────────────────────────────────────────────────
-
 export async function POST(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!session.employeeId) return forbiddenResponse();
+    if (!hasEmployeeSelfAccess(session) || !session.employeeId) {
+        return forbiddenResponse();
+    }
 
     try {
         const result = await validateBody(request, letterRequestCreateSchema);
         if ("error" in result) return result.error;
 
-        const { type, purpose } = result.data;
-
-        const created = await prisma.letterRequest.create({
-            data: {
-                employeeId: session.employeeId,
-                type,
-                purpose,
-                status: "PENDING",
-            },
+        const created = await createLetterRequest(session.employeeId, result.data);
+        logger.info("LetterRequest created", {
+            id: created.id,
+            by: session.employeeId,
+            type: created.type,
         });
-
-        logger.info("LetterRequest created", { id: created.id, by: session.employeeId, type });
-        return NextResponse.json(toLetterDTO(created as unknown as LetterRequestRow), { status: 201 });
+        return NextResponse.json(created, { status: 201, headers: NO_STORE_HEADERS });
     } catch (err) {
         return serverErrorResponse("LetterRequestPOST", err);
     }
 }
 
-// ─── PATCH: HR update status surat ───────────────────────────────────────────
-
 export async function PATCH(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "hr") return forbiddenResponse();
+    if (!isHrSession(session)) return forbiddenResponse();
 
     try {
         const result = await validateBody(request, letterRequestUpdateSchema);
         if ("error" in result) return result.error;
 
         const { id, status, notes } = result.data;
-
-        const existing = await prisma.letterRequest.findUnique({ where: { id } });
-        if (!existing) {
-            return NextResponse.json({ error: "Permintaan surat tidak ditemukan" }, { status: 404 });
-        }
-
-        const updated = await prisma.letterRequest.update({
-            where: { id },
-            data: { status, notes: notes ?? existing.notes },
-        });
+        const updated = await updateLetterRequestStatus(id, { status, notes });
 
         logger.info("LetterRequest updated", { id, status, by: session.username });
-        return NextResponse.json(toLetterDTO(updated as unknown as LetterRequestRow));
+        return NextResponse.json(updated, { headers: NO_STORE_HEADERS });
     } catch (err) {
+        if (err instanceof LetterRequestNotFoundError) {
+            return NextResponse.json(
+                { error: err.message },
+                { status: err.statusCode, headers: NO_STORE_HEADERS },
+            );
+        }
         return serverErrorResponse("LetterRequestPATCH", err);
     }
 }
