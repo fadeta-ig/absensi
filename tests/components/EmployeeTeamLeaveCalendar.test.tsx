@@ -118,15 +118,15 @@ describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
         expect(screen.queryByText("Kalender Cuti")).not.toBeInTheDocument();
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-        // Always-visible "Hari ini" header button opens anchored popover on Today (Row 0 -> bottom placement)
-        const todayButton = await screen.findByRole("button", { name: "Lihat agenda hari ini" });
+        // "Hari ini" button is hidden on the current month; clicking today's date cell opens popover (Row 0 -> bottom placement)
+        expect(screen.queryByRole("button", { name: "Kembali ke bulan ini" })).not.toBeInTheDocument();
         await waitFor(() => {
-            expect(within(todayButton).getByText("1")).toBeInTheDocument();
+            expect(fetchMock).toHaveBeenCalledTimes(1);
         });
-        await user.click(todayButton);
+        const dec5Btn = document.querySelector('button[data-date="2026-12-05"]') as HTMLElement;
+        await user.click(dec5Btn);
 
         const todayDialog = screen.getByRole("dialog");
-        expect(todayButton).toHaveAttribute("aria-pressed", "true");
         expect(todayDialog).toHaveAttribute("data-placement", "bottom");
         expect(within(todayDialog).getByText("Arif Chandra Setiawan")).toBeInTheDocument();
         expect(within(todayDialog).getByText("(CUTI)")).toBeInTheDocument();
@@ -176,11 +176,11 @@ describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
         await user.click(screen.getByRole("button", { name: "Tutup detail tanggal" }));
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-        // Jump back to "Hari ini" -> reuses Dec 2026 cache without firing a 3rd fetch
+        // Jump back to "Hari ini" -> reuses Dec 2026 cache without firing a 3rd fetch and hides the button again
         expect(fetchMock).toHaveBeenCalledTimes(2);
         await user.click(screen.getByRole("button", { name: "Kembali ke bulan ini" }));
         expect(screen.getByText("Desember 2026")).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Lihat agenda hari ini" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Kembali ke bulan ini" })).not.toBeInTheDocument();
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
