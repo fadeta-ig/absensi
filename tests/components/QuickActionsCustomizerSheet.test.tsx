@@ -42,7 +42,9 @@ describe("QuickActionsCustomizerSheet", () => {
         // Gated module without permission is hidden from catalog
         expect(within(dialog).queryByText("Monitoring Tim")).not.toBeInTheDocument();
 
-        // Tapping an 8th menu while at 7/7 shows gentle limit warning
+        // Focus an item first, then tap an 8th menu while at 7/7 -> limit notice must still surface clearly
+        await user.click(within(dialog).getByRole("button", { name: "Ubah urutan Cuti" }));
+        expect(within(dialog).getByText("Posisi Cuti (#1)")).toBeInTheDocument();
         await user.click(within(dialog).getByRole("button", { name: /Jadwal Saya/i }));
         expect(
             within(dialog).getByText(
@@ -97,6 +99,8 @@ describe("QuickActionsCustomizerSheet", () => {
 
         const dialog = screen.getByRole("dialog");
         expect(within(dialog).getByText("Monitoring Tim")).toBeInTheDocument();
+        // Fail-closed: omitted equipment capabilities must NOT leak Inspeksi Alat
+        expect(within(dialog).queryByText("Inspeksi Alat")).not.toBeInTheDocument();
         expect(within(dialog).getByText("2/7")).toBeInTheDocument();
 
         await user.click(within(dialog).getByRole("button", { name: /Reset/i }));

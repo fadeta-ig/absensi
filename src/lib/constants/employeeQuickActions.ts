@@ -469,7 +469,8 @@ export function isEmployeeMenuVisible(
 
     const isTopViewOnly =
         caps.canTopViewEquipment === true && caps.canReviewEquipment !== true;
-    const fallbackEquipment = caps.canUseEquipment !== false && caps.canUseEquipment !== null;
+    // Fail-closed: modul inspeksi alat hanya muncul bila kapabilitas secara eksplisit true.
+    const fallbackEquipment = caps.canUseEquipment === true;
 
     switch (gate) {
         case "assetTasks":

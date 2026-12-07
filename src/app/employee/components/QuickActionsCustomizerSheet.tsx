@@ -84,19 +84,25 @@ function QuickActionsCustomizerSheetBody({
         [draftIds],
     );
 
+    const slotIndexById = useMemo(
+        () => new Map(draftIds.map((id, idx) => [id, idx])),
+        [draftIds],
+    );
+
     const isAtMax = draftIds.length >= QUICK_ACTION_MAX_ITEMS;
     const isAtDefault = areQuickActionListsEqual(draftIds, DEFAULT_QUICK_ACTION_IDS);
     const hasChanges = !areQuickActionListsEqual(draftIds, normalizedCurrent);
 
-    const focusedIndex = focusedId ? draftIds.indexOf(focusedId) : -1;
+    const focusedIndex = focusedId ? (slotIndexById.get(focusedId) ?? -1) : -1;
     const focusedMenu = focusedId ? EMPLOYEE_MENU_BY_ID.get(focusedId) ?? null : null;
 
     const handleToggleMenu = (id: EmployeeQuickActionId) => {
         setLimitNotice("");
-        const exists = draftIds.includes(id);
+        const exists = slotIndexById.has(id);
 
         if (exists) {
             if (draftIds.length <= QUICK_ACTION_MIN_ITEMS) {
+                setFocusedId(null);
                 setLimitNotice(`Minimal ${QUICK_ACTION_MIN_ITEMS} menu harus tetap terpasang.`);
                 return;
             }
@@ -106,6 +112,7 @@ function QuickActionsCustomizerSheetBody({
         }
 
         if (draftIds.length >= QUICK_ACTION_MAX_ITEMS) {
+            setFocusedId(null);
             setLimitNotice(
                 `Maksimal ${QUICK_ACTION_MAX_ITEMS} menu cepat. Hapus salah satu dulu untuk mengganti.`,
             );
@@ -218,7 +225,7 @@ function QuickActionsCustomizerSheetBody({
                                             type="button"
                                             onClick={() => handleToggleMenu(item.id)}
                                             aria-label={`Hapus ${item.label} dari menu cepat`}
-                                            className="absolute -top-1.5 right-1 w-5 h-5 rounded-full bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--destructive-bg)] hover:text-[var(--destructive-text)] hover:border-[var(--destructive-border)] shadow-sm flex items-center justify-center transition-colors"
+                                            className="absolute -top-1.5 right-1 w-5 h-5 rounded-full bg-[var(--card)] border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--destructive-bg)] hover:text-[var(--destructive-text)] hover:border-[var(--destructive-border)] shadow-sm flex items-center justify-center transition-colors after:content-[''] after:absolute after:-inset-1.5"
                                         >
                                             <X className="w-3 h-3 stroke-[2.5]" />
                                         </button>
@@ -278,6 +285,7 @@ function QuickActionsCustomizerSheetBody({
                         </div>
                     ) : (
                         <p
+                            role={limitNotice ? "status" : undefined}
                             className={`pt-2 border-t border-[var(--border)] text-[11px] ${
                                 limitNotice
                                     ? "font-medium text-[var(--warning)]"
@@ -299,7 +307,7 @@ function QuickActionsCustomizerSheetBody({
                         <div className="grid grid-cols-1 gap-1.5">
                             {group.items.map((item) => {
                                 const Icon = EMPLOYEE_MENU_ICONS[item.id];
-                                const slotIndex = draftIds.indexOf(item.id);
+                                const slotIndex = slotIndexById.get(item.id) ?? -1;
                                 const isSelected = slotIndex !== -1;
                                 const isDimmed = !isSelected && isAtMax;
 

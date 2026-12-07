@@ -110,6 +110,9 @@ export default function EmployeeHomePage() {
     }, []);
 
     useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+
         const loadHomeData = async () => {
             setLoadingData(true);
             setLoadError("");
@@ -126,18 +129,19 @@ export default function EmployeeHomePage() {
                     leaveApprovalCapsRes,
                     quickActionsRes,
                 ] = await Promise.all([
-                    fetch("/api/auth/me"),
-                    fetch("/api/news"),
-                    fetch("/api/attendance"),
-                    fetch("/api/employee/cleaning/capabilities").catch(() => null),
-                    fetch("/api/employee/equipment/capabilities").catch(() => null),
-                    fetch("/api/employee/meeting-capabilities").catch(() => null),
-                    fetch("/api/employee/greeting", { cache: "no-store" }).catch(() => null),
-                    fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store" }).catch(() => null),
-                    fetch("/api/employee/leave-approvals?countOnly=1", { cache: "no-store" }).catch(() => null),
-                    fetch("/api/employee/quick-actions", { cache: "no-store" }).catch(() => null),
+                    fetch("/api/auth/me", { signal }),
+                    fetch("/api/news", { signal }),
+                    fetch("/api/attendance", { signal }),
+                    fetch("/api/employee/cleaning/capabilities", { signal }).catch(() => null),
+                    fetch("/api/employee/equipment/capabilities", { signal }).catch(() => null),
+                    fetch("/api/employee/meeting-capabilities", { signal }).catch(() => null),
+                    fetch("/api/employee/greeting", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/leave-approvals?countOnly=1", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/quick-actions", { cache: "no-store", signal }).catch(() => null),
                 ]);
 
+                if (signal.aborted) return;
                 if (!userRes.ok) throw new Error(await getResponseErrorMessage(userRes, "Gagal memuat data profil."));
                 if (!newsRes.ok) throw new Error(await getResponseErrorMessage(newsRes, "Gagal memuat informasi perusahaan."));
                 if (!attendanceRes.ok) throw new Error(await getResponseErrorMessage(attendanceRes, "Gagal memuat data kehadiran."));
@@ -147,6 +151,7 @@ export default function EmployeeHomePage() {
                     newsRes.json(),
                     attendanceRes.json()
                 ]);
+                if (signal.aborted) return;
 
                 setUser(userData);
                 const resolvedUserId = typeof userData?.userId === "string" ? userData.userId : null;
@@ -233,17 +238,20 @@ export default function EmployeeHomePage() {
                 setNews(Array.isArray(newsData) ? newsData : []);
                 setAttendance(Array.isArray(attendanceData) ? attendanceData : []);
             } catch (err) {
+                if (signal.aborted) return;
                 reportClientError("EmployeeHomePage", "Gagal memuat data beranda employee", err);
                 const message = err instanceof Error ? err.message : "Gagal memuat data beranda.";
                 setLoadError(message);
                 toast(message, "error");
             } finally {
-                setLoadingData(false);
+                if (!signal.aborted) {
+                    setLoadingData(false);
+                }
             }
         };
 
         void loadHomeData();
-
+        return () => controller.abort();
     }, [toast]);
 
     const attendanceDate = serverContext.context?.shiftDate;
@@ -453,9 +461,10 @@ export default function EmployeeHomePage() {
                     </h2>
                     <button
                         type="button"
+                        disabled={loadingData}
                         onClick={() => setIsQuickActionsEditorOpen(true)}
                         aria-label="Atur menu cepat beranda"
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] shadow-sm transition-all duration-150 hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-[var(--primary)] active:scale-95"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] shadow-sm transition-all duration-150 hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-[var(--primary)] active:scale-95 disabled:opacity-50 disabled:pointer-events-none"
                     >
                         <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
                         <span>Atur</span>
@@ -562,7 +571,9 @@ export default function EmployeeHomePage() {
                 onClose={() => setIsAllMenusOpen(false)}
                 {...menuCapabilities}
                 pendingLeaveApprovalCount={leaveApprovalCaps.pendingCount}
-                onCustomizeQuickActions={() => setIsQuickActionsEditorOpen(true)}
+                onCustomizeQuickActions={
+                    loadingData ? undefined : () => setIsQuickActionsEditorOpen(true)
+                }
             />
 
             {/* ─── Quick Actions Customizer Sheet ─────────────── */}

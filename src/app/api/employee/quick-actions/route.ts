@@ -30,7 +30,7 @@ const quickActionsPutSchema = z.union([
     z
         .object({
             items: z
-                .array(z.string().trim().min(1))
+                .array(z.string().trim().min(1).max(40))
                 .min(
                     QUICK_ACTION_MIN_ITEMS,
                     `Pilih minimal ${QUICK_ACTION_MIN_ITEMS} menu cepat.`,
