@@ -24,7 +24,7 @@ Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Pr
 Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melalui deklarasi `@@map` pada schema Prisma:
 
 ### A. Autentikasi & RBAC (7 Model)
-1. `UserAccount` (`user_accounts`): Akun pengguna aplikasi. Kolom penting: `id`, `username`, `email`, `password_hash`, `session_version`, `is_active`, `employee_id`.
+1. `UserAccount` (`user_accounts`): Akun pengguna aplikasi. Kolom penting: `id`, `username`, `email`, `password_hash`, `session_version`, `is_active`, `employee_id`, `home_quick_actions` (JSON array ID modul kustom 1–7 item untuk Menu Cepat `/employee`; `NULL` = bawaan sistem).
 2. `Role` (`roles`): Peran sistem. Kolom penting: `id`, `code` (`SUPER_ADMIN`, `HR_ADMIN`, `GA_ADMIN`, `EMPLOYEE_USER`), `name`, `is_system`.
 3. `Permission` (`permissions`): Hak akses atomik. Kolom penting: `code` (`user.manage`, `hr.manage`, `ga.manage`, `employee.self`, `asset.read`).
 4. `UserRoleAssignment` (`user_role_assignments`): Pemetaan akun ke peran dengan audit pembuat (`assigned_by_user_id`).

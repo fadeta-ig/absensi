@@ -120,6 +120,7 @@ model UserAccount {
   lastLoginAt       DateTime? @map("last_login_at")
   passwordChangedAt DateTime? @map("password_changed_at")
   createdByUserId   String?   @map("created_by_user_id")
+  homeQuickActions  String?   @map("home_quick_actions") @db.Text
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 

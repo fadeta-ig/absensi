@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { 
-    Clock, CalendarOff, CalendarCheck2, Newspaper, ClipboardList, TrendingUp, 
-    ChevronRight, Receipt, Bell, LayoutDashboard, Loader2,
-    LayoutGrid, CalendarClock, ListChecks
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+    Bell,
+    CalendarCheck2,
+    ChevronRight,
+    ClipboardList,
+    LayoutGrid,
+    Loader2,
+    SlidersHorizontal,
+    TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
 import PushNotificationManager from "@/components/PushNotificationManager";
@@ -16,19 +21,55 @@ import {
     type GreetingQuoteLike,
     type GreetingRuleLike,
 } from "@/lib/greeting";
+import {
+    DEFAULT_QUICK_ACTION_IDS,
+    parseStoredQuickActionIds,
+    resolveVisibleQuickActionMenus,
+    sanitizeQuickActionIds,
+    type EmployeeMenuCapabilities,
+    type EmployeeQuickActionId,
+} from "@/lib/constants/employeeQuickActions";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import AllMenusSheet from "./components/AllMenusSheet";
+import QuickActionsCustomizerSheet from "./components/QuickActionsCustomizerSheet";
+import { EMPLOYEE_MENU_ICONS } from "./components/employeeMenuIcons";
 import EmployeeTeamLeaveCalendar from "@/components/employee/EmployeeTeamLeaveCalendar";
 import { useAttendanceServerContext } from "@/hooks/useAttendanceServerContext";
 
 interface NewsItem { id: string; title: string; audience?: "ALL" | "SELECTED"; }
 interface AttendanceRecord { date: string; clockIn?: string; clockOut?: string; status: string; }
 
+const QUICK_ACTIONS_STORAGE_PREFIX = "wits:home-quick-actions:v1:";
+
+function readUserQuickActionsCache(userId: string): EmployeeQuickActionId[] | null {
+    if (typeof window === "undefined") return null;
+    try {
+        return parseStoredQuickActionIds(
+            window.localStorage.getItem(`${QUICK_ACTIONS_STORAGE_PREFIX}${userId}`),
+        );
+    } catch {
+        return null;
+    }
+}
+
+function writeUserQuickActionsCache(userId: string, items: readonly EmployeeQuickActionId[]): void {
+    if (typeof window === "undefined") return;
+    try {
+        window.localStorage.setItem(
+            `${QUICK_ACTIONS_STORAGE_PREFIX}${userId}`,
+            JSON.stringify(items),
+        );
+    } catch {
+        // Abaikan bila storage browser penuh atau mode privat
+    }
+}
+
 export default function EmployeeHomePage() {
     const toast = useToast();
     const serverContext = useAttendanceServerContext();
     const [user, setUser] = useState<{ 
+        userId?: string;
         name: string; 
         employeeId: string; 
         avatarUrl?: string;
@@ -51,6 +92,11 @@ export default function EmployeeHomePage() {
     const [loadingData, setLoadingData] = useState(true);
     const [loadError, setLoadError] = useState("");
     const [isAllMenusOpen, setIsAllMenusOpen] = useState(false);
+    const [isQuickActionsEditorOpen, setIsQuickActionsEditorOpen] = useState(false);
+    const [savingQuickActions, setSavingQuickActions] = useState(false);
+    const [quickActionIds, setQuickActionIds] = useState<EmployeeQuickActionId[]>([
+        ...DEFAULT_QUICK_ACTION_IDS,
+    ]);
     const [greetingRules, setGreetingRules] = useState<GreetingRuleLike[]>([]);
     const [greetingQuotes, setGreetingQuotes] = useState<GreetingQuoteLike[]>([]);
     const [canEditGreeting, setCanEditGreeting] = useState(false);
@@ -64,22 +110,38 @@ export default function EmployeeHomePage() {
     }, []);
 
     useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+
         const loadHomeData = async () => {
             setLoadingData(true);
             setLoadError("");
             try {
-                const [userRes, newsRes, attendanceRes, capsRes, equipCapsRes, monitorCapsRes, greetingRes, assetTaskCapsRes, leaveApprovalCapsRes] = await Promise.all([
-                    fetch("/api/auth/me"),
-                    fetch("/api/news"),
-                    fetch("/api/attendance"),
-                    fetch("/api/employee/cleaning/capabilities").catch(() => null),
-                    fetch("/api/employee/equipment/capabilities").catch(() => null),
-                    fetch("/api/employee/meeting-capabilities").catch(() => null),
-                    fetch("/api/employee/greeting", { cache: "no-store" }).catch(() => null),
-                    fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store" }).catch(() => null),
-                    fetch("/api/employee/leave-approvals?countOnly=1", { cache: "no-store" }).catch(() => null),
+                const [
+                    userRes,
+                    newsRes,
+                    attendanceRes,
+                    capsRes,
+                    equipCapsRes,
+                    monitorCapsRes,
+                    greetingRes,
+                    assetTaskCapsRes,
+                    leaveApprovalCapsRes,
+                    quickActionsRes,
+                ] = await Promise.all([
+                    fetch("/api/auth/me", { signal }),
+                    fetch("/api/news", { signal }),
+                    fetch("/api/attendance", { signal }),
+                    fetch("/api/employee/cleaning/capabilities", { signal }).catch(() => null),
+                    fetch("/api/employee/equipment/capabilities", { signal }).catch(() => null),
+                    fetch("/api/employee/meeting-capabilities", { signal }).catch(() => null),
+                    fetch("/api/employee/greeting", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/leave-approvals?countOnly=1", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/quick-actions", { cache: "no-store", signal }).catch(() => null),
                 ]);
 
+                if (signal.aborted) return;
                 if (!userRes.ok) throw new Error(await getResponseErrorMessage(userRes, "Gagal memuat data profil."));
                 if (!newsRes.ok) throw new Error(await getResponseErrorMessage(newsRes, "Gagal memuat informasi perusahaan."));
                 if (!attendanceRes.ok) throw new Error(await getResponseErrorMessage(attendanceRes, "Gagal memuat data kehadiran."));
@@ -89,8 +151,29 @@ export default function EmployeeHomePage() {
                     newsRes.json(),
                     attendanceRes.json()
                 ]);
+                if (signal.aborted) return;
 
                 setUser(userData);
+                const resolvedUserId = typeof userData?.userId === "string" ? userData.userId : null;
+                try {
+                    const quickActionsJson =
+                        quickActionsRes && quickActionsRes.ok ? await quickActionsRes.json() : null;
+                    const serverItems = sanitizeQuickActionIds(quickActionsJson?.items);
+                    if (serverItems) {
+                        setQuickActionIds(serverItems);
+                        if (resolvedUserId) {
+                            writeUserQuickActionsCache(resolvedUserId, serverItems);
+                        }
+                    } else if (resolvedUserId) {
+                        const cached = readUserQuickActionsCache(resolvedUserId);
+                        if (cached) setQuickActionIds(cached);
+                    }
+                } catch {
+                    if (resolvedUserId) {
+                        const cached = readUserQuickActionsCache(resolvedUserId);
+                        if (cached) setQuickActionIds(cached);
+                    }
+                }
                 try {
                     const capsJson = capsRes && capsRes.ok ? await capsRes.json() : null;
                     const caps = capsJson?.data;
@@ -155,17 +238,20 @@ export default function EmployeeHomePage() {
                 setNews(Array.isArray(newsData) ? newsData : []);
                 setAttendance(Array.isArray(attendanceData) ? attendanceData : []);
             } catch (err) {
+                if (signal.aborted) return;
                 reportClientError("EmployeeHomePage", "Gagal memuat data beranda employee", err);
                 const message = err instanceof Error ? err.message : "Gagal memuat data beranda.";
                 setLoadError(message);
                 toast(message, "error");
             } finally {
-                setLoadingData(false);
+                if (!signal.aborted) {
+                    setLoadingData(false);
+                }
             }
         };
 
         void loadHomeData();
-
+        return () => controller.abort();
     }, [toast]);
 
     const attendanceDate = serverContext.context?.shiftDate;
@@ -187,6 +273,87 @@ export default function EmployeeHomePage() {
     const activeGreeting = greetingMoment
         ? resolveGreetingForMoment(greetingRules, greetingMoment, greetingQuotes)
         : FALLBACK_GREETING;
+
+    const menuCapabilities = useMemo<EmployeeMenuCapabilities>(
+        () => ({
+            hasSubordinates: Boolean(user?.hasSubordinates),
+            canReviewCleaning: cleaningCaps ? cleaningCaps.isReviewer : null,
+            canTopViewCleaning: cleaningCaps ? cleaningCaps.isTopViewer : null,
+            canUseEquipment: equipmentCaps
+                ? equipmentCaps.canExecute
+                    || equipmentCaps.canReview
+                    || equipmentCaps.canTopView
+                    || equipmentCaps.canApprove
+                : null,
+            canExecuteEquipment: equipmentCaps ? equipmentCaps.canExecute : null,
+            canReviewEquipment: equipmentCaps ? equipmentCaps.canReview : null,
+            canTopViewEquipment: equipmentCaps ? equipmentCaps.canTopView : null,
+            canApproveEquipment: equipmentCaps ? equipmentCaps.canApprove : null,
+            canManageEquipmentSettings: equipmentCaps ? equipmentCaps.canManageSettings : null,
+            canMonitorMeeting,
+            canEditGreeting,
+            canAccessAssetTasks,
+            canApproveLeave: leaveApprovalCaps.hasAccess,
+        }),
+        [
+            user?.hasSubordinates,
+            cleaningCaps,
+            equipmentCaps,
+            canMonitorMeeting,
+            canEditGreeting,
+            canAccessAssetTasks,
+            leaveApprovalCaps.hasAccess,
+        ],
+    );
+
+    const visibleQuickActions = useMemo(
+        () => resolveVisibleQuickActionMenus(quickActionIds, menuCapabilities),
+        [quickActionIds, menuCapabilities],
+    );
+
+    const handleSaveQuickActions = useCallback(
+        async (nextIds: EmployeeQuickActionId[]) => {
+            setSavingQuickActions(true);
+            try {
+                const res = await fetch("/api/employee/quick-actions", {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ items: nextIds }),
+                });
+                if (!res.ok) {
+                    throw new Error(
+                        await getResponseErrorMessage(
+                            res,
+                            "Susunan menu cepat belum dapat disimpan.",
+                        ),
+                    );
+                }
+                const payload = (await res.json()) as { items?: unknown };
+                const saved = sanitizeQuickActionIds(payload.items) ?? nextIds;
+                setQuickActionIds(saved);
+                if (user?.userId) {
+                    writeUserQuickActionsCache(user.userId, saved);
+                }
+                setIsQuickActionsEditorOpen(false);
+                toast("Menu cepat beranda diperbarui.", "success");
+            } catch (err) {
+                reportClientError(
+                    "EmployeeHomePage",
+                    "Gagal menyimpan susunan menu cepat",
+                    err,
+                );
+                toast(
+                    err instanceof Error
+                        ? err.message
+                        : "Susunan menu cepat belum dapat disimpan.",
+                    "error",
+                );
+            } finally {
+                setSavingQuickActions(false);
+            }
+        },
+        [toast, user?.userId],
+    );
 
     return (
         <div className="space-y-5">
@@ -286,41 +453,64 @@ export default function EmployeeHomePage() {
                 </Link>
             )}
 
-            {/* ─── Quick Actions ───────────────────────────────── */}
-            <div className="grid grid-cols-4 gap-y-4 gap-x-2">
-                {[
-                    { href: "/employee/leave", icon: CalendarOff, label: "Cuti", bg: "bg-rose-50 dark:bg-rose-950/40", color: "text-rose-600 dark:text-rose-400" },
-                    { href: "/employee/payslip", icon: Receipt, label: "Slip Gaji", bg: "bg-amber-50 dark:bg-amber-950/40", color: "text-amber-600 dark:text-amber-400" },
-                    { href: "/employee/overtime", icon: Clock, label: "Lembur", bg: "bg-sky-50 dark:bg-sky-950/40", color: "text-sky-600 dark:text-sky-400" },
-                    { href: "/employee/visits", icon: LayoutDashboard, label: "Kunjungan", bg: "bg-indigo-50 dark:bg-indigo-950/40", color: "text-indigo-600 dark:text-indigo-400" },
-                    { href: "/employee/documents", icon: Newspaper, label: "Dokumen", bg: "bg-orange-50 dark:bg-orange-950/40", color: "text-orange-600 dark:text-orange-400" },
-                    { href: "/employee/appointments", icon: CalendarClock, label: "E Meeting", bg: "bg-cyan-50 dark:bg-cyan-950/40", color: "text-cyan-600 dark:text-cyan-400" },
-                    { href: "/employee/my-tasks", icon: ListChecks, label: "Tugas Saya", bg: "bg-teal-50 dark:bg-teal-950/40", color: "text-teal-600 dark:text-teal-400" },
-                ].map((item) => (
-                    <Link key={item.href} href={item.href} className="flex flex-col items-center gap-1.5 group">
-                        <div className={`w-[52px] h-[52px] rounded-2xl ${item.bg} border border-[var(--border)] flex items-center justify-center transition-all duration-200 active:scale-95 group-hover:border-[var(--primary)]`}>
-                            <item.icon className={`w-[22px] h-[22px] ${item.color} stroke-[1.6]`} />
-                        </div>
-                        <span className="text-[10px] font-semibold text-[var(--text-secondary)] text-center leading-tight">
-                            {item.label}
-                        </span>
-                    </Link>
-                ))}
+            {/* ─── Quick Actions (Dinamis & Dapat Diatur) ──────── */}
+            <section aria-label="Menu Cepat" className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest">
+                        Menu Cepat
+                    </h2>
+                    <button
+                        type="button"
+                        disabled={loadingData}
+                        onClick={() => setIsQuickActionsEditorOpen(true)}
+                        aria-label="Atur menu cepat beranda"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] shadow-sm transition-all duration-150 hover:border-[color-mix(in_srgb,var(--primary)_45%,transparent)] hover:text-[var(--primary)] active:scale-95 disabled:opacity-50 disabled:pointer-events-none"
+                    >
+                        <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
+                        <span>Atur</span>
+                    </button>
+                </div>
 
-                <button
-                    type="button"
-                    onClick={() => setIsAllMenusOpen(true)}
-                    aria-label="Buka semua menu dan layanan WITS"
-                    className="flex flex-col items-center gap-1.5 group"
-                >
-                    <div className="w-[52px] h-[52px] rounded-2xl bg-[var(--accent)] border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] flex items-center justify-center transition-all duration-200 active:scale-95 group-hover:border-[var(--primary)]">
-                        <LayoutGrid className="w-[22px] h-[22px] text-[var(--primary)] stroke-[1.6]" />
-                    </div>
-                    <span className="text-[10px] font-semibold text-[var(--text-secondary)] group-hover:text-[var(--primary)] transition-colors text-center leading-tight">
-                        Lainnya
-                    </span>
-                </button>
-            </div>
+                <div className="grid grid-cols-4 gap-y-4 gap-x-2">
+                    {visibleQuickActions.map((item) => {
+                        const Icon = EMPLOYEE_MENU_ICONS[item.id];
+                        const badgeCount =
+                            item.id === "monitoring" && leaveApprovalCaps.pendingCount > 0
+                                ? leaveApprovalCaps.pendingCount
+                                : 0;
+
+                        return (
+                            <Link key={item.id} href={item.href} className="flex flex-col items-center gap-1.5 group">
+                                <div className={`relative w-[52px] h-[52px] rounded-2xl ${item.bg} border border-[var(--border)] flex items-center justify-center transition-all duration-200 active:scale-95 group-hover:border-[var(--primary)]`}>
+                                    <Icon className={`w-[22px] h-[22px] ${item.color} stroke-[1.6]`} />
+                                    {badgeCount > 0 && (
+                                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm">
+                                            {badgeCount}
+                                        </span>
+                                    )}
+                                </div>
+                                <span className="text-[10px] font-semibold text-[var(--text-secondary)] text-center leading-tight">
+                                    {item.label}
+                                </span>
+                            </Link>
+                        );
+                    })}
+
+                    <button
+                        type="button"
+                        onClick={() => setIsAllMenusOpen(true)}
+                        aria-label="Buka semua menu dan layanan WITS"
+                        className="flex flex-col items-center gap-1.5 group"
+                    >
+                        <div className="w-[52px] h-[52px] rounded-2xl bg-[var(--accent)] border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] flex items-center justify-center transition-all duration-200 active:scale-95 group-hover:border-[var(--primary)]">
+                            <LayoutGrid className="w-[22px] h-[22px] text-[var(--primary)] stroke-[1.6]" />
+                        </div>
+                        <span className="text-[10px] font-semibold text-[var(--text-secondary)] group-hover:text-[var(--primary)] transition-colors text-center leading-tight">
+                            Lainnya
+                        </span>
+                    </button>
+                </div>
+            </section>
 
             {/* ─── Kalender ────────────────────────────────────── */}
             <EmployeeTeamLeaveCalendar serverWibDate={serverContext.displayWibDate} />
@@ -379,20 +569,21 @@ export default function EmployeeHomePage() {
             <AllMenusSheet
                 isOpen={isAllMenusOpen}
                 onClose={() => setIsAllMenusOpen(false)}
-                hasSubordinates={Boolean(user?.hasSubordinates)}
-                canReviewCleaning={cleaningCaps ? cleaningCaps.isReviewer : null}
-                canTopViewCleaning={cleaningCaps ? cleaningCaps.isTopViewer : null}
-                canUseEquipment={equipmentCaps ? equipmentCaps.canExecute || equipmentCaps.canReview || equipmentCaps.canTopView || equipmentCaps.canApprove : null}
-                canExecuteEquipment={equipmentCaps ? equipmentCaps.canExecute : null}
-                canReviewEquipment={equipmentCaps ? equipmentCaps.canReview : null}
-                canTopViewEquipment={equipmentCaps ? equipmentCaps.canTopView : null}
-                canApproveEquipment={equipmentCaps ? equipmentCaps.canApprove : null}
-                canManageEquipmentSettings={equipmentCaps ? equipmentCaps.canManageSettings : null}
-                canMonitorMeeting={canMonitorMeeting}
-                canEditGreeting={canEditGreeting}
-                canAccessAssetTasks={canAccessAssetTasks}
-                canApproveLeave={leaveApprovalCaps.hasAccess}
+                {...menuCapabilities}
                 pendingLeaveApprovalCount={leaveApprovalCaps.pendingCount}
+                onCustomizeQuickActions={
+                    loadingData ? undefined : () => setIsQuickActionsEditorOpen(true)
+                }
+            />
+
+            {/* ─── Quick Actions Customizer Sheet ─────────────── */}
+            <QuickActionsCustomizerSheet
+                isOpen={isQuickActionsEditorOpen}
+                onClose={() => setIsQuickActionsEditorOpen(false)}
+                currentIds={quickActionIds}
+                capabilities={menuCapabilities}
+                saving={savingQuickActions}
+                onSave={handleSaveQuickActions}
             />
 
         </div>
