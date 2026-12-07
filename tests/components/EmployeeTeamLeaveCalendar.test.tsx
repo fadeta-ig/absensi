@@ -118,9 +118,13 @@ describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
         expect(screen.queryByText("Kalender Cuti")).not.toBeInTheDocument();
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-        // Today's quick summary trigger appears in footer and opens anchored popover on Today (Row 0 -> bottom placement)
-        const todayShortcut = await screen.findByRole("button", { name: "Hari ini: 1 cuti" });
-        await user.click(todayShortcut);
+        // "Hari ini" button is hidden on the current month; clicking today's date cell opens popover (Row 0 -> bottom placement)
+        expect(screen.queryByRole("button", { name: "Kembali ke bulan ini" })).not.toBeInTheDocument();
+        await waitFor(() => {
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+        const dec5Btn = document.querySelector('button[data-date="2026-12-05"]') as HTMLElement;
+        await user.click(dec5Btn);
 
         const todayDialog = screen.getByRole("dialog");
         expect(todayDialog).toHaveAttribute("data-placement", "bottom");
@@ -172,11 +176,11 @@ describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
         await user.click(screen.getByRole("button", { name: "Tutup detail tanggal" }));
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-        // Jump back to "Hari Ini" -> reuses Dec 2026 cache without firing a 3rd fetch
+        // Jump back to "Hari ini" -> reuses Dec 2026 cache without firing a 3rd fetch and hides the button again
         expect(fetchMock).toHaveBeenCalledTimes(2);
-        await user.click(screen.getByRole("button", { name: "Hari Ini" }));
+        await user.click(screen.getByRole("button", { name: "Kembali ke bulan ini" }));
         expect(screen.getByText("Desember 2026")).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Hari ini: 1 cuti" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Kembali ke bulan ini" })).not.toBeInTheDocument();
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 

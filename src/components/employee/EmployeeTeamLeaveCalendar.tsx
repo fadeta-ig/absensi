@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Loader2, RotateCcw, X } from "lucide-react";
 import { useGlobalHolidays } from "@/hooks/useGlobalHolidays";
 import { INDONESIAN_MONTHS } from "@/lib/birthdayUtils";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
@@ -458,9 +458,6 @@ export default function EmployeeTeamLeaveCalendar({
         [openDate, todayWib, tomorrowWib],
     );
 
-    const todayLeaves = leavesByDate.get(todayWib) ?? [];
-    const todayHolidays = holidaysByDate.get(todayWib) ?? [];
-
     const monthName = INDONESIAN_MONTHS[viewMonth - 1] ?? "";
 
     return (
@@ -469,8 +466,8 @@ export default function EmployeeTeamLeaveCalendar({
             aria-label="Kalender"
             className="emp-surface relative z-10"
         >
-            {/* Header kalender & navigasi bulan */}
-            <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2.5">
+            {/* Baris 1: Judul & tombol Hari ini (muncul saat berada di bulan lain) */}
+            <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2 min-h-[46px]">
                 <div className="flex items-center gap-1.5 shrink-0">
                     <h2 className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest flex items-center gap-1.5">
                         <CalendarDays className="w-3.5 h-3.5 text-[var(--primary)]" />
@@ -484,36 +481,41 @@ export default function EmployeeTeamLeaveCalendar({
                     )}
                 </div>
 
-                <div className="flex items-center gap-1 min-w-0">
-                    {!isViewingCurrentMonth && (
-                        <button
-                            type="button"
-                            onClick={handleJumpToday}
-                            className="mr-1 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[10px] font-bold text-[var(--accent-foreground)] transition-opacity hover:opacity-85 active:scale-95 shrink-0"
-                        >
-                            Hari Ini
-                        </button>
-                    )}
+                {!isViewingCurrentMonth && (
                     <button
                         type="button"
-                        onClick={() => handleStepMonth(-1)}
-                        aria-label="Bulan sebelumnya"
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+                        data-today-trigger="true"
+                        onClick={handleJumpToday}
+                        aria-label="Kembali ke bulan ini"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[color-mix(in_srgb,var(--primary)_45%,transparent)] bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--primary)] shadow-sm transition-all duration-150 hover:bg-[color-mix(in_srgb,var(--primary)_14%,transparent)] active:scale-95 shrink-0"
                     >
-                        <ChevronLeft className="w-4 h-4" />
+                        <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Hari ini</span>
                     </button>
-                    <span className="text-xs font-bold text-[var(--text-primary)] min-w-[104px] text-center tabular-nums">
-                        {monthName} {viewYear}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => handleStepMonth(1)}
-                        aria-label="Bulan berikutnya"
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
-                    >
-                        <ChevronRight className="w-4 h-4" />
-                    </button>
-                </div>
+                )}
+            </div>
+
+            {/* Baris 2: Navigasi bulan terpusat */}
+            <div className="flex items-center justify-between px-3 pb-2">
+                <button
+                    type="button"
+                    onClick={() => handleStepMonth(-1)}
+                    aria-label="Bulan sebelumnya"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+                >
+                    <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-xs font-bold text-[var(--text-primary)] text-center tabular-nums">
+                    {monthName} {viewYear}
+                </span>
+                <button
+                    type="button"
+                    onClick={() => handleStepMonth(1)}
+                    aria-label="Bulan berikutnya"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+                >
+                    <ChevronRight className="w-4 h-4" />
+                </button>
             </div>
 
             {/* Baris hari (Min - Sab) */}
@@ -815,32 +817,6 @@ export default function EmployeeTeamLeaveCalendar({
                         className="text-[10px] font-bold text-[var(--primary)] underline shrink-0"
                     >
                         Coba lagi
-                    </button>
-                ) : isViewingCurrentMonth && !isLoadingLeaves && todayLeaves.length > 0 ? (
-                    <button
-                        type="button"
-                        data-today-trigger="true"
-                        onClick={() => handleToggleDate(todayWib)}
-                        className="rounded-full px-2 py-0.5 text-[10px] font-bold transition-opacity hover:opacity-85 active:scale-95 shrink-0"
-                        style={{
-                            backgroundColor: "var(--info-bg)",
-                            color: "var(--info)",
-                        }}
-                    >
-                        Hari ini: {todayLeaves.length} cuti
-                    </button>
-                ) : isViewingCurrentMonth && !isLoadingLeaves && todayHolidays.length > 0 ? (
-                    <button
-                        type="button"
-                        data-today-trigger="true"
-                        onClick={() => handleToggleDate(todayWib)}
-                        className="rounded-full px-2 py-0.5 text-[10px] font-bold transition-opacity hover:opacity-85 active:scale-95 shrink-0"
-                        style={{
-                            backgroundColor: "var(--destructive-bg)",
-                            color: "var(--destructive-text)",
-                        }}
-                    >
-                        Hari ini libur
                     </button>
                 ) : (
                     <span className="text-[10px] text-[var(--text-muted)] shrink-0">
