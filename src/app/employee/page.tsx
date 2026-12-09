@@ -34,10 +34,11 @@ import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import AllMenusSheet from "./components/AllMenusSheet";
 import QuickActionsCustomizerSheet from "./components/QuickActionsCustomizerSheet";
 import { EMPLOYEE_MENU_ICONS } from "./components/employeeMenuIcons";
-import EmployeeTeamLeaveCalendar from "@/components/employee/EmployeeTeamLeaveCalendar";
+import CompanyCalendarCompact from "@/components/calendar/CompanyCalendarCompact";
+import { useOptionalEmployeeNewsSheet } from "@/components/news/EmployeeNewsSheetContext";
 import { useAttendanceServerContext } from "@/hooks/useAttendanceServerContext";
+import type { NewsItem } from "@/types";
 
-interface NewsItem { id: string; title: string; audience?: "ALL" | "SELECTED"; }
 interface AttendanceRecord { date: string; clockIn?: string; clockOut?: string; status: string; }
 
 const QUICK_ACTIONS_STORAGE_PREFIX = "wits:home-quick-actions:v1:";
@@ -67,6 +68,7 @@ function writeUserQuickActionsCache(userId: string, items: readonly EmployeeQuic
 
 export default function EmployeeHomePage() {
     const toast = useToast();
+    const newsSheet = useOptionalEmployeeNewsSheet();
     const serverContext = useAttendanceServerContext();
     const [user, setUser] = useState<{ 
         userId?: string;
@@ -512,8 +514,12 @@ export default function EmployeeHomePage() {
                 </div>
             </section>
 
-            {/* ─── Kalender ────────────────────────────────────── */}
-            <EmployeeTeamLeaveCalendar serverWibDate={serverContext.displayWibDate} />
+            {/* ─── Kalender Global ─────────────────────────────── */}
+            <CompanyCalendarCompact
+                scope="employee"
+                viewerKey={user?.userId}
+                serverWibDate={serverContext.displayWibDate}
+            />
 
             {/* ─── Informasi / Pengumuman ──────────────────────── */}
             <div className="emp-surface overflow-hidden">
@@ -542,25 +548,46 @@ export default function EmployeeHomePage() {
                     </div>
                 ) : (
                     <div className="flex flex-col">
-                        {news.slice(0, 6).map((item, index) => (
-                            <div key={item.id}>
-                                <Link href={`/employee/news?id=${item.id}`} className="block px-4 py-3.5 hover:bg-[color-mix(in_srgb,var(--secondary)_60%,transparent)] transition-colors">
-                                    <div className="flex gap-3 items-center">
-                                        <div className="w-1.5 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--primary)_60%,transparent)] shrink-0" />
-                                        <p className="text-[13px] font-medium text-[var(--text-secondary)] leading-snug line-clamp-2">
-                                            {item.audience === "SELECTED" && (
-                                                <span className="inline-block mr-1.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-1.5 py-px text-[10px] font-bold align-middle">
-                                                    Khusus Anda
-                                                </span>
-                                            )}
-                                            {item.title}
-                                        </p>
-                                        <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 ml-auto" />
-                                    </div>
-                                </Link>
-                                {index < Math.min(news.length, 3) - 1 && <div className="h-px bg-[var(--secondary)] mx-4" />}
-                            </div>
-                        ))}
+                        {news.slice(0, 6).map((item, index) => {
+                            const rowBody = (
+                                <div className="flex gap-3 items-center">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--primary)_60%,transparent)] shrink-0" />
+                                    <p className="text-[13px] font-medium text-[var(--text-secondary)] leading-snug line-clamp-2">
+                                        {item.audience === "SELECTED" && (
+                                            <span className="inline-block mr-1.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-1.5 py-px text-[10px] font-bold align-middle">
+                                                Khusus Anda
+                                            </span>
+                                        )}
+                                        {item.title}
+                                    </p>
+                                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 ml-auto" />
+                                </div>
+                            );
+
+                            return (
+                                <div key={item.id}>
+                                    {newsSheet ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => newsSheet.openNewsItem(item)}
+                                            className="w-full text-left block px-4 py-3.5 hover:bg-[color-mix(in_srgb,var(--secondary)_60%,transparent)] transition-colors"
+                                        >
+                                            {rowBody}
+                                        </button>
+                                    ) : (
+                                        <Link
+                                            href={`/employee/news?id=${item.id}`}
+                                            className="block px-4 py-3.5 hover:bg-[color-mix(in_srgb,var(--secondary)_60%,transparent)] transition-colors"
+                                        >
+                                            {rowBody}
+                                        </Link>
+                                    )}
+                                    {index < Math.min(news.length, 6) - 1 && (
+                                        <div className="h-px bg-[var(--secondary)] mx-4" />
+                                    )}
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
             </div>

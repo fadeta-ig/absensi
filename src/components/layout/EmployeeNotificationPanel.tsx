@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { AlertCircle, Bell, X, CalendarOff, Clock4, FileEdit, Newspaper, FileText, Loader2, CalendarClock, ListChecks, Ticket } from "lucide-react";
 import Link from "next/link";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { useOptionalEmployeeNewsSheet } from "@/components/news/EmployeeNewsSheetContext";
+import { extractNewsIdFromHref } from "@/components/news/NewsDetailSheet";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -65,6 +67,7 @@ function fmtRelativeTime(isoStr: string): string {
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function EmployeeNotificationPanel({ enabled = true, onAccessDenied }: EmployeeNotificationPanelProps) {
+    const newsSheet = useOptionalEmployeeNewsSheet();
     const [isOpen, setIsOpen] = useState(false);
     const [tab, setTab] = useState<Tab>("unread");
     const [notifications, setNotifications] = useState<EmployeeNotification[]>([]);
@@ -312,16 +315,15 @@ export function EmployeeNotificationPanel({ enabled = true, onAccessDenied }: Em
                                 {shown.map((notif) => {
                                     const cfg = TYPE_ICON[notif.type];
                                     const Icon = cfg.icon;
+                                    const newsId =
+                                        notif.type === "news"
+                                            ? (extractNewsIdFromHref(notif.href)
+                                                ?? (notif.id.startsWith("news-") ? notif.id.slice(5) : null))
+                                            : null;
+                                    const canOpenNewsSheet = Boolean(newsSheet && newsId);
 
-                                    return (
-                                        <Link
-                                            key={notif.id}
-                                            href={notif.href}
-                                            onClick={() => { if (!notif.isRead) void markRead(notif.id); setIsOpen(false); }}
-                                            className={`flex items-start gap-3 px-4 py-3 hover:bg-[var(--secondary)]/50 transition-colors ${
-                                                !notif.isRead ? "bg-[var(--primary)]/3" : ""
-                                            }`}
-                                        >
+                                    const itemContent = (
+                                        <>
                                             <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${cfg.bg}`}>
                                                 <Icon className={`w-4 h-4 ${cfg.color}`} />
                                             </div>
@@ -341,6 +343,38 @@ export function EmployeeNotificationPanel({ enabled = true, onAccessDenied }: Em
                                                     {fmtRelativeTime(notif.time)}
                                                 </p>
                                             </div>
+                                        </>
+                                    );
+
+                                    const rowClass = `w-full text-left flex items-start gap-3 px-4 py-3 hover:bg-[var(--secondary)]/50 transition-colors ${
+                                        !notif.isRead ? "bg-[var(--primary)]/3" : ""
+                                    }`;
+
+                                    if (canOpenNewsSheet) {
+                                        return (
+                                            <button
+                                                key={notif.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    if (!notif.isRead) void markRead(notif.id);
+                                                    setIsOpen(false);
+                                                    newsSheet!.openNewsById(newsId!, { title: notif.message });
+                                                }}
+                                                className={rowClass}
+                                            >
+                                                {itemContent}
+                                            </button>
+                                        );
+                                    }
+
+                                    return (
+                                        <Link
+                                            key={notif.id}
+                                            href={notif.href}
+                                            onClick={() => { if (!notif.isRead) void markRead(notif.id); setIsOpen(false); }}
+                                            className={rowClass}
+                                        >
+                                            {itemContent}
                                         </Link>
                                     );
                                 })}

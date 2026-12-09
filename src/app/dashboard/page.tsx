@@ -2,8 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Activity, AlertCircle, RefreshCw } from "lucide-react";
-import { CalendarOff } from "lucide-react";
-import LeaveCalendar from "@/components/LeaveCalendar";
+import CompanyCalendarFull from "@/components/calendar/CompanyCalendarFull";
 import StatsGrid from "@/components/dashboard/StatsGrid";
 import PendingBadges from "@/components/dashboard/PendingBadges";
 import QuickMenu from "@/components/dashboard/QuickMenu";
@@ -213,13 +212,12 @@ export default function DashboardPage() {
                         newsCount={news.length}
                     />
 
-                    {/* Leave Calendar */}
-                    <div className="space-y-3">
-                        <h2 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                            <CalendarOff className="w-4 h-4 text-[var(--primary)]" /> Monitoring Cuti Karyawan
-                        </h2>
-                        <LeaveCalendar leaves={leaves} />
-                    </div>
+                    {/* Kalender Global Perusahaan */}
+                    <CompanyCalendarFull
+                        scope="hr"
+                        serverWibDate={analytics?.serverWibDate}
+                        refreshKey={lastUpdated}
+                    />
 
                     {/* Charts Row */}
                     <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-stretch">

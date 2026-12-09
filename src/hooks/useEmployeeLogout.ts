@@ -7,6 +7,8 @@ import { unsubscribePush } from "@/lib/pushClient";
 import { notifyAuthChanged } from "@/lib/authEvents";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { clearAllEmployeeDrafts } from "@/lib/formPersistence";
+import { clearCompanyCalendarCache } from "@/hooks/useCompanyCalendar";
+import { clearNewsDetailCache } from "@/components/news/EmployeeNewsSheetContext";
 
 /**
  * Urutan logout employee (satu-satunya definisi):
@@ -29,6 +31,8 @@ export function useEmployeeLogout() {
             const res = await fetch("/api/auth/logout", { method: "POST" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal logout."));
             clearAllEmployeeDrafts();
+            clearCompanyCalendarCache();
+            clearNewsDetailCache();
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {

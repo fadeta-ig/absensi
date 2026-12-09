@@ -22,12 +22,14 @@ vi.mock("@/lib/prisma", () => ({
 
 import {
     createNews,
+    getCalendarNewsItems,
     getNews,
     isNewsVisibleToEmployee,
     NewsValidationError,
     parseTargetEmployeeIds,
+    updateNews,
 } from "@/lib/services/newsService";
-import { newsCreateSchema } from "@/lib/validations/validationSchemas";
+import { newsCreateSchema, newsUpdateSchema } from "@/lib/validations/validationSchemas";
 
 function row(over: Record<string, unknown>) {
     return {
@@ -154,5 +156,119 @@ describe("newsCreateSchema", () => {
         const ok = newsCreateSchema.safeParse({ title: "A", content: "B", category: "general" });
         expect(ok.success).toBe(true);
         if (ok.success) expect(ok.data.audience).toBe("ALL");
+    });
+
+    it("memvalidasi rentang tanggal agenda kalender (eventStartDate / eventEndDate)", () => {
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventStartDate: "2026-12-20",
+                eventEndDate: "2026-12-19",
+            }).success,
+        ).toBe(false);
+
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventEndDate: "2026-12-20",
+            }).success,
+        ).toBe(false);
+
+        const valid = newsCreateSchema.safeParse({
+            title: "Acara",
+            content: "Detail",
+            category: "event",
+            eventStartDate: "2026-12-20",
+            eventEndDate: "2026-12-22",
+        });
+        expect(valid.success).toBe(true);
+
+        const clearEnd = newsUpdateSchema.safeParse({
+            id: "n1",
+            eventStartDate: null,
+            eventEndDate: "2026-12-22",
+        });
+        expect(clearEnd.success).toBe(false);
+
+        // Out-of-bounds calendar years (e.g. typo year 0026 or 2150) are rejected
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventStartDate: "0026-12-20",
+            }).success,
+        ).toBe(false);
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventStartDate: "2150-01-01",
+            }).success,
+        ).toBe(false);
+    });
+});
+
+describe("updateNews single-day agenda shift", () => {
+    it("menggeser eventEndDate secara otomatis bila agenda 1 hari hanya mengubah eventStartDate", async () => {
+        mocks.newsFindUnique.mockResolvedValue({
+            mediaUrl: null,
+            audience: "ALL",
+            targetEmployeeIds: null,
+            eventStartDate: new Date("2026-12-10T00:00:00.000Z"),
+            eventEndDate: new Date("2026-12-10T00:00:00.000Z"),
+        });
+        mocks.newsUpdate.mockResolvedValue(
+            row({
+                eventStartDate: new Date("2026-12-20T00:00:00.000Z"),
+                eventEndDate: new Date("2026-12-20T00:00:00.000Z"),
+            }),
+        );
+
+        const updated = await updateNews("n1", { eventStartDate: "2026-12-20" });
+        expect(updated?.eventStartDate).toBe("2026-12-20");
+        expect(updated?.eventEndDate).toBe("2026-12-20");
+    });
+});
+
+describe("getCalendarNewsItems", () => {
+    it("menyaring berita agenda sesuai audience ALL/SELECTED tanpa membocorkan target", async () => {
+        mocks.newsFindMany.mockResolvedValue([
+            row({
+                id: "cal-public",
+                title: "Rapat Umum",
+                category: "event",
+                eventStartDate: new Date("2026-12-15T00:00:00.000Z"),
+                eventEndDate: new Date("2026-12-16T00:00:00.000Z"),
+            }),
+            row({
+                id: "cal-private-other",
+                title: "Khusus Orang Lain",
+                audience: "SELECTED",
+                targetEmployeeIds: ["EMP999"],
+                eventStartDate: new Date("2026-12-15T00:00:00.000Z"),
+                eventEndDate: new Date("2026-12-15T00:00:00.000Z"),
+            }),
+        ]);
+
+        const empItems = await getCalendarNewsItems("2026-12-01", "2026-12-31", {
+            viewerEmployeeId: "EMP001",
+            includeAllForHr: false,
+        });
+        expect(empItems).toHaveLength(1);
+        expect(empItems[0]).toEqual({
+            id: "cal-public",
+            title: "Rapat Umum",
+            category: "event",
+            audience: "ALL",
+            isPinned: false,
+            eventStartDate: "2026-12-15",
+            eventEndDate: "2026-12-16",
+        });
     });
 });

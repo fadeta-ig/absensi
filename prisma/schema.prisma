@@ -831,18 +831,21 @@ model LeaveBalanceLedger {
 }
 
 model NewsItem {
-  id                String   @id @default(uuid())
+  id                String    @id @default(uuid())
   title             String
-  content           String   @db.Text
-  category          String   @default("general")
+  content           String    @db.Text
+  category          String    @default("general")
   author            String
-  createdAt         DateTime @default(now()) @map("created_at")
-  isPinned          Boolean  @default(false) @map("is_pinned")
-  mediaName         String?  @map("media_name")
-  mediaUrl          String?  @map("media_url")
-  audience          String   @default("ALL") @db.VarChar(20)
-  targetEmployeeIds Json?    @map("target_employee_ids")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  isPinned          Boolean   @default(false) @map("is_pinned")
+  mediaName         String?   @map("media_name")
+  mediaUrl          String?   @map("media_url")
+  audience          String    @default("ALL") @db.VarChar(20)
+  targetEmployeeIds Json?     @map("target_employee_ids")
+  eventStartDate    DateTime? @map("event_start_date") @db.Date
+  eventEndDate      DateTime? @map("event_end_date") @db.Date
 
+  @@index([eventStartDate, eventEndDate], map: "news_items_event_dates_idx")
   @@map("news_items")
 }
 

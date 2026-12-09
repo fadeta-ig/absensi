@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALENDAR_MAX_YEAR, CALENDAR_MIN_YEAR } from "@/lib/calendar/types";
 import { isValidCalendarDate } from "@/lib/timezone";
 import { validateLeaveDateRange } from "@/lib/services/leaveDateRange";
 
@@ -451,6 +452,23 @@ export const visitVerifySchema = z.object({
 
 export const newsAudienceSchema = z.enum(["ALL", "SELECTED"]);
 
+const nullableNewsDateSchema = z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+    z
+        .string()
+        .trim()
+        .refine(
+            (val) => {
+                if (!isValidCalendarDate(val)) return false;
+                const year = Number(val.slice(0, 4));
+                return year >= CALENDAR_MIN_YEAR && year <= CALENDAR_MAX_YEAR;
+            },
+            `Tanggal agenda harus valid antara tahun ${CALENDAR_MIN_YEAR} dan ${CALENDAR_MAX_YEAR}`,
+        )
+        .nullable()
+        .optional(),
+);
+
 export const newsCreateSchema = z.object({
     title: z.string().trim().min(1, "Judul harus diisi"),
     content: z.string().trim().min(1, "Konten harus diisi"),
@@ -462,12 +480,28 @@ export const newsCreateSchema = z.object({
     mediaName: z.string().nullable().optional(),
     audience: newsAudienceSchema.optional().default("ALL"),
     targetEmployeeIds: z.array(z.string().trim().min(1).max(100)).max(1000).nullable().optional(),
+    eventStartDate: nullableNewsDateSchema,
+    eventEndDate: nullableNewsDateSchema,
 }).superRefine((data, ctx) => {
     if (data.audience === "SELECTED" && (!Array.isArray(data.targetEmployeeIds) || data.targetEmployeeIds.length === 0)) {
         ctx.addIssue({
             code: "custom",
             path: ["targetEmployeeIds"],
             message: "Pilih minimal 1 karyawan penerima untuk berita khusus/private.",
+        });
+    }
+    if (data.eventEndDate && !data.eventStartDate) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["eventStartDate"],
+            message: "Tanggal mulai agenda wajib diisi jika tanggal selesai diisi.",
+        });
+    }
+    if (data.eventStartDate && data.eventEndDate && data.eventEndDate < data.eventStartDate) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["eventEndDate"],
+            message: "Tanggal selesai agenda tidak boleh sebelum tanggal mulai.",
         });
     }
 });
@@ -482,6 +516,8 @@ export const newsUpdateSchema = z.object({
     mediaName: z.string().nullable().optional(),
     audience: newsAudienceSchema.optional(),
     targetEmployeeIds: z.array(z.string().trim().min(1).max(100)).max(1000).nullable().optional(),
+    eventStartDate: nullableNewsDateSchema,
+    eventEndDate: nullableNewsDateSchema,
     // ⛔ author tidak bisa diubah via update
 }).superRefine((data, ctx) => {
     if (data.audience === "SELECTED" && (!Array.isArray(data.targetEmployeeIds) || data.targetEmployeeIds.length === 0)) {
@@ -489,6 +525,20 @@ export const newsUpdateSchema = z.object({
             code: "custom",
             path: ["targetEmployeeIds"],
             message: "Pilih minimal 1 karyawan penerima untuk berita khusus/private.",
+        });
+    }
+    if (data.eventStartDate === null && data.eventEndDate) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["eventEndDate"],
+            message: "Tanggal selesai agenda harus dikosongkan jika tanggal mulai dihapus.",
+        });
+    }
+    if (data.eventStartDate && data.eventEndDate && data.eventEndDate < data.eventStartDate) {
+        ctx.addIssue({
+            code: "custom",
+            path: ["eventEndDate"],
+            message: "Tanggal selesai agenda tidak boleh sebelum tanggal mulai.",
         });
     }
 });
