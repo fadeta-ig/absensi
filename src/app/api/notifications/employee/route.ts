@@ -39,7 +39,7 @@ export async function GET(request: Request) {
         sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
         // Fetch semua data secara paralel
-        const [leaves, managerPendingLeaves, overtimes, corrections, appointmentInvites, appointmentOwnCancelled, appointmentFollowedCancelled, appointmentDeclined] = await Promise.all([
+        const [leaves, managerPendingLeaves, overtimes, managerPendingOvertimes, corrections, appointmentInvites, appointmentOwnCancelled, appointmentFollowedCancelled, appointmentDeclined] = await Promise.all([
             // Pengajuan cuti milik sendiri yang baru diperbarui statusnya (bukan pending)
             prisma.leaveRequest.findMany({
                 where: {
@@ -77,16 +77,49 @@ export async function GET(request: Request) {
                     employee: { select: { id: true, name: true } },
                 },
             }),
-            // Pengajuan lembur yang baru diperbarui statusnya
+            // Perintah lembur atau keputusan pengajuan lembur milik sendiri (30 hari terakhir)
             prisma.overtimeRequest.findMany({
                 where: {
                     employeeId,
                     status: { in: ["approved", "rejected"] },
-                    OR: [{ updatedAt: { gte: thirtyDaysAgo } }, { updatedAt: null }],
+                    OR: [
+                        { decidedAt: { gte: thirtyDaysAgo } },
+                        { updatedAt: { gte: thirtyDaysAgo } },
+                        { updatedAt: null },
+                    ],
                 },
-                orderBy: { updatedAt: "desc" },
+                orderBy: [{ decidedAt: "desc" }, { updatedAt: "desc" }],
                 take: 5,
-                select: { id: true, status: true, hours: true, createdAt: true, updatedAt: true, date: true },
+                select: {
+                    id: true,
+                    source: true,
+                    status: true,
+                    hours: true,
+                    approvedHours: true,
+                    createdAt: true,
+                    updatedAt: true,
+                    decidedAt: true,
+                    decidedByNameSnapshot: true,
+                    createdByNameSnapshot: true,
+                    date: true,
+                },
+            }),
+            // Pengajuan lembur bawahan langsung yang menunggu persetujuan atasan ini
+            prisma.overtimeRequest.findMany({
+                where: {
+                    assignedManagerId: employeeId,
+                    employeeId: { not: employeeId },
+                    status: "pending",
+                },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+                select: {
+                    id: true,
+                    hours: true,
+                    date: true,
+                    createdAt: true,
+                    employee: { select: { id: true, name: true } },
+                },
             }),
             // Koreksi presensi yang sudah diresolved
             prisma.attendanceCorrection.findMany({
@@ -203,15 +236,45 @@ export async function GET(request: Request) {
         }
 
         for (const overtime of overtimes) {
-            const decidedAt = overtime.updatedAt ?? overtime.createdAt;
+            const eventTime = overtime.decidedAt ?? overtime.updatedAt ?? overtime.createdAt;
+            const dateStr = new Date(overtime.date).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" });
+            const effHours = overtime.approvedHours ?? overtime.hours;
+            const actorRaw = overtime.decidedByNameSnapshot ?? overtime.createdByNameSnapshot;
+            const actorLabel = actorRaw ? stripGelar(actorRaw) : "HR";
+
+            if (overtime.source === "manager_assigned") {
+                notifications.push({
+                    id: `overtime-assigned-${overtime.id}`,
+                    type: "overtime",
+                    title: "Perintah Lembur Baru",
+                    message: `${actorLabel} menugaskan lembur ${effHours} jam pada ${dateStr}`,
+                    href: "/employee/overtime",
+                    time: eventTime.toISOString(),
+                    isRead: false,
+                });
+            } else {
+                notifications.push({
+                    id: `overtime-${overtime.id}`,
+                    type: "overtime",
+                    title: overtime.status === "approved" ? "Lembur Disetujui" : "Lembur Ditolak",
+                    message: `Pengajuan lembur ${effHours} jam pada ${dateStr} ${overtime.status === "approved" ? `disetujui oleh ${actorLabel}` : `ditolak oleh ${actorLabel}`}`,
+                    href: "/employee/overtime",
+                    time: eventTime.toISOString(),
+                    isRead: false,
+                });
+            }
+        }
+
+        for (const pendingOt of managerPendingOvertimes) {
+            const dateStr = new Date(pendingOt.date).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" });
             notifications.push({
-                id:      `overtime-${overtime.id}`,
-                type:    "overtime",
-                title:   overtime.status === "approved" ? "Lembur Disetujui" : "Lembur Ditolak",
-                message: `Lembur ${overtime.hours}jam pada ${new Date(overtime.date).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short" })} ${overtime.status === "approved" ? "telah disetujui" : "ditolak oleh HR"}`,
-                href:    "/employee/overtime",
-                time:    decidedAt.toISOString(),
-                isRead:  false,
+                id: `overtime-approval-${pendingOt.id}`,
+                type: "overtime",
+                title: "Persetujuan Lembur Tim",
+                message: `${stripGelar(pendingOt.employee.name)} mengajukan lembur ${pendingOt.hours} jam pada ${dateStr}`,
+                href: "/employee/monitoring/lembur",
+                time: pendingOt.createdAt.toISOString(),
+                isRead: false,
             });
         }
 

@@ -8,6 +8,7 @@ import { applyEmployeePrivateData, employeePrivateRelations } from "@/lib/servic
 import { normalizeEmployeeId } from "@/lib/security/pii";
 import { currentLeavePeriodYear, recordLeaveBalanceLedger } from "@/lib/services/leaveBalanceService";
 import { syncPendingLeaveAssignedManager } from "@/lib/services/leaveRoutingService";
+import { syncPendingOvertimeAssignedManager } from "@/lib/services/overtimeRoutingService";
 
 export const employeeRelations = {
     locations: { select: { id: true, name: true } },
@@ -397,6 +398,7 @@ export async function updateEmployee(
 
             if (normalizedManagerId !== undefined && updated.managerId !== beforeUpdate.managerId) {
                 await syncPendingLeaveAssignedManager(tx, updated.employeeId, updated.managerId ?? null);
+                await syncPendingOvertimeAssignedManager(tx, updated.employeeId, updated.managerId ?? null);
             }
 
             if (data.name !== undefined || data.email !== undefined) {

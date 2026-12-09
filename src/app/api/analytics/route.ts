@@ -38,6 +38,11 @@ export async function GET() {
         ).length;
         const pendingVisits = allVisits.filter((v) => v.status === "pending").length;
         const pendingOvertime = allOvertime.filter((o) => o.status === "pending").length;
+        const pendingOvertimeForHr = allOvertime.filter((o) => o.status === "pending" && !o.assignedManagerId).length;
+        const pendingOvertimeForManager = allOvertime.filter((o) => o.status === "pending" && Boolean(o.assignedManagerId)).length;
+        const unacknowledgedManagerOvertime = allOvertime.filter(
+            (o) => Boolean(o.assignedManagerId) && (o.status === "approved" || o.status === "rejected") && !o.hrAcknowledgedAt,
+        ).length;
 
         // Weekly attendance (last 7 days)
         const weeklyAttendance: { date: string; present: number; late: number; absent: number }[] = [];
@@ -123,6 +128,9 @@ export async function GET() {
                 unacknowledgedManagerLeaves,
                 pendingVisits,
                 pendingOvertime,
+                pendingOvertimeForHr,
+                pendingOvertimeForManager,
+                unacknowledgedManagerOvertime,
             },
             weeklyAttendance,
             departmentStats,

@@ -365,23 +365,90 @@ export const leaveDeleteSchema = z.object({
 
 /* ───────────────────── Overtime ───────────────────── */
 
+const OVERTIME_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const overtimeDateSchema = z
+    .string()
+    .trim()
+    .min(1, "Tanggal lembur harus diisi")
+    .refine(isValidCalendarDate, "Format tanggal lembur tidak valid (YYYY-MM-DD)");
+
+const overtimeTimeSchema = (label: string) =>
+    z
+        .string()
+        .trim()
+        .min(1, `${label} harus diisi`)
+        .regex(OVERTIME_TIME_PATTERN, `${label} harus berformat HH:MM (00:00–23:59)`);
+
 export const overtimeCreateSchema = z.object({
-    date: z.string().min(1, "Tanggal harus diisi"),
-    startTime: z.string().min(1, "Jam mulai harus diisi"),
-    endTime: z.string().min(1, "Jam selesai harus diisi"),
-    reason: z.string().min(1, "Alasan harus diisi"),
+    date: overtimeDateSchema,
+    startTime: overtimeTimeSchema("Jam mulai"),
+    endTime: overtimeTimeSchema("Jam selesai"),
+    reason: z.string().trim().min(1, "Alasan lembur harus diisi").max(1000, "Alasan lembur maksimal 1000 karakter"),
+    isHoliday: z.boolean().optional().default(false),
+});
+
+export const managerOvertimeCreateSchema = z.object({
+    employeeIds: z
+        .array(z.string().trim().min(1, "ID karyawan tidak valid").max(191))
+        .min(1, "Pilih minimal 1 bawahan langsung")
+        .max(50, "Maksimal 50 bawahan dalam satu perintah lembur"),
+    date: overtimeDateSchema,
+    startTime: overtimeTimeSchema("Jam mulai"),
+    endTime: overtimeTimeSchema("Jam selesai"),
+    reason: z.string().trim().min(1, "Alasan / tugas lembur harus diisi").max(1000, "Alasan lembur maksimal 1000 karakter"),
     isHoliday: z.boolean().optional().default(false),
 });
 
 export const overtimeUpdateSchema = z.object({
-    id: z.string().min(1, "ID harus diisi"),
+    id: z.string().trim().min(1, "ID harus diisi").max(191).optional(),
+    ids: z
+        .array(z.string().trim().min(1, "ID lembur tidak valid").max(191))
+        .min(1, "Pilih minimal 1 pengajuan lembur")
+        .max(200, "Maksimal 200 pengajuan lembur dalam satu aksi massal")
+        .optional(),
+    action: z.enum(["decide", "acknowledge"]).optional(),
     status: z.enum(["pending", "approved", "rejected"]).optional(),
-    date: z.string().optional(),
-    startTime: z.string().optional(),
-    endTime: z.string().optional(),
-    reason: z.string().optional(),
-    approvedHours: z.number().positive().optional(),
+    date: overtimeDateSchema.optional(),
+    startTime: overtimeTimeSchema("Jam mulai").optional(),
+    endTime: overtimeTimeSchema("Jam selesai").optional(),
+    reason: z.string().trim().min(1, "Alasan lembur harus diisi").max(1000, "Alasan lembur maksimal 1000 karakter").optional(),
+    approvedHours: z.number().min(0.1, "Jam disetujui minimal 0.1 jam").max(12, "Jam disetujui maksimal 12 jam").optional(),
     isHoliday: z.boolean().optional(),
+    decisionNote: z.string().trim().max(500, "Catatan keputusan maksimal 500 karakter").nullable().optional(),
+}).superRefine((data, context) => {
+    const hasIds = Array.isArray(data.ids) && data.ids.length > 0;
+    if (data.action === "acknowledge") {
+        if (!hasIds && !data.id) {
+            context.addIssue({
+                code: "custom",
+                path: ["id"],
+                message: "Pilih data lembur yang ingin ditandai diketahui.",
+            });
+        }
+        return;
+    }
+    if (hasIds) {
+        if (data.status !== "approved" && data.status !== "rejected") {
+            context.addIssue({
+                code: "custom",
+                path: ["status"],
+                message: "Status persetujuan massal harus berupa approved atau rejected.",
+            });
+        }
+        return;
+    }
+    if (!data.id) {
+        context.addIssue({
+            code: "custom",
+            path: ["id"],
+            message: "ID pengajuan lembur harus diisi.",
+        });
+    }
+});
+
+export const overtimeDeleteSchema = z.object({
+    id: z.string().trim().min(1, "ID pengajuan lembur harus diisi").max(191, "ID pengajuan lembur tidak valid"),
 });
 
 export const visitDraftSchema = z.object({

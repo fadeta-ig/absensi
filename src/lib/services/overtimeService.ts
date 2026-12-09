@@ -1,24 +1,163 @@
 import { prisma } from "../prisma";
-import { OvertimeRequest } from "@/types";
+import { OvertimeRequest, OvertimeSource } from "@/types";
 import { Prisma } from "@prisma/client";
 import { toDateString, toTimeString } from "@/lib/utils";
-
+import { addCalendarDays, isValidCalendarDate, toUTCDateKey, wibDateTimeToDate } from "@/lib/timezone";
 import { calculateOvertimePay } from "./overtimeCalcService";
+import {
+    calculateOvertimeDurationHours,
+    OVERTIME_MAX_APPROVE_HOURS,
+    OVERTIME_MAX_CREATE_HOURS,
+} from "@/lib/constants/overtimeLabels";
+import { resolveActiveAssignedManagerId } from "@/lib/services/overtimeRoutingService";
+import type { AuditActor } from "@/lib/services/auditService";
 
-// ─── Date helpers imported from @/lib/utils ────────────────────
+// ─── Domain Errors ────────────────────────────────────────────
 
-/** Tipe Prisma OvertimeRequest mentah tanpa relasi */
-type PrismaOvertimeRow = Prisma.OvertimeRequestGetPayload<Record<string, never>>;
+export class OvertimeValidationError extends Error {
+    readonly statusCode = 400;
+    readonly code = "OVERTIME_VALIDATION_ERROR";
+    constructor(message: string) {
+        super(message);
+        this.name = "OvertimeValidationError";
+    }
+}
 
-/** Tipe Prisma OvertimeRequest dengan relasi employee */
-export type OvertimeRequestWithEmployee = Prisma.OvertimeRequestGetPayload<{
-    include: { employee: { select: { name: true; employeeId: true } } };
+export class OvertimeForbiddenError extends Error {
+    readonly statusCode = 403;
+    readonly code = "OVERTIME_FORBIDDEN";
+    constructor(message: string) {
+        super(message);
+        this.name = "OvertimeForbiddenError";
+    }
+}
+
+export class OvertimeConflictError extends Error {
+    readonly statusCode = 409;
+    readonly code = "OVERTIME_CONFLICT";
+    constructor(message: string) {
+        super(message);
+        this.name = "OvertimeConflictError";
+    }
+}
+
+// ─── Types ────────────────────────────────────────────────────
+
+export interface OvertimeDecisionAuthContext {
+    mode: "manager" | "hr" | "employee";
+    employeeId?: string | null;
+    userId?: string | null;
+    displayName?: string | null;
+}
+
+export type OvertimeRequestWithEmployee = OvertimeRequest & {
+    canDecide?: boolean;
+    employee?: {
+        id?: string;
+        name: string;
+        employeeId: string;
+        department?: string;
+        position?: string;
+        departmentRel?: { name: string } | null;
+        positionRel?: { name: string } | null;
+    };
+};
+
+export interface CreateEmployeeOvertimeInput {
+    employeeId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    reason: string;
+    isHoliday?: boolean;
+}
+
+export interface CreateManagerOvertimeInput {
+    managerEmployeeId: string;
+    employeeIds: string[];
+    date: string;
+    startTime: string;
+    endTime: string;
+    reason: string;
+    isHoliday?: boolean;
+}
+
+export interface UpdateOvertimeInput {
+    status?: "pending" | "approved" | "rejected";
+    date?: string;
+    startTime?: string;
+    endTime?: string;
+    reason?: string;
+    approvedHours?: number;
+    isHoliday?: boolean;
+    decisionNote?: string | null;
+}
+
+export interface BulkOvertimeUpdateOutcome {
+    updated: OvertimeRequestWithEmployee[];
+    succeededIds: string[];
+    failed: Array<{ id: string; error: string }>;
+}
+
+export interface OvertimeHrAcknowledgeOutcome {
+    acknowledgedCount: number;
+    ids: string[];
+}
+
+export interface DeletedOvertimeResult {
+    deleted: OvertimeRequest;
+}
+
+// ─── Internal Helpers ─────────────────────────────────────────
+
+const OVERTIME_STANDARD_INCLUDE = {
+    employee: {
+        select: {
+            id: true,
+            name: true,
+            employeeId: true,
+            departmentRel: { select: { name: true } },
+            positionRel: { select: { name: true } },
+        },
+    },
+    assignedManager: {
+        select: {
+            employeeId: true,
+            name: true,
+            isActive: true,
+        },
+    },
+} as const;
+
+type OvertimeRowWithRelations = Prisma.OvertimeRequestGetPayload<{
+    include: typeof OVERTIME_STANDARD_INCLUDE;
 }>;
 
-function toOvertimeRequest(row: PrismaOvertimeRow): OvertimeRequest {
+function toIsoOrNull(value: Date | string | null | undefined): string | null {
+    if (!value) return null;
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : value.toISOString();
+    }
+    return String(value);
+}
+
+function toOvertimeRequest(
+    row: Prisma.OvertimeRequestGetPayload<Record<string, never>> & {
+        assignedManager?: { employeeId: string; name: string; isActive?: boolean } | null;
+    },
+): OvertimeRequest {
     return {
         id: row.id,
         employeeId: row.employeeId,
+        source: (row.source === "manager_assigned" ? "manager_assigned" : "employee_request") as OvertimeSource,
+        assignedManagerId: row.assignedManagerId ?? null,
+        assignedManager: row.assignedManager
+            ? {
+                employeeId: row.assignedManager.employeeId,
+                name: row.assignedManager.name,
+                isActive: row.assignedManager.isActive,
+            }
+            : null,
         date: toDateString(row.date),
         startTime: toTimeString(row.startTime),
         endTime: toTimeString(row.endTime),
@@ -28,125 +167,658 @@ function toOvertimeRequest(row: PrismaOvertimeRow): OvertimeRequest {
         overtimePay: row.overtimePay,
         reason: row.reason,
         status: row.status as OvertimeRequest["status"],
+        createdByEmployeeId: row.createdByEmployeeId ?? null,
+        createdByUserId: row.createdByUserId ?? null,
+        createdByNameSnapshot: row.createdByNameSnapshot ?? null,
+        decidedByEmployeeId: row.decidedByEmployeeId ?? null,
+        decidedByUserId: row.decidedByUserId ?? null,
+        decidedByNameSnapshot: row.decidedByNameSnapshot ?? null,
+        decidedAt: toIsoOrNull(row.decidedAt),
+        decisionNote: row.decisionNote ?? null,
+        hrAcknowledgedAt: toIsoOrNull(row.hrAcknowledgedAt),
+        hrAcknowledgedByUserId: row.hrAcknowledgedByUserId ?? null,
+        hrAcknowledgedByName: row.hrAcknowledgedByName ?? null,
         createdAt: toDateString(row.createdAt),
+        updatedAt: toIsoOrNull(row.updatedAt),
     };
 }
 
-// ─── Service Functions ────────────────────────────────────────
+function toOvertimeWithEmployee(row: OvertimeRowWithRelations): OvertimeRequestWithEmployee {
+    const base = toOvertimeRequest(row);
+    return {
+        ...base,
+        employee: row.employee
+            ? {
+                id: row.employee.id,
+                name: row.employee.name,
+                employeeId: row.employee.employeeId,
+                department: row.employee.departmentRel?.name ?? undefined,
+                position: row.employee.positionRel?.name ?? undefined,
+                departmentRel: row.employee.departmentRel,
+                positionRel: row.employee.positionRel,
+            }
+            : undefined,
+    };
+}
 
-export async function getOvertimeRequests(employeeId?: string): Promise<(OvertimeRequest & { employee?: { name: string; employeeId: string } })[]> {
+function buildWibTimestamps(
+    dateStr: string,
+    startTime: string,
+    endTime: string,
+): { date: Date; startDateTime: Date; endDateTime: Date; hours: number } {
+    if (!isValidCalendarDate(dateStr)) {
+        throw new OvertimeValidationError("Format tanggal lembur tidak valid (YYYY-MM-DD).");
+    }
+
+    const hours = calculateOvertimeDurationHours(startTime, endTime);
+    if (hours <= 0) {
+        throw new OvertimeValidationError("Jam selesai harus berbeda dan setelah jam mulai.");
+    }
+    if (hours > OVERTIME_MAX_CREATE_HOURS) {
+        throw new OvertimeValidationError(`Maksimal durasi lembur adalah ${OVERTIME_MAX_CREATE_HOURS} jam per hari.`);
+    }
+
+    const [sh, sm] = startTime.split(":").map(Number);
+    const [eh, em] = endTime.split(":").map(Number);
+    const isOvernight = eh * 60 + em < sh * 60 + sm;
+    const endDateStr = isOvernight ? addCalendarDays(dateStr, 1) : dateStr;
+
+    return {
+        date: toUTCDateKey(dateStr),
+        startDateTime: wibDateTimeToDate(dateStr, startTime),
+        endDateTime: wibDateTimeToDate(endDateStr, endTime),
+        hours,
+    };
+}
+
+function computePayFromBasicSalary(basicSalary: number, hours: number, isHoliday: boolean): number {
+    if (basicSalary <= 0 || hours <= 0) return 0;
+    return calculateOvertimePay({
+        monthlySalary: basicSalary,
+        hours,
+        isHoliday,
+        workDaySystem: 5,
+    }).totalPay;
+}
+
+// ─── Query Functions ──────────────────────────────────────────
+
+export async function getOvertimeRequests(employeeId?: string): Promise<OvertimeRequestWithEmployee[]> {
     const rows = await prisma.overtimeRequest.findMany({
         where: employeeId ? { employeeId } : undefined,
-        include: {
-            employee: {
-                select: { name: true, employeeId: true },
-            },
-        },
+        include: OVERTIME_STANDARD_INCLUDE,
         orderBy: { createdAt: "desc" },
     });
-    return rows.map((r) => ({ ...toOvertimeRequest(r), employee: r.employee }));
+    return rows.map((row) => toOvertimeWithEmployee(row));
 }
 
 export async function getOvertimeRequestById(id: string): Promise<OvertimeRequest | undefined> {
-    const row = await prisma.overtimeRequest.findUnique({ where: { id } });
+    const row = await prisma.overtimeRequest.findUnique({
+        where: { id },
+        include: {
+            assignedManager: {
+                select: { employeeId: true, name: true, isActive: true },
+            },
+        },
+    });
     if (!row) return undefined;
     return toOvertimeRequest(row);
 }
 
-export async function createOvertimeRequest(data: Omit<OvertimeRequest, "id">): Promise<OvertimeRequest> {
-    // startTime dan endTime dikirim sebagai "HH:MM" — gabung dengan date agar jadi DateTime valid
-    const dateStr = data.date; // "YYYY-MM-DD"
-    const startDateTime = new Date(`${dateStr}T${data.startTime}:00`);
-    const endDateTime = new Date(`${dateStr}T${data.endTime}:00`);
+/**
+ * Mengambil seluruh data lembur tim yang berada di bawah atasan langsung ini
+ * (baik Perintah Lembur yang dibuat atasan maupun Pengajuan Mandiri bawahan).
+ */
+export async function getManagerOvertimeRequests(
+    managerEmployeeId: string,
+    targetEmployeeId?: string,
+): Promise<OvertimeRequestWithEmployee[]> {
+    if (!managerEmployeeId) return [];
+    if (targetEmployeeId && targetEmployeeId === managerEmployeeId) return [];
 
-    // Rollover check: jika jam selesai < jam mulai, asumsikan lewat tengah malam
-    if (endDateTime < startDateTime) {
-        endDateTime.setDate(endDateTime.getDate() + 1);
-    }
-
-    // Auto-calculate overtimePay berdasarkan basicSalary karyawan
-    let overtimePay = 0;
-    const employee = await prisma.employee.findUnique({
-        where: { employeeId: data.employeeId },
-        select: { basicSalary: true },
-    });
-    if (employee && employee.basicSalary > 0) {
-        overtimePay = calculateOvertimePay({
-            monthlySalary: employee.basicSalary,
-            hours: data.hours,
-            isHoliday: data.isHoliday ?? false,
-        }).totalPay;
-    }
-
-    const row = await prisma.overtimeRequest.create({
-        data: {
-            employeeId: data.employeeId,
-            date: new Date(dateStr),
-            startTime: startDateTime,
-            endTime: endDateTime,
-            hours: data.hours,
-            isHoliday: data.isHoliday ?? false,
-            overtimePay,
-            reason: data.reason,
-            status: data.status,
+    const rows = await prisma.overtimeRequest.findMany({
+        where: {
+            assignedManagerId: managerEmployeeId,
+            employeeId: targetEmployeeId ? targetEmployeeId : { not: managerEmployeeId },
         },
+        include: OVERTIME_STANDARD_INCLUDE,
+        orderBy: { createdAt: "desc" },
     });
-    return toOvertimeRequest(row);
+
+    return rows.map((row) => ({
+        ...toOvertimeWithEmployee(row),
+        canDecide:
+            row.status === "pending" &&
+            row.assignedManagerId === managerEmployeeId &&
+            row.employeeId !== managerEmployeeId,
+    }));
 }
 
+export async function getManagerPendingOvertimeBreakdown(
+    managerEmployeeId: string,
+): Promise<{ pendingCount: number; pendingByEmployeeId: Record<string, number> }> {
+    if (!managerEmployeeId) {
+        return { pendingCount: 0, pendingByEmployeeId: {} };
+    }
 
-export async function updateOvertimeRequest(id: string, data: Partial<OvertimeRequest> & Record<string, unknown>): Promise<OvertimeRequest | null> {
-    // Ambil existing record untuk date + recalculate
+    const rows = await prisma.overtimeRequest.findMany({
+        where: {
+            assignedManagerId: managerEmployeeId,
+            employeeId: { not: managerEmployeeId },
+            status: "pending",
+        },
+        select: { employeeId: true },
+    });
+
+    const pendingByEmployeeId: Record<string, number> = {};
+    for (const row of rows) {
+        pendingByEmployeeId[row.employeeId] = (pendingByEmployeeId[row.employeeId] ?? 0) + 1;
+    }
+
+    return {
+        pendingCount: rows.length,
+        pendingByEmployeeId,
+    };
+}
+
+// ─── Mutation Functions ───────────────────────────────────────
+
+/**
+ * Flow 2 & Flow 3 — Pengajuan Lembur Mandiri oleh Karyawan:
+ * - Bila karyawan punya atasan langsung aktif (`employees.manager_id`), `assignedManagerId` terisi
+ *   dan menunggu ACC/Tolak atasan -> HR Mengetahui.
+ * - Bila karyawan tidak punya atasan aktif (`assignedManagerId = null`), langsung fallback ke HR Approval.
+ */
+export async function createOvertimeRequest(
+    input: CreateEmployeeOvertimeInput,
+    actor?: AuditActor,
+): Promise<OvertimeRequestWithEmployee> {
+    const { date, startDateTime, endDateTime, hours } = buildWibTimestamps(
+        input.date,
+        input.startTime,
+        input.endTime,
+    );
+    const isHoliday = Boolean(input.isHoliday);
+
+    const runCreate = async (tx: Prisma.TransactionClient | typeof prisma): Promise<OvertimeRequestWithEmployee> => {
+        const employee = await tx.employee.findUnique({
+            where: { employeeId: input.employeeId },
+            select: { basicSalary: true, name: true, isActive: true },
+        });
+        if (!employee || !employee.isActive) {
+            throw new OvertimeForbiddenError("Data karyawan tidak aktif atau tidak ditemukan.");
+        }
+
+        const assignedManagerId = await resolveActiveAssignedManagerId(tx, input.employeeId);
+        const overtimePay = computePayFromBasicSalary(employee.basicSalary, hours, isHoliday);
+
+        const row = await tx.overtimeRequest.create({
+            data: {
+                employeeId: input.employeeId,
+                source: "employee_request",
+                assignedManagerId,
+                date,
+                startTime: startDateTime,
+                endTime: endDateTime,
+                hours,
+                isHoliday,
+                overtimePay,
+                reason: input.reason.trim(),
+                status: "pending",
+                createdByEmployeeId: input.employeeId,
+                createdByUserId: actor?.userId ?? null,
+                createdByNameSnapshot: actor?.name ?? employee.name,
+            },
+            include: OVERTIME_STANDARD_INCLUDE,
+        });
+
+        return toOvertimeWithEmployee(row);
+    };
+
+    return typeof prisma.$transaction === "function"
+        ? prisma.$transaction((tx) => runCreate(tx))
+        : runCreate(prisma);
+}
+
+/**
+ * Flow 1 (Default) — Perintah Lembur oleh Atasan untuk 1 atau banyak bawahan langsung sekaligus:
+ * - Hanya berlaku untuk bawahan langsung yang aktif (`managerId === managerEmployeeId`, non-self).
+ * - Langsung berstatus `approved` dengan `approvedHours = hours`, `overtimePay` dihitung PP 35/2021,
+ *   `source = "manager_assigned"`, dan `hrAcknowledgedAt = null` (masuk antrean HR Mengetahui).
+ */
+export async function createManagerAssignedOvertimes(
+    input: CreateManagerOvertimeInput,
+    actor: AuditActor,
+): Promise<{ created: OvertimeRequestWithEmployee[]; count: number }> {
+    const uniqueEmployeeIds = Array.from(
+        new Set(input.employeeIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    if (uniqueEmployeeIds.length === 0) {
+        throw new OvertimeValidationError("Pilih minimal 1 bawahan langsung.");
+    }
+    if (uniqueEmployeeIds.length > 50) {
+        throw new OvertimeValidationError("Maksimal 50 bawahan dalam satu perintah lembur.");
+    }
+    if (uniqueEmployeeIds.includes(input.managerEmployeeId)) {
+        throw new OvertimeForbiddenError("Anda tidak dapat membuat perintah lembur untuk diri sendiri.");
+    }
+
+    const { date, startDateTime, endDateTime, hours } = buildWibTimestamps(
+        input.date,
+        input.startTime,
+        input.endTime,
+    );
+    const isHoliday = Boolean(input.isHoliday);
+    const cleanReason = input.reason.trim();
+    const managerName = actor.name || actor.identifier;
+
+    const runBatch = async (tx: Prisma.TransactionClient | typeof prisma) => {
+        const targets = await tx.employee.findMany({
+            where: { employeeId: { in: uniqueEmployeeIds } },
+            select: {
+                employeeId: true,
+                name: true,
+                isActive: true,
+                managerId: true,
+                basicSalary: true,
+            },
+        });
+
+        if (targets.length !== uniqueEmployeeIds.length) {
+            throw new OvertimeValidationError("Salah satu bawahan yang dipilih tidak ditemukan.");
+        }
+
+        const targetMap = new Map(targets.map((emp) => [emp.employeeId, emp]));
+        for (const targetId of uniqueEmployeeIds) {
+            const emp = targetMap.get(targetId);
+            if (!emp || !emp.isActive || emp.managerId !== input.managerEmployeeId) {
+                throw new OvertimeForbiddenError(
+                    "Anda hanya dapat membuat perintah lembur untuk bawahan langsung yang aktif.",
+                );
+            }
+        }
+
+        const now = new Date();
+        const created: OvertimeRequestWithEmployee[] = [];
+
+        for (const targetId of uniqueEmployeeIds) {
+            const emp = targetMap.get(targetId)!;
+            const overtimePay = computePayFromBasicSalary(emp.basicSalary, hours, isHoliday);
+            const row = await tx.overtimeRequest.create({
+                data: {
+                    employeeId: emp.employeeId,
+                    source: "manager_assigned",
+                    assignedManagerId: input.managerEmployeeId,
+                    date,
+                    startTime: startDateTime,
+                    endTime: endDateTime,
+                    hours,
+                    approvedHours: hours,
+                    isHoliday,
+                    overtimePay,
+                    reason: cleanReason,
+                    status: "approved",
+                    createdByEmployeeId: input.managerEmployeeId,
+                    createdByUserId: actor.userId ?? null,
+                    createdByNameSnapshot: managerName,
+                    decidedByEmployeeId: input.managerEmployeeId,
+                    decidedByUserId: actor.userId ?? null,
+                    decidedByNameSnapshot: managerName,
+                    decidedAt: now,
+                    hrAcknowledgedAt: null,
+                },
+                include: OVERTIME_STANDARD_INCLUDE,
+            });
+            created.push(toOvertimeWithEmployee(row));
+        }
+
+        return { created, count: created.length };
+    };
+
+    return typeof prisma.$transaction === "function"
+        ? prisma.$transaction((tx) => runBatch(tx))
+        : runBatch(prisma);
+}
+
+/**
+ * Memperbarui atau memutuskan pengajuan lembur secara transaksional dengan CAS (`updateMany`):
+ * - `mode: "manager"`: hanya atasan langsung terkait pada pengajuan `pending` milik bawahan (non-self).
+ * - `mode: "hr"`: hanya untuk pengajuan tanpa atasan (`assignedManagerId === null`, Flow 3 fallback);
+ *   pengajuan yang memiliki atasan ditolak 403 agar HR memakai `acknowledgeOvertimeRequestsByHr`.
+ * - `mode: "employee"`: hanya pengeditan field pengajuan mandiri milik sendiri yang masih `pending`.
+ */
+export async function updateOvertimeRequest(
+    id: string,
+    data: UpdateOvertimeInput,
+    actor?: AuditActor,
+    authContext?: OvertimeDecisionAuthContext,
+): Promise<OvertimeRequestWithEmployee | null> {
+    const runUpdate = async (
+        tx: Prisma.TransactionClient | typeof prisma,
+    ): Promise<OvertimeRequestWithEmployee | null> => {
+        const existing = await tx.overtimeRequest.findUnique({
+            where: { id },
+            include: {
+                employee: {
+                    select: {
+                        id: true,
+                        name: true,
+                        employeeId: true,
+                        basicSalary: true,
+                        departmentRel: { select: { name: true } },
+                        positionRel: { select: { name: true } },
+                    },
+                },
+                assignedManager: {
+                    select: { employeeId: true, name: true, isActive: true },
+                },
+            },
+        });
+
+        if (!existing) return null;
+
+        const assignedMgrId = existing.assignedManagerId ?? null;
+
+        if (authContext) {
+            if (authContext.mode === "manager") {
+                if (!authContext.employeeId) {
+                    throw new OvertimeForbiddenError("Akun Anda tidak terhubung dengan data karyawan.");
+                }
+                if (existing.employeeId === authContext.employeeId) {
+                    throw new OvertimeForbiddenError("Anda tidak dapat menyetujui atau menolak pengajuan lembur milik sendiri.");
+                }
+                if (!assignedMgrId || assignedMgrId !== authContext.employeeId) {
+                    throw new OvertimeForbiddenError("Pengajuan lembur ini bukan berada di bawah persetujuan Anda.");
+                }
+                if (existing.status !== "pending") {
+                    throw new OvertimeConflictError("Pengajuan lembur ini sudah diproses sebelumnya.");
+                }
+                if (data.status !== "approved" && data.status !== "rejected") {
+                    throw new OvertimeValidationError("Pilih keputusan Setujui atau Tolak untuk pengajuan lembur ini.");
+                }
+            } else if (authContext.mode === "hr") {
+                if (assignedMgrId !== null) {
+                    throw new OvertimeForbiddenError(
+                        "Pengajuan lembur ini menjadi wewenang atasan langsung karyawan. Admin HR hanya dapat melihat dan menandai diketahui.",
+                    );
+                }
+            } else if (authContext.mode === "employee") {
+                if (!authContext.employeeId || existing.employeeId !== authContext.employeeId) {
+                    throw new OvertimeForbiddenError("Anda tidak dapat mengubah pengajuan lembur milik karyawan lain.");
+                }
+                if (existing.source === "manager_assigned" || existing.status !== "pending") {
+                    throw new OvertimeValidationError(
+                        "Tidak dapat mengubah lembur yang sudah diproses atau berasal dari perintah atasan.",
+                    );
+                }
+            }
+        }
+
+        if (
+            data.approvedHours !== undefined &&
+            (!Number.isFinite(data.approvedHours) ||
+                data.approvedHours < 0.1 ||
+                data.approvedHours > OVERTIME_MAX_APPROVE_HOURS)
+        ) {
+            throw new OvertimeValidationError(
+                `Jam disetujui harus antara 0,1 sampai ${OVERTIME_MAX_APPROVE_HOURS} jam.`,
+            );
+        }
+
+        const isEmployeeSelfEdit = authContext?.mode === "employee";
+        const effectiveDateStr = data.date ?? toDateString(existing.date);
+        const effectiveStartStr = data.startTime ?? toTimeString(existing.startTime);
+        const effectiveEndStr = data.endTime ?? toTimeString(existing.endTime);
+        const isScheduleChanged =
+            data.date !== undefined || data.startTime !== undefined || data.endTime !== undefined;
+
+        let nextSchedule: { date: Date; startDateTime: Date; endDateTime: Date; hours: number } | null = null;
+        if (isScheduleChanged) {
+            nextSchedule = buildWibTimestamps(effectiveDateStr, effectiveStartStr, effectiveEndStr);
+        }
+
+        const nextStatus = isEmployeeSelfEdit ? undefined : data.status;
+        const isDecisionTransition = nextStatus === "approved" || nextStatus === "rejected";
+        const nextIsHoliday = data.isHoliday ?? existing.isHoliday;
+        const baseHours = nextSchedule?.hours ?? existing.hours;
+
+        let nextApprovedHours: number | null | undefined;
+        let nextOvertimePay: number | undefined;
+
+        if (nextStatus === "approved") {
+            const approvedHrs = data.approvedHours ?? existing.approvedHours ?? baseHours;
+            nextApprovedHours = approvedHrs;
+            nextOvertimePay = computePayFromBasicSalary(existing.employee.basicSalary, approvedHrs, nextIsHoliday);
+        } else if (nextStatus === "rejected") {
+            nextApprovedHours = null;
+            nextOvertimePay = 0;
+        } else if (isScheduleChanged || data.isHoliday !== undefined) {
+            const estimateHours = existing.status === "approved"
+                ? (existing.approvedHours ?? baseHours)
+                : baseHours;
+            nextOvertimePay = computePayFromBasicSalary(existing.employee.basicSalary, estimateHours, nextIsHoliday);
+        }
+
+        const decidedAtNow = isDecisionTransition ? new Date() : undefined;
+        const decidedByName = authContext?.displayName ?? actor?.name ?? actor?.identifier ?? null;
+        const autoHrAck = isDecisionTransition && authContext?.mode === "hr";
+        const isRevertingToPending = nextStatus === "pending" && existing.status !== "pending";
+
+        const updatePayload: Prisma.OvertimeRequestUncheckedUpdateManyInput = {
+            ...(nextSchedule && {
+                date: nextSchedule.date,
+                startTime: nextSchedule.startDateTime,
+                endTime: nextSchedule.endDateTime,
+                hours: nextSchedule.hours,
+            }),
+            ...(data.reason !== undefined && { reason: data.reason.trim() }),
+            ...(data.isHoliday !== undefined && { isHoliday: data.isHoliday }),
+            ...(nextStatus !== undefined && { status: nextStatus }),
+            ...(nextApprovedHours !== undefined && { approvedHours: nextApprovedHours }),
+            ...(nextOvertimePay !== undefined && { overtimePay: nextOvertimePay }),
+            ...(!isEmployeeSelfEdit && data.decisionNote !== undefined && {
+                decisionNote: data.decisionNote?.trim() || null,
+            }),
+            ...(isDecisionTransition && {
+                decidedByEmployeeId: authContext?.employeeId ?? null,
+                decidedByUserId: actor?.userId ?? authContext?.userId ?? null,
+                decidedByNameSnapshot: decidedByName,
+                decidedAt: decidedAtNow,
+            }),
+            ...(autoHrAck && {
+                hrAcknowledgedAt: decidedAtNow,
+                hrAcknowledgedByUserId: actor?.userId ?? authContext?.userId ?? null,
+                hrAcknowledgedByName: decidedByName,
+            }),
+            ...(isRevertingToPending && {
+                approvedHours: null,
+                decidedByEmployeeId: null,
+                decidedByUserId: null,
+                decidedByNameSnapshot: null,
+                decidedAt: null,
+                hrAcknowledgedAt: null,
+                hrAcknowledgedByUserId: null,
+                hrAcknowledgedByName: null,
+            }),
+        };
+
+        const overtimeDelegate = tx.overtimeRequest as typeof tx.overtimeRequest & {
+            updateMany?: (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => Promise<{ count: number }>;
+        };
+
+        if (typeof overtimeDelegate.updateMany === "function") {
+            const casRes = await overtimeDelegate.updateMany({
+                where: {
+                    id,
+                    status: existing.status,
+                    ...(authContext && authContext.mode !== "employee"
+                        ? { assignedManagerId: assignedMgrId }
+                        : {}),
+                },
+                data: updatePayload as Record<string, unknown>,
+            });
+            if (casRes.count === 0) {
+                throw new OvertimeConflictError(
+                    "Status atau peninjau pengajuan lembur baru saja berubah. Muat ulang data dan coba lagi.",
+                );
+            }
+            const refreshed = await tx.overtimeRequest.findUnique({
+                where: { id },
+                include: OVERTIME_STANDARD_INCLUDE,
+            });
+            return refreshed ? toOvertimeWithEmployee(refreshed) : null;
+        }
+
+        const updatedRow = await tx.overtimeRequest.update({
+            where: { id },
+            data: updatePayload,
+            include: OVERTIME_STANDARD_INCLUDE,
+        });
+        return toOvertimeWithEmployee(updatedRow);
+    };
+
+    return typeof prisma.$transaction === "function"
+        ? prisma.$transaction((tx) => runUpdate(tx))
+        : runUpdate(prisma);
+}
+
+/**
+ * Memproses persetujuan / penolakan lembur massal dalam satu permintaan server
+ * (dipakai bersama oleh portal Atasan dan portal HR).
+ */
+export async function updateOvertimeRequestsBulk(
+    ids: string[],
+    status: "approved" | "rejected",
+    actor?: AuditActor,
+    authContext?: OvertimeDecisionAuthContext,
+    decisionNote?: string | null,
+): Promise<BulkOvertimeUpdateOutcome> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    const updated: OvertimeRequestWithEmployee[] = [];
+    const succeededIds: string[] = [];
+    const failed: Array<{ id: string; error: string }> = [];
+
+    for (const id of uniqueIds) {
+        try {
+            const row = await updateOvertimeRequest(
+                id,
+                {
+                    status,
+                    ...(decisionNote !== undefined ? { decisionNote } : {}),
+                },
+                actor,
+                authContext,
+            );
+            if (!row) {
+                failed.push({ id, error: "Pengajuan lembur tidak ditemukan." });
+                continue;
+            }
+            updated.push(row);
+            succeededIds.push(id);
+        } catch (err) {
+            failed.push({
+                id,
+                error: err instanceof Error ? err.message : "Gagal memperbarui status lembur.",
+            });
+        }
+    }
+
+    return { updated, succeededIds, failed };
+}
+
+/**
+ * Menandai lembur yang sudah dibuat/diputuskan atasan sebagai "Diketahui HR".
+ * Idempoten: baris yang masih `pending` atau sudah ditandai diketahui otomatis dilewati.
+ */
+export async function acknowledgeOvertimeRequestsByHr(
+    ids: string[],
+    actor: AuditActor,
+): Promise<OvertimeHrAcknowledgeOutcome> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) {
+        return { acknowledgedCount: 0, ids: [] };
+    }
+
+    const now = new Date();
+    let eligibleIds = uniqueIds;
+    if (typeof prisma.overtimeRequest?.findMany === "function") {
+        const eligibleRows = await prisma.overtimeRequest.findMany({
+            where: {
+                id: { in: uniqueIds },
+                status: { in: ["approved", "rejected"] },
+                hrAcknowledgedAt: null,
+            },
+            select: { id: true },
+        });
+        if (Array.isArray(eligibleRows)) {
+            eligibleIds = eligibleRows.map((row) => row.id);
+        }
+    }
+
+    if (eligibleIds.length === 0) {
+        return { acknowledgedCount: 0, ids: [] };
+    }
+
+    const res = await prisma.overtimeRequest.updateMany({
+        where: {
+            id: { in: eligibleIds },
+            status: { in: ["approved", "rejected"] },
+            hrAcknowledgedAt: null,
+        },
+        data: {
+            hrAcknowledgedAt: now,
+            hrAcknowledgedByUserId: actor.userId ?? null,
+            hrAcknowledgedByName: actor.name ?? actor.identifier,
+        },
+    });
+
+    return {
+        acknowledgedCount: res.count,
+        ids: res.count > 0 ? eligibleIds : [],
+    };
+}
+
+/**
+ * Menghapus pengajuan lembur secara atomik:
+ * - HR (`mode: "hr"` atau tanpa authContext): dapat menghapus baris pada status apa pun.
+ * - Karyawan (`mode: "employee"`): hanya boleh membatalkan pengajuan mandiri milik sendiri yang masih `pending`.
+ */
+export async function deleteOvertimeRequest(
+    id: string,
+    authContext?: OvertimeDecisionAuthContext,
+): Promise<DeletedOvertimeResult | null> {
     const existing = await prisma.overtimeRequest.findUnique({
         where: { id },
-        include: { employee: { select: { basicSalary: true } } },
+        include: {
+            assignedManager: {
+                select: { employeeId: true, name: true, isActive: true },
+            },
+        },
     });
     if (!existing) return null;
 
-    const baseDateStr = data.date
-        ? String(data.date)
-        : toDateString(existing.date);
-
-    // Recalculate overtimePay saat approved dan approvedHours berubah
-    let recalculatedPay: number | undefined;
-    if (data.status === "approved" && existing.employee.basicSalary > 0) {
-        const finalHours = (data.approvedHours as number | undefined) ?? existing.hours;
-        const finalIsHoliday = (data.isHoliday as boolean | undefined) ?? existing.isHoliday;
-        recalculatedPay = calculateOvertimePay({
-            monthlySalary: existing.employee.basicSalary,
-            hours: finalHours,
-            isHoliday: finalIsHoliday,
-        }).totalPay;
+    if (authContext?.mode === "employee") {
+        if (!authContext.employeeId || existing.employeeId !== authContext.employeeId) {
+            throw new OvertimeForbiddenError("Anda tidak dapat menghapus pengajuan lembur milik karyawan lain.");
+        }
+        if (existing.source === "manager_assigned" || existing.status !== "pending") {
+            throw new OvertimeValidationError(
+                "Hanya pengajuan lembur mandiri yang masih menunggu yang dapat dibatalkan.",
+            );
+        }
     }
 
-    const row = await prisma.overtimeRequest.update({
-        where: { id },
-        data: {
-            ...(data.date !== undefined && { date: new Date(baseDateStr) }),
-            ...(data.startTime !== undefined && { startTime: new Date(`${baseDateStr}T${data.startTime}:00`) }),
-            ...(data.endTime !== undefined && {
-                endTime: (() => {
-                    const s = data.startTime ? new Date(`${baseDateStr}T${data.startTime}:00`) : existing.startTime;
-                    const e = new Date(`${baseDateStr}T${data.endTime}:00`);
-                    if (e < s) e.setDate(e.getDate() + 1);
-                    return e;
-                })()
-            }),
-            ...(data.hours !== undefined && { hours: data.hours }),
-            ...(data.reason !== undefined && { reason: data.reason }),
-            ...(data.status !== undefined && { status: data.status }),
-            ...(data.approvedHours !== undefined && { approvedHours: data.approvedHours }),
-            ...(data.isHoliday !== undefined && { isHoliday: data.isHoliday }),
-            ...(recalculatedPay !== undefined ? { overtimePay: recalculatedPay } : (data.overtimePay !== undefined && { overtimePay: data.overtimePay })),
-        },
+    const deletedBatch = await prisma.overtimeRequest.deleteMany({
+        where: { id: existing.id, status: existing.status },
     });
-    return toOvertimeRequest(row);
-}
+    if (deletedBatch.count === 0) {
+        const stillExists = await prisma.overtimeRequest.findUnique({
+            where: { id: existing.id },
+            select: { id: true },
+        });
+        if (!stillExists) return null;
+        throw new OvertimeConflictError("Status pengajuan lembur baru saja berubah. Muat ulang data dan coba lagi.");
+    }
 
-
-export async function deleteOvertimeRequest(id: string): Promise<boolean> {
-    const existing = await prisma.overtimeRequest.findUnique({ where: { id }, select: { id: true } });
-    if (!existing) return false;
-    await prisma.overtimeRequest.delete({ where: { id } });
-    return true;
+    return { deleted: toOvertimeRequest(existing) };
 }

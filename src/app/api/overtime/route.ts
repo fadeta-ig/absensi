@@ -1,99 +1,122 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
+import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody } from "@/lib/middleware/apiGuard";
 import {
     getOvertimeRequests,
     getOvertimeRequestById,
     createOvertimeRequest,
     updateOvertimeRequest,
+    updateOvertimeRequestsBulk,
+    acknowledgeOvertimeRequestsByHr,
     deleteOvertimeRequest,
+    type OvertimeDecisionAuthContext,
 } from "@/lib/services/overtimeService";
-import { overtimeCreateSchema, overtimeUpdateSchema } from "@/lib/validations/validationSchemas";
-import { calculateOvertimePay } from "@/lib/services/overtimeCalcService";
+import {
+    overtimeCreateSchema,
+    overtimeDeleteSchema,
+    overtimeUpdateSchema,
+} from "@/lib/validations/validationSchemas";
+import { canManageHr, PERMISSIONS } from "@/lib/permissions";
+import { resolveActiveAssignedManager } from "@/lib/services/overtimeRoutingService";
+import { notifyOvertimeDecided, notifyOvertimeSubmitted } from "@/lib/services/overtimeNotify";
+import {
+    formatOvertimeDateShort,
+    mapOvertimeRouteError,
+    OVERTIME_NO_STORE_HEADERS,
+} from "@/lib/services/overtimeRouteHelpers";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 
-function calculateHours(startTime: string, endTime: string): number {
-    const [sh, sm] = startTime.split(":").map(Number);
-    const [eh, em] = endTime.split(":").map(Number);
-    const startMinutes = sh * 60 + sm;
-    let endMinutes = eh * 60 + em;
-    
-    // Rollover: Jika jam selesai lebih kecil dari jam mulai, asumsikan lewat tengah malam (+24 jam)
-    if (endMinutes < startMinutes) {
-        endMinutes += 24 * 60;
-    }
-    
-    const diff = endMinutes - startMinutes;
-    return Math.round((diff / 60) * 100) / 100;
-}
-
-export async function GET() {
+export async function GET(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "hr" && !session.employeeId) return forbiddenResponse();
 
     try {
-        const overtime = await getOvertimeRequests(
-            session.role === "hr" ? undefined : session.employeeId ?? undefined
-        );
-        return NextResponse.json(overtime);
+        const withContext = request?.nextUrl?.searchParams.get("withContext") === "1";
+        if (withContext) {
+            if (!session.employeeId || !session.permissions.includes(PERMISSIONS.EMPLOYEE_SELF)) {
+                return forbiddenResponse();
+            }
+            const [overtimes, directManager] = await Promise.all([
+                getOvertimeRequests(session.employeeId),
+                resolveActiveAssignedManager(prisma, session.employeeId).catch(() => null),
+            ]);
+            return NextResponse.json(
+                { overtimes, directManager },
+                { headers: OVERTIME_NO_STORE_HEADERS },
+            );
+        }
+
+        if (canManageHr(session) || session.role === "hr") {
+            const overtime = await getOvertimeRequests();
+            return NextResponse.json(overtime, { headers: OVERTIME_NO_STORE_HEADERS });
+        }
+
+        if (!session.employeeId) return forbiddenResponse();
+
+        const overtime = await getOvertimeRequests(session.employeeId);
+        return NextResponse.json(overtime, { headers: OVERTIME_NO_STORE_HEADERS });
     } catch (err) {
-        return serverErrorResponse("OvertimeGET", err);
+        return mapOvertimeRouteError("OvertimeGET", err);
     }
 }
 
 export async function POST(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (!session.employeeId) return forbiddenResponse();
+    if (!session.employeeId || !session.permissions.includes(PERMISSIONS.EMPLOYEE_SELF)) {
+        return forbiddenResponse();
+    }
 
     try {
         const result = await validateBody(request, overtimeCreateSchema);
         if ("error" in result) return result.error;
         const { date, startTime, endTime, reason, isHoliday } = result.data;
 
-        const hours = calculateHours(startTime, endTime);
-        if (hours <= 0) {
-            return NextResponse.json(
-                { error: "Jam selesai harus setelah jam mulai." },
-                { status: 400 }
-            );
-        }
-        if (hours > 8) {
-            return NextResponse.json(
-                { error: "Maksimal durasi lembur adalah 8 jam per hari." },
-                { status: 400 }
-            );
-        }
+        const actor = actorFromSession(session);
+        const overtime = await createOvertimeRequest(
+            {
+                employeeId: session.employeeId,
+                date,
+                startTime,
+                endTime,
+                reason,
+                isHoliday: isHoliday ?? false,
+            },
+            actor,
+        );
 
-        const overtime = await createOvertimeRequest({
+        logger.info("Overtime request created", {
             employeeId: session.employeeId,
-            date,
-            startTime,
-            endTime,
-            hours,
-            reason,
-            isHoliday: isHoliday ?? false,
-            overtimePay: 0,
-            status: "pending",
-            createdAt: new Date().toISOString(),
+            overtimeId: overtime.id,
+            assignedManagerId: overtime.assignedManagerId ?? null,
         });
 
-        logger.info("Overtime request created", { employeeId: session.employeeId, overtimeId: overtime.id });
-
-        // Audit Trail Injection
         await logAction(
             "CREATE_OVERTIME",
             "OVERTIME_REQUEST",
-            actorFromSession(session),
+            actor,
             overtime.id,
-            { date, startTime, endTime, hours }
-        ).catch(e => logger.error("Gagal mencatat audit log", { error: e }));
+            {
+                date: overtime.date,
+                startTime: overtime.startTime,
+                endTime: overtime.endTime,
+                hours: overtime.hours,
+                assignedManagerId: overtime.assignedManagerId ?? null,
+            },
+        ).catch((e) => logger.error("Gagal mencatat audit log", { error: e }));
 
-        return NextResponse.json(overtime, { status: 201 });
+        void notifyOvertimeSubmitted({
+            overtimeId: overtime.id,
+            employeeName: session.name ?? session.username,
+            dateLabel: formatOvertimeDateShort(overtime.date),
+            hours: overtime.hours,
+            assignedManagerId: overtime.assignedManagerId ?? null,
+        }).catch(() => undefined);
+
+        return NextResponse.json(overtime, { status: 201, headers: OVERTIME_NO_STORE_HEADERS });
     } catch (err) {
-        return serverErrorResponse("OvertimePOST", err);
+        return mapOvertimeRouteError("OvertimePOST", err);
     }
 }
 
@@ -104,100 +127,206 @@ export async function PUT(request: NextRequest) {
     try {
         const result = await validateBody(request, overtimeUpdateSchema);
         if ("error" in result) return result.error;
-        const { id, status, date, startTime, endTime, reason, approvedHours, isHoliday } = result.data;
+
+        const isHr = canManageHr(session) || session.role === "hr";
+        const actor = actorFromSession(session);
+
+        // Mode HR Mengetahui: tandai lembur yang sudah dibuat/diputuskan atasan sebagai diketahui HR
+        if (result.data.action === "acknowledge") {
+            if (!isHr) return forbiddenResponse();
+            const targetIds = Array.isArray(result.data.ids) && result.data.ids.length > 0
+                ? result.data.ids
+                : result.data.id
+                    ? [result.data.id]
+                    : [];
+            const outcome = await acknowledgeOvertimeRequestsByHr(targetIds, actor);
+
+            logger.info("HR acknowledged overtime requests", {
+                acknowledgedBy: session.username,
+                acknowledgedCount: outcome.acknowledgedCount,
+            });
+
+            if (outcome.acknowledgedCount > 0 && outcome.ids.length > 0) {
+                await Promise.allSettled(
+                    outcome.ids.map((itemId) =>
+                        logAction(
+                            "ACKNOWLEDGE_OVERTIME_HR",
+                            "OVERTIME",
+                            actor,
+                            itemId,
+                            { acknowledgedBy: session.username },
+                        ).catch((e) => logger.error("Gagal mencatat audit log", { error: e })),
+                    ),
+                );
+            }
+
+            return NextResponse.json(outcome, { headers: OVERTIME_NO_STORE_HEADERS });
+        }
+
+        // Mode aksi massal HR (hanya untuk pengajuan tanpa atasan / fallback HR)
+        if (Array.isArray(result.data.ids) && result.data.ids.length > 0) {
+            if (!isHr) return forbiddenResponse();
+            const bulkStatus = result.data.status as "approved" | "rejected";
+            const hrAuthContext: OvertimeDecisionAuthContext = {
+                mode: "hr",
+                userId: session.userId,
+                displayName: session.name ?? session.username,
+            };
+
+            const outcome = await updateOvertimeRequestsBulk(
+                result.data.ids,
+                bulkStatus,
+                actor,
+                hrAuthContext,
+                result.data.decisionNote ?? undefined,
+            );
+
+            logger.info("Overtime requests bulk updated by HR", {
+                updatedBy: session.username,
+                status: bulkStatus,
+                succeededCount: outcome.succeededIds.length,
+                failedCount: outcome.failed.length,
+            });
+
+            await Promise.allSettled(
+                outcome.succeededIds.map((itemId) =>
+                    logAction(
+                        bulkStatus === "approved" ? "APPROVE" : "REJECT",
+                        "OVERTIME",
+                        actor,
+                        itemId,
+                        {
+                            status: bulkStatus,
+                            bulk: true,
+                            decisionNote: result.data.decisionNote ?? null,
+                        },
+                    ).catch((e) => logger.error("Gagal mencatat audit log", { error: e })),
+                ),
+            );
+
+            if (outcome.updated.length > 0) {
+                await Promise.allSettled(
+                    outcome.updated.map((item) =>
+                        notifyOvertimeDecided({
+                            overtimeId: item.id,
+                            employeeId: item.employeeId,
+                            employeeName: item.employee?.name ?? item.employeeId,
+                            dateLabel: formatOvertimeDateShort(item.date),
+                            hours: item.approvedHours ?? item.hours,
+                            status: bulkStatus,
+                            decidedByName: session.name ?? "Admin HR",
+                            decisionNote: result.data.decisionNote ?? null,
+                            hadAssignedManager: false,
+                        }),
+                    ),
+                );
+            }
+
+            return NextResponse.json(outcome, { headers: OVERTIME_NO_STORE_HEADERS });
+        }
+
+        // Mode single record update / decision
+        const {
+            id,
+            status,
+            date,
+            startTime,
+            endTime,
+            reason,
+            approvedHours,
+            isHoliday,
+            decisionNote,
+        } = result.data;
+
+        if (!id) {
+            return NextResponse.json({ error: "ID pengajuan lembur harus diisi." }, { status: 400 });
+        }
 
         const existing = await getOvertimeRequestById(id);
         if (!existing) {
             return NextResponse.json({ error: "Pengajuan lembur tidak ditemukan." }, { status: 404 });
         }
 
-        // Only HR can update status
-        if (status && session.role !== "hr") {
+        const isDecisionFieldsPresent =
+            status !== undefined || approvedHours !== undefined || decisionNote !== undefined;
+
+        if (isDecisionFieldsPresent && !isHr) {
             return forbiddenResponse();
         }
 
-        // Employees can only edit their own pending requests
-        if (session.role !== "hr") {
-            if (existing.employeeId !== session.employeeId) {
-                return forbiddenResponse();
+        const useEmployeeSelfMode =
+            !isDecisionFieldsPresent &&
+            Boolean(session.employeeId) &&
+            existing.employeeId === session.employeeId &&
+            (!isHr || existing.assignedManagerId !== null);
+
+        if (!useEmployeeSelfMode && !isHr) {
+            return forbiddenResponse();
+        }
+
+        const authContext: OvertimeDecisionAuthContext = useEmployeeSelfMode
+            ? {
+                mode: "employee",
+                employeeId: session.employeeId,
+                userId: session.userId,
+                displayName: session.name ?? session.username,
             }
-            if (existing.status !== "pending") {
-                return NextResponse.json(
-                    { error: "Tidak dapat mengubah pengajuan yang sudah diproses." },
-                    { status: 400 }
-                );
-            }
-        }
+            : {
+                mode: "hr",
+                userId: session.userId,
+                displayName: session.name ?? session.username,
+            };
 
-        const updateData: Record<string, unknown> = {};
-        if (session.role === "hr" && status !== undefined) {
-            updateData.status = status;
-        }
-        if (date !== undefined) updateData.date = date;
-        if (reason !== undefined) updateData.reason = reason;
+        const updated = await updateOvertimeRequest(
+            id,
+            {
+                ...(status !== undefined && { status }),
+                ...(date !== undefined && { date }),
+                ...(startTime !== undefined && { startTime }),
+                ...(endTime !== undefined && { endTime }),
+                ...(reason !== undefined && { reason }),
+                ...(approvedHours !== undefined && { approvedHours }),
+                ...(isHoliday !== undefined && { isHoliday }),
+                ...(decisionNote !== undefined && { decisionNote }),
+            },
+            actor,
+            authContext,
+        );
 
-        const targetStartTime = startTime ?? existing.startTime;
-        const targetEndTime = endTime ?? existing.endTime;
-
-        if (startTime !== undefined || endTime !== undefined) {
-            const hours = calculateHours(targetStartTime, targetEndTime);
-            if (hours <= 0 || hours > 8) {
-                return NextResponse.json({ error: "Durasi lembur tidak valid (minimal 0.1 jam, maksimal 8 jam)." }, { status: 400 });
-            }
-            updateData.startTime = targetStartTime;
-            updateData.endTime = targetEndTime;
-            updateData.hours = hours;
-        }
-
-        if (isHoliday !== undefined) updateData.isHoliday = isHoliday;
-        if (session.role === "hr" && approvedHours !== undefined) {
-            updateData.approvedHours = approvedHours;
-        }
-
-        // Auto-calculate overtime pay when approving
-        if (status === "approved") {
-            const effectiveHours = approvedHours ?? existing.hours;
-            const effectiveIsHoliday = isHoliday ?? (existing && "isHoliday" in existing ? Boolean(existing.isHoliday) : false);
-
-            // Fetch employee salary + fixed allowances
-            const employee = await prisma.employee.findUnique({
-                where: { employeeId: existing.employeeId },
-                select: { basicSalary: true, payrollComponents: { include: { component: true } } },
-            });
-
-            if (employee) {
-                const fixedAllowances = employee.payrollComponents
-                    .filter((pc) => pc.component.type === "earning" && pc.component.isActive)
-                    .reduce((sum, pc) => sum + pc.amount, 0);
-                const monthlySalary = employee.basicSalary + fixedAllowances;
-
-                const calcResult = calculateOvertimePay({
-                    monthlySalary,
-                    hours: effectiveHours,
-                    isHoliday: effectiveIsHoliday,
-                    workDaySystem: 5,
-                });
-                updateData.approvedHours = effectiveHours;
-                updateData.overtimePay = calcResult.totalPay;
-            }
-        }
-
-        const updated = await updateOvertimeRequest(id, updateData);
         if (!updated) {
-            return NextResponse.json({ error: "Gagal memperbarui data lembur." }, { status: 404 });
+            return NextResponse.json({ error: "Pengajuan lembur tidak ditemukan." }, { status: 404 });
         }
 
-        if (session.role === "hr" && status) {
-            await logAction(status === "approved" ? "APPROVE" : "REJECT", "OVERTIME", actorFromSession(session), id, {
-                targetEmployee: existing.employeeId,
-                hours: updateData.approvedHours || updateData.hours 
-            });
+        if (authContext.mode === "hr" && (status === "approved" || status === "rejected")) {
+            await logAction(
+                status === "approved" ? "APPROVE" : "REJECT",
+                "OVERTIME",
+                actor,
+                id,
+                {
+                    targetEmployee: existing.employeeId,
+                    hours: updated.approvedHours ?? updated.hours,
+                    decisionNote: decisionNote ?? null,
+                },
+            ).catch((e) => logger.error("Gagal mencatat audit log", { error: e }));
+
+            void notifyOvertimeDecided({
+                overtimeId: updated.id,
+                employeeId: updated.employeeId,
+                employeeName: updated.employee?.name ?? updated.employeeId,
+                dateLabel: formatOvertimeDateShort(updated.date),
+                hours: updated.approvedHours ?? updated.hours,
+                status,
+                decidedByName: session.name ?? "Admin HR",
+                decisionNote: decisionNote ?? null,
+                hadAssignedManager: false,
+            }).catch(() => undefined);
         }
 
-        logger.info("Overtime request updated", { overtimeId: id, updatedBy: session.username });
-        return NextResponse.json(updated);
+        logger.info("Overtime request updated", { overtimeId: id, updatedBy: session.username, mode: authContext.mode });
+        return NextResponse.json(updated, { headers: OVERTIME_NO_STORE_HEADERS });
     } catch (err) {
-        return serverErrorResponse("OvertimePUT", err);
+        return mapOvertimeRouteError("OvertimePUT", err);
     }
 }
 
@@ -206,38 +335,51 @@ export async function DELETE(request: NextRequest) {
     if (!session) return unauthorizedResponse();
 
     try {
-        const { searchParams } = new URL(request.url);
-        const id = searchParams.get("id");
+        const queryId = request.nextUrl?.searchParams.get("id");
+        const result = queryId !== null
+            ? await validateBody(request, overtimeDeleteSchema, { id: queryId })
+            : await validateBody(request, overtimeDeleteSchema);
+        if ("error" in result) return result.error;
 
-        if (!id) {
-            return NextResponse.json({ error: "ID pengajuan diperlukan." }, { status: 400 });
-        }
-
-        const existing = await getOvertimeRequestById(id);
-        if (!existing) {
-            return NextResponse.json({ error: "Pengajuan lembur tidak ditemukan." }, { status: 404 });
-        }
-
-        if (session.role !== "hr" && existing.employeeId !== session.employeeId) {
+        const isHr = canManageHr(session) || session.role === "hr";
+        if (!isHr && !session.employeeId) {
             return forbiddenResponse();
         }
 
-        if (session.role !== "hr" && existing.status !== "pending") {
-            return NextResponse.json({ error: "Tidak dapat menghapus pengajuan yang sudah diproses." }, { status: 400 });
+        const authContext: OvertimeDecisionAuthContext = isHr
+            ? {
+                mode: "hr",
+                userId: session.userId,
+                displayName: session.name ?? session.username,
+            }
+            : {
+                mode: "employee",
+                employeeId: session.employeeId,
+                userId: session.userId,
+                displayName: session.name ?? session.username,
+            };
+
+        const deletedResult = await deleteOvertimeRequest(result.data.id, authContext);
+        if (!deletedResult) {
+            return NextResponse.json({ error: "Pengajuan lembur tidak ditemukan." }, { status: 404 });
         }
 
-        const deleted = await deleteOvertimeRequest(id);
-        if (!deleted) {
-            return NextResponse.json({ error: "Gagal menghapus data lembur." }, { status: 404 });
-        }
+        await logAction("DELETE", "OVERTIME", actorFromSession(session), result.data.id, {
+            targetEmployee: deletedResult.deleted.employeeId,
+            source: deletedResult.deleted.source ?? "employee_request",
+            status: deletedResult.deleted.status,
+        }).catch((e) => logger.error("Gagal mencatat audit log", { error: e }));
 
-        await logAction("DELETE", "OVERTIME", actorFromSession(session), id, {
-            targetEmployee: existing.employeeId 
+        logger.info("Overtime request deleted", {
+            overtimeId: result.data.id,
+            deletedBy: session.username,
+            mode: authContext.mode,
         });
-
-        logger.info("Overtime request deleted", { overtimeId: id, deletedBy: session.username });
-        return NextResponse.json({ success: true, message: "Pengajuan lembur berhasil dihapus." });
+        return NextResponse.json(
+            { success: true, message: "Pengajuan lembur berhasil dihapus." },
+            { headers: OVERTIME_NO_STORE_HEADERS },
+        );
     } catch (err) {
-        return serverErrorResponse("OvertimeDELETE", err);
+        return mapOvertimeRouteError("OvertimeDELETE", err);
     }
 }

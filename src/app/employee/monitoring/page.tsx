@@ -41,6 +41,7 @@ interface Employee {
 export default function MonitoringPage() {
     const [employees, setEmployees] = useState<Employee[]>([]);
     const [pendingLeaveTotal, setPendingLeaveTotal] = useState(0);
+    const [pendingOvertimeTotal, setPendingOvertimeTotal] = useState(0);
     const [pendingLeaveByEmployee, setPendingLeaveByEmployee] = useState<Record<string, number>>({});
     const [search, setSearch] = useState(() => readMonitoringFilter().search ?? "");
     const [deptFilter, setDeptFilter] = useState(() => readMonitoringFilter().dept ?? "all");
@@ -67,9 +68,10 @@ export default function MonitoringPage() {
             setLoadError("");
             setForbidden(false);
             try {
-                const [meRes, leaveMetaRes] = await Promise.all([
+                const [meRes, leaveMetaRes, overtimeMetaRes] = await Promise.all([
                     fetch("/api/auth/me", { credentials: "same-origin" }),
                     fetch("/api/employee/leave-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" }).catch(() => null),
+                    fetch("/api/employee/overtime-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" }).catch(() => null),
                 ]);
 
                 let hasLeaveAccess = false;
@@ -82,13 +84,20 @@ export default function MonitoringPage() {
                     }
                 }
 
+                let hasOvertimeAccess = false;
+                if (overtimeMetaRes && overtimeMetaRes.ok) {
+                    const otMeta = await overtimeMetaRes.json().catch(() => null);
+                    hasOvertimeAccess = otMeta?.hasAccess === true;
+                    setPendingOvertimeTotal(typeof otMeta?.pendingCount === "number" ? otMeta.pendingCount : 0);
+                }
+
                 if (meRes.ok) {
                     const me = await meRes.json();
                     const hasActiveSubs =
                         typeof me?.hasSubordinates === "boolean"
                             ? me.hasSubordinates
                             : Array.isArray(me?.subordinates) && me.subordinates.length > 0;
-                    if (!hasActiveSubs && !hasLeaveAccess) {
+                    if (!hasActiveSubs && !hasLeaveAccess && !hasOvertimeAccess) {
                         setForbidden(true);
                         return;
                     }
@@ -178,11 +187,14 @@ export default function MonitoringPage() {
             {/* Header */}
             <PageHeader
                 title="Monitoring Tim"
-                subtitle="Pantau profil anggota tim dan putuskan pengajuan cuti bawahan langsung Anda."
+                subtitle="Pantau profil anggota tim, persetujuan cuti, dan lembur bawahan langsung Anda."
                 icon={Activity}
             />
 
-            <MonitoringNavTabs pendingLeaveCount={pendingLeaveTotal} />
+            <MonitoringNavTabs
+                pendingLeaveCount={pendingLeaveTotal}
+                pendingOvertimeCount={pendingOvertimeTotal}
+            />
 
             {/* Filter Bar */}
             <div className="emp-surface p-4 space-y-3">

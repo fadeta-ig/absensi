@@ -107,7 +107,7 @@ Alur pemrosesan penggajian mengintegrasikan kehadiran, lembur, pemotongan iuran,
 ```
 
 1. **Pengumpulan Komponen Gaji**: Mengambil data gaji pokok dan komponen tunjangan/potongan master setiap karyawan aktif.
-2. **Kalkulasi Lembur Otomatis**: Mengumpulkan seluruh permohonan lembur yang telah disetujui (`APPROVED`) pada periode terkait, lalu menghitung nominal kompensasi sesuai tarif resmi PP 35/2021.
+2. **Kalkulasi Lembur Otomatis & Alur 3-Jalur Lembur (`overtime_requests`)**: Mengumpulkan seluruh data lembur berstatus `approved` pada periode terkait (baik perintah lembur atasan `manager_assigned`, pengajuan mandiri yang disetujui atasan, maupun fallback persetujuan HR) dan menjumlahkan kolom `overtimePay` (rumus PP 35/2021) ke `PayslipRecord.overtime`. Alur lembur mengikuti 3 jalur: (a) Default Perintah Atasan (`POST /api/employee/overtime-approvals`, batch bawahan langsung -> langsung `approved` + notifikasi ke karyawan -> HR Mengetahui `PUT /api/overtime` `action: "acknowledge"`), (b) Mandiri ber-Atasan (`POST /api/overtime` `pending` -> Atasan ACC/Tolak -> HR Mengetahui), dan (c) Fallback tanpa Atasan (`assignedManagerId = null` -> HR ACC/Tolak dengan auto-ack).
 3. **Kalkulasi Iuran BPJS**: Menghitung porsi iuran yang ditanggung pemberi kerja dan pekerja untuk BPJS Kesehatan dan BPJS Ketenagakerjaan (JKK, JKM, JHT, JP).
 4. **Kalkulasi Pajak PPh 21 TER**: Mengklasifikasikan karyawan ke Kategori TER berdasarkan status PTKP, lalu mengalikan penghasilan bruto dengan tarif persentase TER bulanan yang berlaku.
 5. **Penerbitan Slip Gaji**: Menyimpan rekapitulasi ke tabel `payslip_records` dan menghasilkan berkas slip gaji PDF terenkripsi yang dapat diakses mandiri oleh pegawai di portal ESS.

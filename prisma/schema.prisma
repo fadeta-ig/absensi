@@ -50,7 +50,8 @@ model Employee {
   leaves                       LeaveRequest[]                     @relation("LeaveRequester")
   assignedLeaveApprovals       LeaveRequest[]                     @relation("LeaveAssignedManager")
   leaveBalanceLedgers          LeaveBalanceLedger[]
-  overtimes                    OvertimeRequest[]
+  overtimes                    OvertimeRequest[]                  @relation("OvertimeRequester")
+  assignedOvertimeApprovals    OvertimeRequest[]                  @relation("OvertimeAssignedManager")
   payslips                     PayslipRecord[]
   todos                        TodoItem[]
   visits                       VisitReport[]
@@ -862,22 +863,38 @@ model TodoItem {
 }
 
 model OvertimeRequest {
-  id            String   @id @default(uuid())
-  employeeId    String   @map("employee_id")
-  date          DateTime
-  startTime     DateTime @map("start_time")
-  endTime       DateTime @map("end_time")
-  hours         Float
-  approvedHours Float?   @map("approved_hours")
-  isHoliday     Boolean  @default(false) @map("is_holiday")
-  overtimePay   Float    @default(0) @map("overtime_pay")
-  reason        String   @db.Text
-  status        String   @default("pending")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime? @updatedAt @map("updated_at")
-  employee      Employee @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  id                     String    @id @default(uuid())
+  employeeId             String    @map("employee_id")
+  source                 String    @default("employee_request") @db.VarChar(32)
+  assignedManagerId      String?   @map("assigned_manager_id") @db.VarChar(191)
+  date                   DateTime
+  startTime              DateTime  @map("start_time")
+  endTime                DateTime  @map("end_time")
+  hours                  Float
+  approvedHours          Float?    @map("approved_hours")
+  isHoliday              Boolean   @default(false) @map("is_holiday")
+  overtimePay            Float     @default(0) @map("overtime_pay")
+  reason                 String    @db.Text
+  status                 String    @default("pending")
+  createdByEmployeeId    String?   @map("created_by_employee_id") @db.VarChar(191)
+  createdByUserId        String?   @map("created_by_user_id") @db.VarChar(191)
+  createdByNameSnapshot  String?   @map("created_by_name_snapshot") @db.VarChar(191)
+  decidedByEmployeeId    String?   @map("decided_by_employee_id") @db.VarChar(191)
+  decidedByUserId        String?   @map("decided_by_user_id") @db.VarChar(191)
+  decidedByNameSnapshot  String?   @map("decided_by_name_snapshot") @db.VarChar(191)
+  decidedAt              DateTime? @map("decided_at")
+  decisionNote           String?   @map("decision_note") @db.Text
+  hrAcknowledgedAt       DateTime? @map("hr_acknowledged_at")
+  hrAcknowledgedByUserId String?   @map("hr_acknowledged_by_user_id") @db.VarChar(191)
+  hrAcknowledgedByName   String?   @map("hr_acknowledged_by_name") @db.VarChar(191)
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime? @updatedAt @map("updated_at")
+  employee               Employee  @relation("OvertimeRequester", fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  assignedManager        Employee? @relation("OvertimeAssignedManager", fields: [assignedManagerId], references: [employeeId], onDelete: SetNull)
 
   @@index([employeeId], map: "overtime_requests_employee_id_fkey")
+  @@index([assignedManagerId, status], map: "idx_overtime_requests_manager_status")
+  @@index([status, hrAcknowledgedAt], map: "idx_overtime_requests_status_hr_ack")
   @@map("overtime_requests")
 }
 
