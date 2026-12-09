@@ -326,9 +326,18 @@ export type VisitReport = {
     createdAt: string;
 };
 
+export type OvertimeSource = "manager_assigned" | "employee_request";
+
 export type OvertimeRequest = {
     id: string;
     employeeId: string;
+    source?: OvertimeSource;
+    assignedManagerId?: string | null;
+    assignedManager?: {
+        employeeId: string;
+        name: string;
+        isActive?: boolean;
+    } | null;
     date: string;
     startTime: string;
     endTime: string;
@@ -338,5 +347,17 @@ export type OvertimeRequest = {
     overtimePay: number;
     reason: string;
     status: "pending" | "approved" | "rejected";
+    createdByEmployeeId?: string | null;
+    createdByUserId?: string | null;
+    createdByNameSnapshot?: string | null;
+    decidedByEmployeeId?: string | null;
+    decidedByUserId?: string | null;
+    decidedByNameSnapshot?: string | null;
+    decidedAt?: string | null;
+    decisionNote?: string | null;
+    hrAcknowledgedAt?: string | null;
+    hrAcknowledgedByUserId?: string | null;
+    hrAcknowledgedByName?: string | null;
     createdAt: string;
+    updatedAt?: string | null;
 };

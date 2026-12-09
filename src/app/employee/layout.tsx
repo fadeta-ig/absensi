@@ -119,6 +119,8 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     const [assetTasksOpenCount, setAssetTasksOpenCount] = useState(0);
     const [leaveApprovalsVisible, setLeaveApprovalsVisible] = useState(false);
     const [leaveApprovalsPendingCount, setLeaveApprovalsPendingCount] = useState(0);
+    const [overtimeApprovalsVisible, setOvertimeApprovalsVisible] = useState(false);
+    const [overtimeApprovalsPendingCount, setOvertimeApprovalsPendingCount] = useState(0);
     const fetchedRef = useRef(false);
 
     const checkAuth = useCallback(async () => {
@@ -220,17 +222,30 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         };
     }, [user, pathname]);
 
-    // Persetujuan Cuti Tim tampil otomatis bagi atasan langsung (punya bawahan aktif atau riwayat approval).
+    // Persetujuan Cuti & Lembur Tim tampil otomatis bagi atasan langsung (punya bawahan aktif atau riwayat approval).
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
-        fetch("/api/employee/leave-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" })
-            .then((res) => (res.ok ? res.json() : null))
-            .then((json: unknown) => {
-                if (cancelled || !json || typeof json !== "object") return;
-                const data = json as { hasAccess?: boolean; pendingCount?: number };
-                setLeaveApprovalsVisible(data.hasAccess === true);
-                setLeaveApprovalsPendingCount(typeof data.pendingCount === "number" ? data.pendingCount : 0);
+        Promise.all([
+            fetch("/api/employee/leave-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" })
+                .then((res) => (res.ok ? res.json() : null))
+                .catch(() => null),
+            fetch("/api/employee/overtime-approvals?countOnly=1", { credentials: "same-origin", cache: "no-store" })
+                .then((res) => (res.ok ? res.json() : null))
+                .catch(() => null),
+        ])
+            .then(([leaveJson, overtimeJson]) => {
+                if (cancelled) return;
+                if (leaveJson && typeof leaveJson === "object") {
+                    const data = leaveJson as { hasAccess?: boolean; pendingCount?: number };
+                    setLeaveApprovalsVisible(data.hasAccess === true);
+                    setLeaveApprovalsPendingCount(typeof data.pendingCount === "number" ? data.pendingCount : 0);
+                }
+                if (overtimeJson && typeof overtimeJson === "object") {
+                    const data = overtimeJson as { hasAccess?: boolean; pendingCount?: number };
+                    setOvertimeApprovalsVisible(data.hasAccess === true);
+                    setOvertimeApprovalsPendingCount(typeof data.pendingCount === "number" ? data.pendingCount : 0);
+                }
             })
             .catch(() => undefined);
         return () => {
@@ -262,8 +277,9 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         return <AppShellLoading message="Memuat..." />;
     }
 
-    // Menu Management: satu pintu Monitoring Tim (memuat Anggota Tim + Persetujuan Cuti + Profil 360)
-    const showManagementSection = Boolean(user.hasSubordinates || leaveApprovalsVisible);
+    // Menu Management: satu pintu Monitoring Tim (memuat Anggota Tim + Cuti Tim + Lembur Tim + Profil 360)
+    const showManagementSection = Boolean(user.hasSubordinates || leaveApprovalsVisible || overtimeApprovalsVisible);
+    const totalTeamPendingCount = leaveApprovalsPendingCount + overtimeApprovalsPendingCount;
     const monitoringNav = showManagementSection ? (
         <div className="mt-4 pt-4 border-t border-[var(--border)]">
             <p className="text-[10px] font-bold text-[var(--text-muted)] px-3 mb-2 uppercase tracking-widest">
@@ -280,14 +296,14 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
                     <Users className="w-[18px] h-[18px] shrink-0" />
                     <span className="truncate">Monitoring Tim</span>
                 </span>
-                {leaveApprovalsPendingCount > 0 && (
+                {totalTeamPendingCount > 0 && (
                     <span
                         className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${pathname.startsWith("/employee/monitoring")
                             ? "bg-white/20 text-white"
                             : "bg-amber-500 text-white"
                             }`}
                     >
-                        {leaveApprovalsPendingCount}
+                        {totalTeamPendingCount}
                     </span>
                 )}
             </button>

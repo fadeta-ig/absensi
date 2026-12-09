@@ -61,10 +61,14 @@ Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan
 - **PayrollComponent (`payroll_components`)**: Master komponen gaji berupa tunjangan (`ALLOWANCE`) atau potongan (`DEDUCTION`).
 - **EmployeePayrollComponent**: Nilai spesifik komponen gaji per karyawan.
 - **PayslipRecord (`payslip_records`)**: Rekap slip gaji bulanan per pegawai (`period`), terdiri dari gaji pokok, lembur, dan rincian item tunjangan/potongan (`payslip_items`).
-- **Formula Lembur PP 35/2021**:
+- **Formula Lembur PP 35/2021 & Alur Persetujuan 3-Jalur (`overtime_requests`)**:
   - Hari kerja biasa: Jam pertama dikalikan 1.5x upah per jam, jam berikutnya 2x upah per jam.
-  - Hari libur: Jam 1-7 dikalikan 2x upah per jam, jam ke-8 dikalikan 3x, jam ke-9 dst dikalikan 4x upah per jam.
-  - Upah per jam = `1 / 173 * Gaji Pokok`.
+  - Hari libur: Sistem 5 hari kerja (bawaan runtime) = jam 1–8 dikalikan 2x, jam ke-9 dikalikan 3x, jam ke-10+ dikalikan 4x; sistem 6 hari kerja = jam 1–7 dikalikan 2x, jam ke-8 dikalikan 3x, jam ke-9+ dikalikan 4x.
+  - Upah per jam = `1 / 173 * Gaji Pokok`. Durasi pengajuan/perintah lembur maksimal 8 jam per hari (rollover lintas tengah malam didukung).
+  - **Alur 1 (Default — Perintah Lembur oleh Atasan)**: Atasan langsung membuat perintah lembur untuk 1 atau banyak bawahan langsung aktif sekaligus (`source = "manager_assigned"`, `employees.manager_id === atasan`, non-self) via `/employee/monitoring/lembur` (`POST /api/employee/overtime-approvals`). Record langsung berstatus `approved` (`approvedHours = hours`, `overtimePay` otomatis dihitung), mengirim notifikasi bell & Web Push ke karyawan terkait, dan masuk antrean **HR Mengetahui** (`hrAcknowledgedAt = null`).
+  - **Alur 2 (Pengajuan Mandiri Karyawan ber-Atasan)**: Bila karyawan mengajukan lembur sendiri tanpa perintah atasan (`POST /api/overtime`), server mengisi snapshot `assignedManagerId` dari atasan langsung aktif (`overtimeRoutingService.ts`). Hanya atasan langsung tersebut yang berwenang menyetujui/menolak (`PUT /api/employee/overtime-approvals`, anti self-approval, blokir `403` jika HR mencoba ACC/Tolak); setelah diputuskan, status masuk antrean **HR Mengetahui** (`hrAcknowledgedAt`).
+  - **Alur 3 (Fallback tanpa Atasan Langsung)**: Bila `assignedManagerId = null`, pengajuan langsung ditangani HR (`PUT /api/overtime`) dan otomatis menandai `hrAcknowledgedAt = decidedAt`.
+  - **Sinkronisasi Atasan & Payroll**: Perubahan `employees.manager_id` dan penonaktifan atasan menyelaraskan `assignedManagerId` pada lembur berstatus `pending` (`syncPendingOvertimeAssignedManager`, `reassignPendingOvertimesFromManager`). Payroll tetap menghitung semua lembur berstatus `approved` menggunakan kolom `overtimePay` yang sudah tersimpan.
 - **Formula BPJS**:
   - BPJS Kesehatan: 4% ditanggung pemberi kerja, 1% ditanggung pekerja (dengan batas upah maksimal).
   - BPJS Ketenagakerjaan: JKK (0.24% - 1.74%), JKM (0.3%), JHT (3.7% pemberi kerja, 2% pekerja), JP (2% pemberi kerja, 1% pekerja dengan batas upah).

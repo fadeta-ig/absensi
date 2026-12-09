@@ -93,21 +93,58 @@ export async function GET(request: Request) {
             });
         }
 
-        // Pending overtime — include employee in single query
-        const pendingOvertime = await prisma.overtimeRequest.findMany({
-            where: { status: "pending" },
-            orderBy: { createdAt: "desc" },
-            take: 5,
-            include: { employee: { select: { name: true } } },
-        });
-        for (const o of pendingOvertime) {
+        // 1) Pengajuan lembur tanpa atasan langsung (perlu persetujuan langsung HR)
+        // 2) Perintah lembur atau keputusan lembur atasan yang belum ditandai "Diketahui HR"
+        const [directHrPendingOvertimes, managerInfoOvertimes] = await Promise.all([
+            prisma.overtimeRequest.findMany({
+                where: { status: "pending", assignedManagerId: null },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+                include: { employee: { select: { name: true } } },
+            }),
+            prisma.overtimeRequest.findMany({
+                where: {
+                    assignedManagerId: { not: null },
+                    status: { in: ["approved", "rejected"] },
+                    hrAcknowledgedAt: null,
+                },
+                orderBy: { decidedAt: "desc" },
+                take: 5,
+                include: { employee: { select: { name: true } } },
+            }),
+        ]);
+
+        for (const o of directHrPendingOvertimes) {
             notifications.push({
                 id: `overtime-${o.id}`,
                 type: "overtime",
-                title: "Pengajuan Lembur",
-                message: `${o.employee.name} — ${o.hours}h (${toDateString(o.date)})`,
+                title: "Pengajuan Lembur (Perlu Persetujuan HR)",
+                message: `${o.employee.name} mengajukan lembur ${o.hours} jam (${toDateString(o.date)})`,
                 href: "/dashboard/overtime",
                 time: o.createdAt.toISOString(),
+                isRead: false,
+            });
+        }
+
+        for (const o of managerInfoOvertimes) {
+            const actorLabel = o.decidedByNameSnapshot ?? o.createdByNameSnapshot ?? "Atasan";
+            const effHours = o.approvedHours ?? o.hours;
+            const isAssigned = o.source === "manager_assigned";
+            const title = isAssigned
+                ? "Info Perintah Lembur Atasan"
+                : o.status === "approved"
+                    ? "Info Lembur Disetujui Atasan"
+                    : "Info Lembur Ditolak Atasan";
+            const message = isAssigned
+                ? `${actorLabel} menugaskan lembur ${effHours} jam ke ${o.employee.name} (${toDateString(o.date)})`
+                : `${actorLabel} ${o.status === "approved" ? "menyetujui" : "menolak"} lembur ${o.employee.name} (${effHours} jam, ${toDateString(o.date)})`;
+            notifications.push({
+                id: `overtime-hr-info-${o.id}`,
+                type: "overtime",
+                title,
+                message,
+                href: "/dashboard/overtime",
+                time: (o.decidedAt ?? o.updatedAt ?? o.createdAt).toISOString(),
                 isRead: false,
             });
         }

@@ -6,6 +6,7 @@ import {
     CalendarCheck2,
     ChevronRight,
     ClipboardList,
+    Clock,
     LayoutGrid,
     Loader2,
     SlidersHorizontal,
@@ -91,6 +92,10 @@ export default function EmployeeHomePage() {
         hasAccess: false,
         pendingCount: 0,
     });
+    const [overtimeApprovalCaps, setOvertimeApprovalCaps] = useState<{ hasAccess: boolean; pendingCount: number }>({
+        hasAccess: false,
+        pendingCount: 0,
+    });
     const [loadingData, setLoadingData] = useState(true);
     const [loadError, setLoadError] = useState("");
     const [isAllMenusOpen, setIsAllMenusOpen] = useState(false);
@@ -129,6 +134,7 @@ export default function EmployeeHomePage() {
                     greetingRes,
                     assetTaskCapsRes,
                     leaveApprovalCapsRes,
+                    overtimeApprovalCapsRes,
                     quickActionsRes,
                 ] = await Promise.all([
                     fetch("/api/auth/me", { signal }),
@@ -140,6 +146,7 @@ export default function EmployeeHomePage() {
                     fetch("/api/employee/greeting", { cache: "no-store", signal }).catch(() => null),
                     fetch("/api/employee/asset-tasks/capabilities", { cache: "no-store", signal }).catch(() => null),
                     fetch("/api/employee/leave-approvals?countOnly=1", { cache: "no-store", signal }).catch(() => null),
+                    fetch("/api/employee/overtime-approvals?countOnly=1", { cache: "no-store", signal }).catch(() => null),
                     fetch("/api/employee/quick-actions", { cache: "no-store", signal }).catch(() => null),
                 ]);
 
@@ -237,6 +244,15 @@ export default function EmployeeHomePage() {
                 } catch {
                     setLeaveApprovalCaps({ hasAccess: false, pendingCount: 0 });
                 }
+                try {
+                    const otAppJson = overtimeApprovalCapsRes && overtimeApprovalCapsRes.ok ? await overtimeApprovalCapsRes.json() : null;
+                    setOvertimeApprovalCaps({
+                        hasAccess: otAppJson?.hasAccess === true,
+                        pendingCount: typeof otAppJson?.pendingCount === "number" ? otAppJson.pendingCount : 0,
+                    });
+                } catch {
+                    setOvertimeApprovalCaps({ hasAccess: false, pendingCount: 0 });
+                }
                 setNews(Array.isArray(newsData) ? newsData : []);
                 setAttendance(Array.isArray(attendanceData) ? attendanceData : []);
             } catch (err) {
@@ -295,7 +311,7 @@ export default function EmployeeHomePage() {
             canMonitorMeeting,
             canEditGreeting,
             canAccessAssetTasks,
-            canApproveLeave: leaveApprovalCaps.hasAccess,
+            canApproveLeave: leaveApprovalCaps.hasAccess || overtimeApprovalCaps.hasAccess,
         }),
         [
             user?.hasSubordinates,
@@ -305,6 +321,7 @@ export default function EmployeeHomePage() {
             canEditGreeting,
             canAccessAssetTasks,
             leaveApprovalCaps.hasAccess,
+            overtimeApprovalCaps.hasAccess,
         ],
     );
 
@@ -447,6 +464,31 @@ export default function EmployeeHomePage() {
                                 </p>
                                 <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                                     Tinjau sekarang agar jadwal tim dan catatan HR segera terbarui.
+                                </p>
+                            </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--warning)] shrink-0" />
+                    </div>
+                </Link>
+            )}
+
+            {/* ─── Banner Persetujuan Lembur Tim (untuk Atasan Langsung) ─── */}
+            {overtimeApprovalCaps.pendingCount > 0 && (
+                <Link
+                    href="/employee/monitoring/lembur"
+                    className="block rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 transition-all hover:opacity-95 active:scale-[0.99]"
+                >
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                                <Clock className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-[var(--text-primary)] leading-snug">
+                                    {overtimeApprovalCaps.pendingCount} pengajuan lembur tim menunggu persetujuan Anda
+                                </p>
+                                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                                    Tinjau sekarang agar catatan lembur dan informasi HR segera terbarui.
                                 </p>
                             </div>
                         </div>
