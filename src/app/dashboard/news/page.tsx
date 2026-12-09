@@ -27,6 +27,7 @@ import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { stripGelar } from "@/lib/utils/formatters";
 import { formatAgendaDateRange } from "@/lib/calendar/monthGrid";
 import { clearCompanyCalendarCache } from "@/hooks/useCompanyCalendar";
+import { clearNewsDetailCache } from "@/components/news/EmployeeNewsSheetContext";
 import type { NewsAudience, NewsTargetEmployee } from "@/types";
 
 interface NewsItem {
@@ -289,6 +290,7 @@ export default function NewsManagementPage() {
 
             const data = await res.json();
             clearCompanyCalendarCache();
+            clearNewsDetailCache();
             if (editId) setNews((prev) => prev.map((n) => (n.id === editId ? data : n)));
             else setNews((prev) => [data, ...prev]);
             toast(editId ? "Berita berhasil diperbarui." : "Berita berhasil dipublikasikan.", "success");
@@ -312,6 +314,7 @@ export default function NewsManagementPage() {
                     const res = await fetch(`/api/news?id=${id}`, { method: "DELETE" });
                     if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal menghapus berita."));
                     clearCompanyCalendarCache();
+                    clearNewsDetailCache();
                     setNews((prev) => prev.filter((n) => n.id !== id));
                     toast("Berita berhasil dihapus.", "success");
                 } catch (error) {

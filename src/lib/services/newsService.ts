@@ -252,6 +252,41 @@ export async function getNews(options?: {
     return rows.map((row) => mapNewsItem(row, { employeeById }));
 }
 
+/**
+ * Ambil 1 berita WITS News berdasarkan primary key (`O(1)` lookup).
+ * - Untuk non-HR, menegakkan privasi `isNewsVisibleToEmployee` dan mengembalikan `null`
+ *   bila berita private bukan milik viewer (tidak membocorkan eksistensi item).
+ */
+export async function getNewsById(
+    id: string,
+    options?: {
+        viewerEmployeeId?: string | null;
+        includeAllForHr?: boolean;
+    },
+): Promise<NewsItem | null> {
+    const trimmedId = id.trim();
+    if (!trimmedId) return null;
+
+    const row = await prisma.newsItem.findUnique({
+        where: { id: trimmedId },
+    });
+    if (!row) return null;
+
+    const isHrView = options === undefined || options.includeAllForHr === true;
+    if (!isHrView) {
+        if (!isNewsVisibleToEmployee(row, options?.viewerEmployeeId)) {
+            return null;
+        }
+        return mapNewsItem(row, { redactTargetList: true });
+    }
+
+    const targetIds = toNewsAudience(row.audience) === "SELECTED"
+        ? parseTargetEmployeeIds(row.targetEmployeeIds)
+        : [];
+    const employeeById = targetIds.length > 0 ? await resolveTargetEmployeeMap(targetIds) : undefined;
+    return mapNewsItem(row, { employeeById });
+}
+
 export async function createNews(data: Omit<NewsItem, "id">): Promise<NewsItem> {
     const normalized = await validateAndNormalizeAudience({
         audience: data.audience,

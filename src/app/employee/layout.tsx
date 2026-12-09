@@ -16,6 +16,7 @@ import { subscribeAuthChanged } from "@/lib/authEvents";
 import { reportClientError } from "@/lib/clientErrors";
 import { useEmployeeLogout } from "@/hooks/useEmployeeLogout";
 import { EmployeeDraftProvider } from "@/components/employee/EmployeeDraftContext";
+import { EmployeeNewsSheetProvider } from "@/components/news/EmployeeNewsSheetContext";
 import {
     buildOwnerScope,
     clearAllEmployeeDrafts,
@@ -294,52 +295,54 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     ) : null;
 
     return (
-        <AppShell
-            user={user}
-            navItems={
-                navItems
-                    .filter(
-                        (i) =>
-                            (i.href !== "/employee/asset-tasks" || assetTasksVisible) &&
-                            (i.href !== "/employee/equipment" || equipmentVisible) &&
-                            (i.href !== "/employee/equipment/settings" || equipmentSettingsVisible) &&
-                            (i.href !== "/employee/my-tasks/monitoring" || monitorVisible)
-                    )
-                    .map((i) =>
-                        i.href === "/employee/asset-tasks" && assetTasksOpenCount > 0
-                            ? { ...i, badge: assetTasksOpenCount }
-                            : i
-                    )
-            }
-            mobileTitle="WITS"
-            storageKey="employee-sidebar-collapsed"
-            onLogout={handleLogout}
-            logoutLoading={loggingOut}
-            hideMobileHamburger={true}
-            extraNav={monitoringNav}
-            mobileHeaderRight={
-                <div className="flex items-center gap-1">
-                    <ThemeToggle />
-                    <EmployeeNotificationPanel
-                        enabled={Boolean(user.employeeId && user.permissions?.includes("employee.self"))}
-                        onAccessDenied={handleNotificationAccessDenied}
+        <EmployeeNewsSheetProvider viewerKey={user.userId ?? user.employeeId}>
+            <AppShell
+                user={user}
+                navItems={
+                    navItems
+                        .filter(
+                            (i) =>
+                                (i.href !== "/employee/asset-tasks" || assetTasksVisible) &&
+                                (i.href !== "/employee/equipment" || equipmentVisible) &&
+                                (i.href !== "/employee/equipment/settings" || equipmentSettingsVisible) &&
+                                (i.href !== "/employee/my-tasks/monitoring" || monitorVisible)
+                        )
+                        .map((i) =>
+                            i.href === "/employee/asset-tasks" && assetTasksOpenCount > 0
+                                ? { ...i, badge: assetTasksOpenCount }
+                                : i
+                        )
+                }
+                mobileTitle="WITS"
+                storageKey="employee-sidebar-collapsed"
+                onLogout={handleLogout}
+                logoutLoading={loggingOut}
+                hideMobileHamburger={true}
+                extraNav={monitoringNav}
+                mobileHeaderRight={
+                    <div className="flex items-center gap-1">
+                        <ThemeToggle />
+                        <EmployeeNotificationPanel
+                            enabled={Boolean(user.employeeId && user.permissions?.includes("employee.self"))}
+                            onAccessDenied={handleNotificationAccessDenied}
+                        />
+                    </div>
+                }
+                mobileBottomNav={
+                    <MobileBottomNav
+                        items={navItems}
+                        pathname={pathname}
+                        onNavigate={handleNavigate}
                     />
-                </div>
-            }
-            mobileBottomNav={
-                <MobileBottomNav
-                    items={navItems}
-                    pathname={pathname}
-                    onNavigate={handleNavigate}
-                />
-            }
-        >
-            <EmployeeDraftProvider userId={user.userId ?? user.employeeId} employeeId={user.employeeId}>
-                <div className={`w-full min-w-0 mx-auto ${pathname.startsWith("/employee/green-meeting") || pathname.startsWith("/employee/monitoring") || pathname.startsWith("/employee/attendance-history") || pathname.startsWith("/employee/appointments") || pathname.startsWith("/employee/equipment/settings") || pathname.startsWith("/employee/greeting-settings") || pathname.startsWith("/employee/asset-tasks") ? "max-w-4xl" : "max-w-md"}`}>
-                    {children}
-                </div>
-            </EmployeeDraftProvider>
-            <PasskeyPrompt ownerKey={user.employeeId} />
-        </AppShell>
+                }
+            >
+                <EmployeeDraftProvider userId={user.userId ?? user.employeeId} employeeId={user.employeeId}>
+                    <div className={`w-full min-w-0 mx-auto ${pathname.startsWith("/employee/green-meeting") || pathname.startsWith("/employee/monitoring") || pathname.startsWith("/employee/attendance-history") || pathname.startsWith("/employee/appointments") || pathname.startsWith("/employee/equipment/settings") || pathname.startsWith("/employee/greeting-settings") || pathname.startsWith("/employee/asset-tasks") ? "max-w-4xl" : "max-w-md"}`}>
+                        {children}
+                    </div>
+                </EmployeeDraftProvider>
+                <PasskeyPrompt ownerKey={user.employeeId} />
+            </AppShell>
+        </EmployeeNewsSheetProvider>
     );
 }

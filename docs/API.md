@@ -295,6 +295,7 @@ Kontrak notulen penting:
 | `/api/master/locations` | `GET`, `POST` | `master:manage` | Pengelolaan lokasi titik kantor dan radius geofence presensi. |
 | `/api/master/payroll-components`| `GET`, `POST`| `master:manage`| Komponen tunjangan dan potongan master gaji. |
 | `/api/news` | `GET`, `POST`, `PUT`, `DELETE` | Baca: autentikasi; tulis: HR (`canManageHr`) | Papan pengumuman dan berita internal perusahaan. `POST`/`PUT` menerima `audience: "ALL" \| "SELECTED"` + `targetEmployeeIds[]` (wajib ≥1 karyawan aktif bila `SELECTED`) serta tanggal agenda opsional `eventStartDate` dan `eventEndDate` (`YYYY-MM-DD`, `eventEndDate >= eventStartDate`) agar berita otomatis muncul di Kalender Global sesuai target penerima. `GET` untuk HR mengembalikan semua berita beserta `targetEmployees`; untuk karyawan hanya berita `ALL` atau yang memuat `employeeId` sesi (daftar penerima tidak diekspos). |
+| `/api/news/[id]` | `GET` | Autentikasi | Mengambil detail 1 berita WITS News berdasarkan primary key (`findUnique`, `Cache-Control: private, no-store`) untuk pembacaan in-place di `NewsDetailSheet` (dari Kalender, Lonceng Notifikasi, atau tautan langsung). Mengembalikan `404` bila berita tidak ada atau bersifat `SELECTED` bukan untuk viewer, dan tetap meredaksi `targetEmployeeIds` untuk non-HR. |
 | `/api/news/upload` | `POST` | `news:create` | Unggah gambar sampul untuk artikel pengumuman internal. |
 
 ### J. Endpoint Terjadwal Otomatis (`/api/cron`)

@@ -17,6 +17,8 @@ import {
     clearCompanyCalendarCache,
     useCompanyCalendar,
 } from "@/hooks/useCompanyCalendar";
+import { useOptionalEmployeeNewsSheet } from "@/components/news/EmployeeNewsSheetContext";
+import { extractNewsIdFromHref } from "@/components/news/NewsDetailSheet";
 import {
     formatAgendaDateRange,
     formatCalendarDateHeading,
@@ -103,6 +105,7 @@ export default function CompanyCalendarCompact({
         serverWibDate,
         refreshKey,
     });
+    const newsSheet = useOptionalEmployeeNewsSheet();
 
     const [openDate, setOpenDate] = useState<string | null>(null);
     const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
@@ -613,9 +616,29 @@ export default function CompanyCalendarCompact({
                                                     </div>
                                                 );
 
+                                                const newsId =
+                                                    typeof event.meta?.newsId === "string" && event.meta.newsId.trim()
+                                                        ? event.meta.newsId.trim()
+                                                        : extractNewsIdFromHref(event.href);
+                                                const canOpenInPlace = Boolean(newsSheet && newsId);
+
                                                 return (
                                                     <li key={event.id}>
-                                                        {event.href ? (
+                                                        {canOpenInPlace ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setOpenDate(null);
+                                                                    setPopoverPos(null);
+                                                                    newsSheet!.openNewsById(newsId!, {
+                                                                        title: event.title,
+                                                                    });
+                                                                }}
+                                                                className="w-full text-left block rounded-xl px-2.5 py-2 border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] bg-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] transition-colors"
+                                                            >
+                                                                {content}
+                                                            </button>
+                                                        ) : event.href ? (
                                                             <Link
                                                                 href={event.href}
                                                                 onClick={() => setOpenDate(null)}
