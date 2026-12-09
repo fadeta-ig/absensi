@@ -24,6 +24,15 @@ export function isQuotaConsumingLeaveType(type: string): boolean {
     return type === "annual";
 }
 
+/**
+ * Jenis izin non-cuti yang dapat diajukan mulai hari ini (H+0):
+ * Izin Sakit (`sick`) dan Izin Pribadi (`personal`).
+ * Cuti Tahunan (`annual`) tetap minimal H+1 (mulai besok).
+ */
+export function allowsSameDayLeaveSubmission(type: string): boolean {
+    return type === "sick" || type === "personal";
+}
+
 export const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
     annual: "Cuti Tahunan",
     sick: "Izin Sakit",

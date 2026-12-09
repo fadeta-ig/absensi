@@ -45,8 +45,10 @@ describe("EmployeeLeavePage", () => {
         document.body.style.overflow = "";
     });
 
-    it("menampilkan saldo ringkas tanpa duplikasi, filter status riwayat, dan tombol besok (H+1) di mode Izin Sakit", async () => {
-        const tomorrow = addCalendarDays(toWIBDateString(), 1);
+    it("menampilkan saldo ringkas tanpa duplikasi, filter status riwayat, dan tombol Hari ini (H+0) di mode Izin Sakit / Pribadi", async () => {
+        const today = toWIBDateString();
+        const tomorrow = addCalendarDays(today, 1);
+        const todayDay = String(Number(today.slice(8, 10)));
         const tomorrowDay = String(Number(tomorrow.slice(8, 10)));
 
         vi.stubGlobal(
@@ -82,10 +84,13 @@ describe("EmployeeLeavePage", () => {
                             remainingLeave: 9,
                             availableAnnualLeave: 8,
                         },
+                        hasAttendanceToday: false,
+                        todayWib: today,
                     });
                 }
                 if (url.startsWith("/api/employee/shift-schedule")) {
                     return jsonResponse([
+                        { date: today, isOff: false, shiftId: "shift-1", shiftName: "Reguler" },
                         { date: tomorrow, isOff: false, shiftId: "shift-1", shiftName: "Reguler" },
                     ]);
                 }
@@ -106,19 +111,77 @@ describe("EmployeeLeavePage", () => {
         expect(screen.getByText("Mendampingi istri melahirkan")).toBeInTheDocument();
         expect(screen.queryByText("Acara keluarga")).not.toBeInTheDocument();
 
-        // Buka ResponsiveSheet Ajukan Cuti -> ganti ke Izin Sakit -> pastikan besok (H+1) tersedia
+        // Buka ResponsiveSheet Ajukan Cuti -> default Cuti Tahunan masih mengunci hari ini (H+1)
         await user.click(screen.getByRole("button", { name: /Ajukan Cuti/i }));
         expect(screen.getByRole("dialog", { name: "Ajukan Cuti & Izin" })).toBeInTheDocument();
+        expect(screen.getByText(/Pilih mulai besok/i)).toBeInTheDocument();
 
+        // Ganti ke Izin Sakit -> pastikan hari ini (H+0) tampil dengan label "Hari ini" dan dapat dipilih
         await user.selectOptions(screen.getByLabelText("Jenis Cuti / Izin"), "sick");
         const dayButtons = await screen.findAllByRole("button", { pressed: false });
+        const todayButton = dayButtons.find(
+            (btn) => btn.textContent?.includes(todayDay) && btn.textContent?.includes("Hari ini")
+        );
+        expect(todayButton).toBeDefined();
+        expect(todayButton).not.toBeDisabled();
+
         const hasTomorrow = dayButtons.some((btn) => btn.textContent?.includes(tomorrowDay));
         expect(hasTomorrow).toBe(true);
+
+        // Klik hari ini -> terpilih
+        await user.click(todayButton!);
+        expect(todayButton).toHaveAttribute("aria-pressed", "true");
 
         // Cek validasi durasi langsung pada Cuti Ayah (maks 3 hari kalender)
         await user.selectOptions(screen.getByLabelText("Jenis Cuti / Izin"), "paternity");
         expect(
             screen.getByText(/Khusus karyawan laki-laki, maksimal 3 hari kalender/i)
         ).toBeInTheDocument();
+    });
+
+    it("menonaktifkan tanggal hari ini dengan label Sudah hadir pada Izin Sakit bila karyawan sudah Clock-In", async () => {
+        const today = toWIBDateString();
+        const tomorrow = addCalendarDays(today, 1);
+
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.startsWith("/api/leave?withBalance=1")) {
+                    return jsonResponse({
+                        leaves: [],
+                        balance: {
+                            totalLeave: 12,
+                            usedLeave: 0,
+                            pendingAnnualDays: 0,
+                            remainingLeave: 12,
+                            availableAnnualLeave: 12,
+                        },
+                        hasAttendanceToday: true,
+                        todayWib: today,
+                    });
+                }
+                if (url.startsWith("/api/employee/shift-schedule")) {
+                    return jsonResponse([
+                        { date: today, isOff: false, shiftId: "shift-1", shiftName: "Reguler" },
+                        { date: tomorrow, isOff: false, shiftId: "shift-1", shiftName: "Reguler" },
+                    ]);
+                }
+                throw new Error(`Unexpected fetch ${url}`);
+            })
+        );
+
+        const user = userEvent.setup();
+        render(<LeavePage />);
+
+        expect(await screen.findByRole("heading", { name: "Cuti & Izin" })).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: /Ajukan Cuti/i }));
+        await user.selectOptions(screen.getByLabelText("Jenis Cuti / Izin"), "sick");
+
+        expect(await screen.findByText(/sudah tercatat hadir hari ini/i)).toBeInTheDocument();
+        const dayButtons = await screen.findAllByRole("button", { pressed: false });
+        const attendedTodayButton = dayButtons.find((btn) => btn.textContent?.includes("Sudah hadir"));
+        expect(attendedTodayButton).toBeDefined();
+        expect(attendedTodayButton).toBeDisabled();
     });
 });

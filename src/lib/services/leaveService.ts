@@ -10,7 +10,7 @@ import { assertAllowedFile } from "@/lib/fileMagic";
 import { getUploadLimit } from "@/lib/services/appSettingsService";
 import { toDateString } from "@/lib/utils";
 import { addCalendarDays, isValidCalendarDate, toUTCDateKey, toWIBDateString } from "@/lib/timezone";
-import { isQuotaConsumingLeaveType } from "@/lib/constants/leaveLabels";
+import { allowsSameDayLeaveSubmission, isQuotaConsumingLeaveType } from "@/lib/constants/leaveLabels";
 import {
     buildEmployeeLeaveBalance,
     countWorkingDaysAcrossRanges,
@@ -547,6 +547,93 @@ async function assertNoOverlappingLeaveForDates(
     }
 }
 
+function isRecordedAttendance(
+    row: { clockIn?: Date | null; clockOut?: Date | null; status?: string | null } | null | undefined,
+): boolean {
+    if (!row) return false;
+    return Boolean(row.clockIn || row.clockOut || row.status === "present" || row.status === "late");
+}
+
+/**
+ * Cek apakah karyawan sudah tercatat hadir (Clock-In / presensi terekam) pada tanggal WIB tertentu.
+ * Dipakai oleh UI `/employee/leave` dan validasi server agar Izin H+0 tidak bentrok dengan presensi hari ini.
+ */
+export async function hasEmployeeAttendanceOnDate(
+    employeeId: string,
+    dateKey: string = toWIBDateString(),
+): Promise<boolean> {
+    if (!isValidCalendarDate(dateKey)) return false;
+    const attendanceDelegate = prisma.attendanceRecord;
+    if (!attendanceDelegate) return false;
+
+    const targetUtcDate = toUTCDateKey(dateKey);
+    if (typeof attendanceDelegate.findUnique === "function") {
+        const row = await attendanceDelegate.findUnique({
+            where: { employeeId_date: { employeeId, date: targetUtcDate } },
+            select: { clockIn: true, clockOut: true, status: true },
+        });
+        return isRecordedAttendance(row);
+    }
+    if (typeof attendanceDelegate.findFirst === "function") {
+        const row = await attendanceDelegate.findFirst({
+            where: { employeeId, date: targetUtcDate },
+            select: { clockIn: true, clockOut: true, status: true },
+        });
+        return isRecordedAttendance(row);
+    }
+    return false;
+}
+
+/**
+ * Menolak pengajuan izin/cuti pada tanggal hari ini (atau <= hari ini) apabila karyawan
+ * sudah memiliki catatan presensi hadir (Clock-In) pada tanggal tersebut.
+ * Untuk tanggal masa depan (> todayKey), tidak menjalankan query DB sama sekali.
+ */
+async function assertNoAttendanceConflictForDates(
+    employeeId: string,
+    sortedDateKeys: string[],
+    todayKey: string,
+): Promise<void> {
+    const checkDates = sortedDateKeys.filter((dateKey) => dateKey <= todayKey);
+    if (checkDates.length === 0) return;
+
+    const attendanceDelegate = prisma.attendanceRecord;
+    if (!attendanceDelegate) return;
+
+    if (checkDates.length === 1 && typeof attendanceDelegate.findUnique === "function") {
+        const row = await attendanceDelegate.findUnique({
+            where: { employeeId_date: { employeeId, date: toUTCDateKey(checkDates[0]) } },
+            select: { date: true, clockIn: true, clockOut: true, status: true },
+        });
+        if (isRecordedAttendance(row)) {
+            throw new LeaveConflictError(
+                `Anda sudah tercatat hadir (Clock-In) pada tanggal ${checkDates[0]}. Pengajuan izin untuk tanggal tersebut tidak dapat diproses.`
+            );
+        }
+        return;
+    }
+
+    if (typeof attendanceDelegate.findFirst === "function") {
+        const conflict = await attendanceDelegate.findFirst({
+            where: {
+                employeeId,
+                date: { in: checkDates.map(toUTCDateKey) },
+                OR: [
+                    { clockIn: { not: null } },
+                    { clockOut: { not: null } },
+                    { status: { in: ["present", "late"] } },
+                ],
+            },
+            select: { date: true },
+        });
+        if (conflict) {
+            throw new LeaveConflictError(
+                `Anda sudah tercatat hadir (Clock-In) pada tanggal ${toDateString(conflict.date)}. Pengajuan izin untuk tanggal tersebut tidak dapat diproses.`
+            );
+        }
+    }
+}
+
 /**
  * Validasi setiap tanggal lepas bukan hari libur jadwal kerja:
  * - Untuk multi-tanggal dengan `resolveShiftsForRange`, cukup 1x resolusi rentang `[minDate, maxDate]` (bebas N+1 query).
@@ -623,15 +710,34 @@ async function cleanupSavedAttachment(filename: string | null | undefined): Prom
     await unlink(target).catch(() => undefined);
 }
 
-export async function createLeaveRequest(data: Omit<LeaveRequest, "id">, opts?: { attachmentMaxBytes?: number }): Promise<LeaveRequestWithAttachment> {
+export async function createLeaveRequest(
+    data: Omit<LeaveRequest, "id">,
+    opts?: { attachmentMaxBytes?: number; todayWib?: string },
+): Promise<LeaveRequestWithAttachment> {
     const startDate = toDateString(data.startDate);
     const endDate = toDateString(data.endDate);
     const calendarDays = assertSupportedLeaveRange(startDate, endDate);
 
+    const todayKey = opts?.todayWib ?? toWIBDateString();
+    const tomorrowKey = addCalendarDays(todayKey, 1);
+
+    if (data.type === "annual" && startDate < tomorrowKey) {
+        throw new LeaveValidationError(
+            `Cuti Tahunan minimal diajukan mulai ${tomorrowKey} (H+1, tidak boleh hari ini atau masa lalu).`
+        );
+    }
+    if (allowsSameDayLeaveSubmission(data.type) && startDate < todayKey) {
+        throw new LeaveValidationError(
+            `Tanggal ${startDate} sudah lewat (minimal pengajuan hari ini ${todayKey}).`
+        );
+    }
+
     await assertNoOverlappingLeave(data.employeeId, startDate, endDate);
 
-    if (data.type === "annual" || data.type === "sick" || data.type === "personal") {
-        await assertNoNationalHoliday(expandDateRange(startDate, endDate));
+    if (data.type === "annual" || allowsSameDayLeaveSubmission(data.type)) {
+        const expandedDates = expandDateRange(startDate, endDate);
+        await assertNoAttendanceConflictForDates(data.employeeId, expandedDates, todayKey);
+        await assertNoNationalHoliday(expandedDates);
     }
 
     const { countWorkingDaysForEmployee } = await import("@/lib/services/shiftAssignmentService");
@@ -685,9 +791,11 @@ export async function createLeaveRequest(data: Omit<LeaveRequest, "id">, opts?: 
 }
 
 /**
- * Membuat pengajuan cuti tanggal lepas (1 tanggal = 1 LeaveRequest single-day) secara atomik:
+ * Membuat pengajuan cuti/izin tanggal lepas (1 tanggal = 1 LeaveRequest single-day) secara atomik:
  * - Khusus tipe annual, sick, personal
- * - Validasi window H+1 s/d H+30 (WIB), bukan hari libur jadwal (1x range query), dan tidak bentrok (1x query)
+ * - Cuti Tahunan (`annual`): minimal H+1 (besok), jendela patokan 30 hari (anchor s/d anchor+29)
+ * - Izin Sakit (`sick`) & Izin Pribadi (`personal`): boleh mulai hari ini (H+0) bebas jam, tolak masa lalu & bentrok Clock-In hari ini
+ * - Validasi bukan hari libur jadwal (1x range query), bukan libur nasional, dan tidak bentrok pengajuan lain (1x query)
  * - Validasi total tanggal terhadap availableAnnualLeave (totalLeave - usedLeave - pendingAnnualDays)
  * - Menyimpan file bukti lampiran ke disk HANYA 1 KALI untuk seluruh tanggal terpilih (dengan cleanup otomatis bila transaksi gagal)
  */
@@ -753,19 +861,20 @@ export async function createLeaveRequestsBatch(
                 );
             }
         }
-    } else {
-        // Sakit/pribadi bebas dari jendela patokan: hanya tolak hari ini/masa lalu.
+    } else if (allowsSameDayLeaveSubmission(data.type)) {
+        // Izin (Sakit / Pribadi) boleh diajukan mulai hari ini (H+0), bebas jam; hanya tolak masa lalu.
         for (const dateKey of normalizedDates) {
             assertSupportedLeaveRange(dateKey, dateKey);
-            if (dateKey < tomorrowKey) {
+            if (dateKey < todayKey) {
                 throw new LeaveValidationError(
-                    `Tanggal ${dateKey} sudah lewat (minimal pengajuan ${tomorrowKey}).`
+                    `Tanggal ${dateKey} sudah lewat (minimal pengajuan hari ini ${todayKey}).`
                 );
             }
         }
     }
 
     await assertNoOverlappingLeaveForDates(data.employeeId, normalizedDates);
+    await assertNoAttendanceConflictForDates(data.employeeId, normalizedDates, todayKey);
     await assertAllDatesAreWorkingDays(data.employeeId, normalizedDates);
     await assertNoNationalHoliday(normalizedDates);
 

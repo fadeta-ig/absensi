@@ -9,9 +9,11 @@ import {
     updateLeaveRequestsBulk,
     acknowledgeLeaveRequestsByHr,
     deleteLeaveRequest,
+    hasEmployeeAttendanceOnDate,
     resolveLeaveAttachmentLimitBytes,
     type LeaveDecisionAuthContext,
 } from "@/lib/services/leaveService";
+import { toWIBDateString } from "@/lib/timezone";
 import { leaveDeleteSchema, leaveRequestSchema, leaveUpdateSchema } from "@/lib/validations/validationSchemas";
 import { prisma } from "@/lib/prisma";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
@@ -30,18 +32,22 @@ export async function GET(request: NextRequest) {
         const withBalance = request?.nextUrl?.searchParams.get("withBalance") === "1";
         if (withBalance) {
             if (!session.employeeId) return forbiddenResponse();
-            const [leaves, limitBytes, directManager] = await Promise.all([
+            const todayWib = toWIBDateString();
+            const [leaves, limitBytes, directManager, hasAttendanceToday] = await Promise.all([
                 getLeaveRequests(session.employeeId),
                 typeof resolveLeaveAttachmentLimitBytes === "function"
                     ? resolveLeaveAttachmentLimitBytes()
                     : Promise.resolve(2 * 1024 * 1024),
                 resolveActiveAssignedManager(prisma, session.employeeId).catch(() => null),
+                typeof hasEmployeeAttendanceOnDate === "function"
+                    ? hasEmployeeAttendanceOnDate(session.employeeId, todayWib).catch(() => false)
+                    : Promise.resolve(false),
             ]);
             // Pakai ulang leaveBalance yang sudah dihitung getLeaveRequests bila tersedia (bebas hitung ulang).
             const balance = leaves[0]?.leaveBalance ?? await getEmployeeLeaveBalance(session.employeeId, leaves);
             const maxAttachmentMb = Number((limitBytes / (1024 * 1024)).toFixed(1));
             return NextResponse.json(
-                { leaves, balance, maxAttachmentMb, directManager },
+                { leaves, balance, maxAttachmentMb, directManager, hasAttendanceToday, todayWib },
                 { headers: LEAVE_NO_STORE_HEADERS },
             );
         }

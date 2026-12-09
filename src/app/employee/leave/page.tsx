@@ -45,6 +45,7 @@ import { useEmployeeDraft } from "@/hooks/useEmployeeDraft";
 import { formatReattachHint, isPlainObject } from "@/lib/formPersistence";
 import {
     LEAVE_TYPE_OPTIONS,
+    allowsSameDayLeaveSubmission,
     buildLeaveStepperSteps,
     getLeaveApprovalStatusLabel,
 } from "@/lib/constants/leaveLabels";
@@ -223,6 +224,8 @@ export default function LeavePage() {
     const [balance, setBalance] = useState<LeaveBalance | null>(null);
     const [directManager, setDirectManager] = useState<DirectManagerInfo | null>(null);
     const [directManagerKnown, setDirectManagerKnown] = useState(false);
+    const [hasAttendanceToday, setHasAttendanceToday] = useState(false);
+    const [serverTodayWib, setServerTodayWib] = useState<string | null>(null);
     const [maxAttachmentMb, setMaxAttachmentMb] = useState<number>(2);
     const [showForm, setShowForm] = useState(false);
     const [form, setForm] = useState({
@@ -236,12 +239,12 @@ export default function LeavePage() {
     const [pendingAttachmentHint, setPendingAttachmentHint] = useState<string | null>(null);
     const [selectedDates, setSelectedDates] = useState<string[]>([]);
 
-    const wibToday = useMemo(() => toWIBDateString(), []);
+    const wibToday = useMemo(() => serverTodayWib ?? toWIBDateString(), [serverTodayWib]);
     const tomorrowKey = useMemo(() => safeAddDays(wibToday, 1), [wibToday]);
     const [monthCursor, setMonthCursor] = useState<MonthCursor>(() => monthCursorOf(tomorrowKey));
 
-    // Jendela 30 hari kalender untuk Izin Sakit / Pribadi: tepat Besok (H+1) s.d. H+30
-    const windowStart = tomorrowKey;
+    // Jendela 30 hari kalender untuk Izin Sakit / Pribadi: mulai Hari Ini (H+0) s.d. H+29
+    const windowStart = wibToday;
     const windowDates = useMemo(() => {
         const out: string[] = [];
         for (let i = 0; i < WINDOW_DAYS; i++) {
@@ -328,6 +331,12 @@ export default function LeavePage() {
                     );
                     setDirectManagerKnown(true);
                 }
+                if (typeof data.hasAttendanceToday === "boolean") {
+                    setHasAttendanceToday(data.hasAttendanceToday);
+                }
+                if (typeof data.todayWib === "string" && isValidCalendarDate(data.todayWib)) {
+                    setServerTodayWib(data.todayWib);
+                }
             } else if (Array.isArray(data)) {
                 const leaveList = data as LeaveRequest[];
                 setLeaves(leaveList);
@@ -375,7 +384,7 @@ export default function LeavePage() {
         setScheduleLoading(true);
         setScheduleError("");
         try {
-            const start = startKey ?? safeAddDays(toWIBDateString(), 1);
+            const start = startKey ?? wibToday;
             const days = dayCount ?? WINDOW_DAYS;
             const res = await fetch(`/api/employee/shift-schedule?start=${start}&days=${days}`, {
                 signal: controller.signal,
@@ -400,7 +409,7 @@ export default function LeavePage() {
                 setScheduleLoading(false);
             }
         }
-    }, []);
+    }, [wibToday]);
 
     const baseMonth = useMemo(() => monthCursorOf(wibToday), [wibToday]);
     const maxMonth = useMemo(() => shiftMonth(baseMonth, MONTH_NAV_LIMIT), [baseMonth]);
@@ -492,8 +501,11 @@ export default function LeavePage() {
                 reason: draft.reason,
                 attachment: "",
             });
+            const canPickToday = allowsSameDayLeaveSubmission(draft.type);
             const validDates = DISCRETE_TYPES.has(draft.type)
-                ? draft.selectedDates.filter((d) => d > wibToday).sort()
+                ? draft.selectedDates
+                    .filter((d) => (canPickToday ? d >= wibToday : d > wibToday))
+                    .sort()
                 : [];
             setSelectedDates(validDates);
             setMonthCursor(clampCursor(draft.monthCursor));
@@ -554,6 +566,11 @@ export default function LeavePage() {
         windowDates.length,
         loadSchedule,
     ]);
+
+    useEffect(() => {
+        if (!hasAttendanceToday) return;
+        setSelectedDates((prev) => (prev.includes(wibToday) ? prev.filter((d) => d !== wibToday) : prev));
+    }, [hasAttendanceToday, wibToday]);
 
     const occupiedSet = useMemo(() => {
         const set = new Set<string>();
@@ -643,11 +660,15 @@ export default function LeavePage() {
             annualAnchor !== null &&
             annualAnchorEnd !== null &&
             (dateKey < annualAnchor || dateKey > annualAnchorEnd);
-        const past = dateKey <= wibToday;
+        const isSameDayAllowed = allowsSameDayLeaveSubmission(form.type);
+        const isToday = dateKey === wibToday;
+        const attendedToday = isToday && isSameDayAllowed && hasAttendanceToday;
+        const past = isSameDayAllowed ? dateKey < wibToday : dateKey <= wibToday;
         const disabled =
             occupied ||
             off ||
             past ||
+            attendedToday ||
             outOfAnchor ||
             (form.type === "annual" && availableAnnualLeave <= 0);
         const selected = selectedDateSet.has(dateKey);
@@ -659,13 +680,29 @@ export default function LeavePage() {
             ? `${formatIndonesianDate(dateKey)} · Libur nasional: ${nationalHoliday.name}`
             : occupied
                 ? `${formatIndonesianDate(dateKey)} · Sudah diajukan`
-                : off
-                    ? `${formatIndonesianDate(dateKey)} · Libur jadwal`
-                    : past
-                        ? `${formatIndonesianDate(dateKey)} · Tanggal sudah lewat`
-                        : outOfAnchor
-                            ? `${formatIndonesianDate(dateKey)} · Di luar rentang 30 hari dari tanggal pertama`
-                            : formatIndonesianDate(dateKey);
+                : attendedToday
+                    ? `${formatIndonesianDate(dateKey)} · Sudah hadir (Clock-In) hari ini`
+                    : off
+                        ? `${formatIndonesianDate(dateKey)} · Libur jadwal`
+                        : past
+                            ? `${formatIndonesianDate(dateKey)} · Tanggal sudah lewat`
+                            : outOfAnchor
+                                ? `${formatIndonesianDate(dateKey)} · Di luar rentang 30 hari dari tanggal pertama`
+                                : isToday
+                                    ? `${formatIndonesianDate(dateKey)} · Hari ini`
+                                    : formatIndonesianDate(dateKey);
+
+        const bottomStatusLabel = occupied
+            ? "Diajukan"
+            : nationalHoliday
+                ? "Merah"
+                : attendedToday
+                    ? "Sudah hadir"
+                    : off
+                        ? "Libur"
+                        : isToday && isSameDayAllowed
+                            ? "Hari ini"
+                            : null;
 
         return (
             <button
@@ -717,9 +754,15 @@ export default function LeavePage() {
                 >
                     {dayNum}
                 </span>
-                {(occupied || off) && (
-                    <span className="block text-[9px] leading-tight mt-0.5 text-[var(--text-muted)] truncate max-w-full">
-                        {occupied ? "Diajukan" : nationalHoliday ? "Merah" : "Libur"}
+                {bottomStatusLabel && (
+                    <span
+                        className={`block text-[9px] leading-tight mt-0.5 truncate max-w-full ${
+                            bottomStatusLabel === "Hari ini"
+                                ? "font-semibold text-[var(--primary)]"
+                                : "text-[var(--text-muted)]"
+                        }`}
+                    >
+                        {bottomStatusLabel}
                     </span>
                 )}
             </button>
@@ -1210,8 +1253,9 @@ export default function LeavePage() {
                                 </>
                             ) : (
                                 <p className="text-[11px] text-[var(--text-muted)]">
-                                    Tersedia untuk {formatShortDayMonth(windowStart)} s.d.{" "}
-                                    {windowEnd ? formatShortDayMonth(windowEnd) : ""} (khusus hari kerja jadwal Anda).
+                                    {hasAttendanceToday
+                                        ? `Tersedia mulai besok (${formatShortDayMonth(tomorrowKey)}) s.d. ${windowEnd ? formatShortDayMonth(windowEnd) : ""} karena Anda sudah tercatat hadir hari ini.`
+                                        : `Dapat diajukan mulai hari ini (${formatShortDayMonth(windowStart)}) s.d. ${windowEnd ? formatShortDayMonth(windowEnd) : ""}, bebas jam pengajuan pada hari kerja jadwal Anda.`}
                                 </p>
                             )}
 

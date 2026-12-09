@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
     leaveFindMany: vi.fn(),
     leaveFindFirst: vi.fn(),
     leaveCreate: vi.fn(),
+    attendanceFindUnique: vi.fn(),
+    attendanceFindFirst: vi.fn(),
     resolveShiftsForRange: vi.fn(),
     countWorkingDaysForEmployee: vi.fn(),
 }));
@@ -17,6 +19,10 @@ vi.mock("@/lib/prisma", () => ({
             findFirst: mocks.leaveFindFirst,
             create: mocks.leaveCreate,
         },
+        attendanceRecord: {
+            findUnique: mocks.attendanceFindUnique,
+            findFirst: mocks.attendanceFindFirst,
+        },
         $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     },
 }));
@@ -27,7 +33,9 @@ vi.mock("@/lib/services/shiftAssignmentService", () => ({
 }));
 
 import {
+    createLeaveRequest,
     createLeaveRequestsBatch,
+    LeaveConflictError,
     LeaveValidationError,
 } from "@/lib/services/leaveService";
 
@@ -35,6 +43,8 @@ function mockHealthyEmployee() {
     mocks.employeeFindUnique.mockResolvedValue({ totalLeave: 12, usedLeave: 0 });
     mocks.leaveFindMany.mockResolvedValue([]);
     mocks.leaveFindFirst.mockResolvedValue(null);
+    mocks.attendanceFindUnique.mockResolvedValue(null);
+    mocks.attendanceFindFirst.mockResolvedValue(null);
     // Rentang dinamis [min,max] tanpa libur (shift null + bukan Minggu dijamin
     // oleh tanggal uji yang dipilih; Minggu tetap terdeteksi off).
     mocks.resolveShiftsForRange.mockImplementation(
@@ -132,18 +142,44 @@ describe("Leave anchor window (annual 30 hari inklusif dari tanggal pilihan)", (
         ).rejects.toThrowError(/minimal .*H\+1/);
     });
 
-    it("sick bebas dari patokan: tanggal jauh (2027-03-02) diterima, masa lalu ditolak", async () => {
-        const rows = await createLeaveRequestsBatch(
+    it("sick dan personal boleh diajukan hari ini (H+0) dan masa depan, masa lalu ditolak", async () => {
+        const sickToday = await createLeaveRequestsBatch(
             {
                 employeeId: "EMP001",
                 type: "sick",
-                dates: ["2027-03-02"],
-                reason: "Sakit",
+                dates: ["2026-11-11"],
+                reason: "Demam sejak jam 3 pagi",
                 status: "pending",
             },
             { todayWib: "2026-11-11" }
         );
-        expect(rows).toHaveLength(1);
+        expect(sickToday).toHaveLength(1);
+        expect(sickToday[0].startDate).toBe("2026-11-11");
+
+        const personalToday = await createLeaveRequestsBatch(
+            {
+                employeeId: "EMP001",
+                type: "personal",
+                dates: ["2026-11-11"],
+                reason: "Urusan keluarga mendadak",
+                status: "pending",
+            },
+            { todayWib: "2026-11-11" }
+        );
+        expect(personalToday).toHaveLength(1);
+        expect(personalToday[0].startDate).toBe("2026-11-11");
+
+        const sickFuture = await createLeaveRequestsBatch(
+            {
+                employeeId: "EMP001",
+                type: "sick",
+                dates: ["2027-03-02"],
+                reason: "Kontrol medis",
+                status: "pending",
+            },
+            { todayWib: "2026-11-11" }
+        );
+        expect(sickFuture).toHaveLength(1);
 
         await expect(
             createLeaveRequestsBatch(
@@ -157,5 +193,94 @@ describe("Leave anchor window (annual 30 hari inklusif dari tanggal pilihan)", (
                 { todayWib: "2026-11-11" }
             )
         ).rejects.toThrowError(/sudah lewat/);
+
+        await expect(
+            createLeaveRequestsBatch(
+                {
+                    employeeId: "EMP001",
+                    type: "sick",
+                    dates: ["2026-11-10"],
+                    reason: "Sakit kemarin",
+                    status: "pending",
+                },
+                { todayWib: "2026-11-11" }
+            )
+        ).rejects.toThrowError(/sudah lewat/);
+    });
+
+    it("menolak Izin Sakit / Pribadi H+0 jika karyawan sudah tercatat hadir (Clock-In) hari ini", async () => {
+        mocks.attendanceFindUnique.mockResolvedValueOnce({
+            date: new Date("2026-11-11T00:00:00.000Z"),
+            clockIn: new Date("2026-11-11T00:15:00.000Z"),
+            clockOut: null,
+            status: "present",
+        });
+
+        await expect(
+            createLeaveRequestsBatch(
+                {
+                    employeeId: "EMP001",
+                    type: "sick",
+                    dates: ["2026-11-11"],
+                    reason: "Sakit mendadak",
+                    status: "pending",
+                },
+                { todayWib: "2026-11-11" }
+            )
+        ).rejects.toBeInstanceOf(LeaveConflictError);
+
+        // Pengajuan untuk besok (H+1) tetap lolos dan tidak perlu cek presensi hari ini
+        mocks.attendanceFindUnique.mockClear();
+        const tomorrowRows = await createLeaveRequestsBatch(
+            {
+                employeeId: "EMP001",
+                type: "sick",
+                dates: ["2026-11-12"],
+                reason: "Kontrol dokter besok",
+                status: "pending",
+            },
+            { todayWib: "2026-11-11" }
+        );
+        expect(tomorrowRows).toHaveLength(1);
+        expect(mocks.attendanceFindUnique).not.toHaveBeenCalled();
+    });
+
+    it("menegakkan batas H+1 untuk Cuti Tahunan dan H+0 + anti-Clock-In pada jalur range createLeaveRequest", async () => {
+        await expect(
+            createLeaveRequest(
+                {
+                    employeeId: "EMP001",
+                    type: "annual",
+                    startDate: "2026-11-11",
+                    endDate: "2026-11-11",
+                    reason: "Cuti mendadak",
+                    status: "pending",
+                    createdAt: "2026-11-11T00:00:00.000Z",
+                },
+                { todayWib: "2026-11-11" }
+            )
+        ).rejects.toThrowError(/H\+1/);
+
+        mocks.attendanceFindUnique.mockResolvedValueOnce({
+            date: new Date("2026-11-11T00:00:00.000Z"),
+            clockIn: new Date("2026-11-11T00:15:00.000Z"),
+            clockOut: null,
+            status: "present",
+        });
+
+        await expect(
+            createLeaveRequest(
+                {
+                    employeeId: "EMP001",
+                    type: "sick",
+                    startDate: "2026-11-11",
+                    endDate: "2026-11-11",
+                    reason: "Sakit",
+                    status: "pending",
+                    createdAt: "2026-11-11T00:00:00.000Z",
+                },
+                { todayWib: "2026-11-11" }
+            )
+        ).rejects.toBeInstanceOf(LeaveConflictError);
     });
 });

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
 import { prisma } from "@/lib/prisma";
-import { toWIBDateString, wibDateTimeToDate, getWIBHoursMinutes } from "@/lib/timezone";
+import { toUTCDateKey, toWIBDateString, wibDateTimeToDate, getWIBHoursMinutes } from "@/lib/timezone";
 import { toDateString } from "@/lib/utils";
 import { getReadKeys, markNotificationsRead } from "@/lib/services/notificationReadService";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -149,17 +149,36 @@ export async function GET(request: Request) {
             });
         }
 
-        // Employees not yet present today (batas hari WIB eksplisit)
-        const todayWib = toWIBDateString();
-        const todayStart = wibDateTimeToDate(todayWib, "00:00");
-        const todayEnd = wibDateTimeToDate(todayWib, "23:59");
-        const todayAttendance = await prisma.attendanceRecord.findMany({ where: { date: { gte: todayStart, lt: todayEnd } } });
-        const presentIds = new Set(todayAttendance.map((a) => a.employeeId));
+        // Employees not yet present today (batas hari WIB eksplisit, kecualikan yang sudah mengajukan cuti/izin)
         const { hours: hour } = getWIBHoursMinutes();
 
         if (hour >= 9) {
+            const todayWib = toWIBDateString();
+            const todayStart = wibDateTimeToDate(todayWib, "00:00");
+            const todayEnd = wibDateTimeToDate(todayWib, "23:59");
+            const todayUtcKey = toUTCDateKey(todayWib);
+
+            const [todayAttendance, activeTodayLeaves] = await Promise.all([
+                prisma.attendanceRecord.findMany({
+                    where: { date: { gte: todayStart, lt: todayEnd } },
+                    select: { employeeId: true },
+                }),
+                prisma.leaveRequest.findMany({
+                    where: {
+                        status: { in: ["pending", "approved"] },
+                        startDate: { lte: todayUtcKey },
+                        endDate: { gte: todayUtcKey },
+                    },
+                    select: { employeeId: true },
+                }),
+            ]);
+
+            const excusedIds = new Set<string>();
+            for (const a of todayAttendance) excusedIds.add(a.employeeId);
+            for (const l of activeTodayLeaves) excusedIds.add(l.employeeId);
+
             const absentEmployees = await prisma.employee.findMany({
-                where: { isActive: true, employeeId: { notIn: Array.from(presentIds) } },
+                where: { isActive: true, employeeId: { notIn: Array.from(excusedIds) } },
                 select: { employeeId: true, name: true },
                 take: 5,
             });
