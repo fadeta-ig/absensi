@@ -522,7 +522,9 @@ export default function CompanyCalendarFull({
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                     Agenda WITS News
                                 </p>
-                                {partitionedSelected.news.map((event) => (
+                                {partitionedSelected.news.map((event) => {
+                                    const isMultiDay = event.startDate !== event.endDate;
+                                    return (
                                         <div
                                             key={event.id}
                                             className="flex items-start justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] bg-[var(--accent)] p-3"
@@ -531,16 +533,20 @@ export default function CompanyCalendarFull({
                                                 <p className="text-xs font-bold text-[var(--text-primary)]">
                                                     {event.title}
                                                 </p>
-                                                <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--text-secondary)]">
-                                                    {event.badge && (
-                                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary)]">
-                                                            {event.badge}
-                                                        </span>
-                                                    )}
-                                                    <span>
-                                                        {formatAgendaDateRange(event.startDate, event.endDate)}
-                                                    </span>
-                                                </div>
+                                                {(event.badge || isMultiDay) && (
+                                                    <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--text-secondary)]">
+                                                        {event.badge && (
+                                                            <span className="rounded-full bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary)]">
+                                                                {event.badge}
+                                                            </span>
+                                                        )}
+                                                        {isMultiDay && (
+                                                            <span>
+                                                                {formatAgendaDateRange(event.startDate, event.endDate)}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                             {event.href && (
                                                 <Link
@@ -553,7 +559,8 @@ export default function CompanyCalendarFull({
                                                 </Link>
                                             )}
                                         </div>
-                                    ))}
+                                    );
+                                })}
                             </div>
                         )}
 
@@ -590,7 +597,17 @@ export default function CompanyCalendarFull({
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                     Cuti Karyawan
                                 </p>
-                                {partitionedSelected.leaves.map((event) => (
+                                {partitionedSelected.leaves.map((event) => {
+                                    const isMultiDay = event.startDate !== event.endDate;
+                                    const isPending = event.meta?.status === "pending";
+                                    const detailParts: string[] = [];
+                                    if (isPending && event.subtitle) {
+                                        detailParts.push(event.subtitle);
+                                    }
+                                    if (isMultiDay) {
+                                        detailParts.push(formatAgendaDateRange(event.startDate, event.endDate));
+                                    }
+                                    return (
                                         <div
                                             key={event.id}
                                             className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--secondary)]/60 px-3 py-2"
@@ -599,10 +616,11 @@ export default function CompanyCalendarFull({
                                                 <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
                                                     {event.title}
                                                 </p>
-                                                <p className="text-[11px] text-[var(--text-muted)]">
-                                                    {event.subtitle ?? "Cuti"} ·{" "}
-                                                    {formatAgendaDateRange(event.startDate, event.endDate)}
-                                                </p>
+                                                {detailParts.length > 0 && (
+                                                    <p className="text-[11px] text-[var(--text-muted)]">
+                                                        {detailParts.join(" · ")}
+                                                    </p>
+                                                )}
                                             </div>
                                             {event.badge && (
                                                 <span
@@ -612,7 +630,8 @@ export default function CompanyCalendarFull({
                                                 </span>
                                             )}
                                         </div>
-                                    ))}
+                                    );
+                                })}
                             </div>
                         )}
 

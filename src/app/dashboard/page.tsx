@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Activity, AlertCircle, CalendarDays, RefreshCw } from "lucide-react";
+import { Activity, AlertCircle, RefreshCw } from "lucide-react";
 import CompanyCalendarFull from "@/components/calendar/CompanyCalendarFull";
 import StatsGrid from "@/components/dashboard/StatsGrid";
 import PendingBadges from "@/components/dashboard/PendingBadges";
@@ -213,16 +213,11 @@ export default function DashboardPage() {
                     />
 
                     {/* Kalender Global Perusahaan */}
-                    <div className="space-y-3">
-                        <h2 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                            <CalendarDays className="w-4 h-4 text-[var(--primary)]" /> Kalender Perusahaan
-                        </h2>
-                        <CompanyCalendarFull
-                            scope="hr"
-                            serverWibDate={analytics?.serverWibDate}
-                            refreshKey={lastUpdated}
-                        />
-                    </div>
+                    <CompanyCalendarFull
+                        scope="hr"
+                        serverWibDate={analytics?.serverWibDate}
+                        refreshKey={lastUpdated}
+                    />
 
                     {/* Charts Row */}
                     <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-stretch">

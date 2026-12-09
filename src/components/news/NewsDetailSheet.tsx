@@ -223,9 +223,11 @@ function NewsDetailSheetBody({
                                         <Paperclip className="w-3.5 h-3.5 text-[var(--primary)]" />
                                         Lampiran Dokumen & Media
                                     </span>
-                                    <span className="text-xs text-[var(--text-muted)] font-mono truncate max-w-xs">
-                                        {item.mediaName || "Berkas Terlampir"}
-                                    </span>
+                                    {hasImage && item.mediaName && (
+                                        <span className="text-xs text-[var(--text-muted)] font-mono truncate max-w-xs">
+                                            {item.mediaName}
+                                        </span>
+                                    )}
                                 </div>
 
                                 {/* Gambar */}
