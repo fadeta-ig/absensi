@@ -108,7 +108,7 @@ export default function AttendanceMonitorPage() {
             fetch("/api/attendance", { cache: "no-store" }),
             fetch("/api/leave", { cache: "no-store" }),
             fetch("/api/shifts", { cache: "no-store" }),
-            fetch(`/api/holidays?year=${currentYear}`, { cache: "no-store" }),
+            fetch(`/api/calendar/holidays?year=${currentYear}`, { cache: "no-store" }),
             fetch("/api/shifts/smart-rotation", { cache: "no-store" }).catch(() => null),
         ]);
         const failedResponse = [attendanceRes, leaveRes, shiftRes, holidayRes].find((res) => !res.ok);

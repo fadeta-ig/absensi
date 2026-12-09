@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     AlertCircle,
+    CalendarDays,
     Megaphone,
     Plus,
     Pencil,
@@ -24,6 +25,8 @@ import { useConfirm } from "@/components/ConfirmModal";
 import { useToast } from "@/components/Toast";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { stripGelar } from "@/lib/utils/formatters";
+import { formatAgendaDateRange } from "@/lib/calendar/monthGrid";
+import { clearCompanyCalendarCache } from "@/hooks/useCompanyCalendar";
 import type { NewsAudience, NewsTargetEmployee } from "@/types";
 
 interface NewsItem {
@@ -39,6 +42,8 @@ interface NewsItem {
     audience?: NewsAudience;
     targetEmployeeIds?: string[] | null;
     targetEmployees?: NewsTargetEmployee[];
+    eventStartDate?: string | null;
+    eventEndDate?: string | null;
 }
 
 interface ActiveEmployeeOption {
@@ -59,6 +64,9 @@ const INIT_FORM = {
     mediaName: "" as string | null,
     audience: "ALL" as NewsAudience,
     targetEmployeeIds: [] as string[],
+    pinToCalendar: false,
+    eventStartDate: "",
+    eventEndDate: "",
 };
 
 export default function NewsManagementPage() {
@@ -230,6 +238,14 @@ export default function NewsManagementPage() {
             toast("Pilih minimal 1 karyawan penerima untuk berita khusus/private.", "warning");
             return;
         }
+        if (form.pinToCalendar && !form.eventStartDate) {
+            toast("Isi tanggal mulai agenda untuk menyematkan berita ke kalender.", "warning");
+            return;
+        }
+        if (form.pinToCalendar && form.eventEndDate && form.eventEndDate < form.eventStartDate) {
+            toast("Tanggal selesai agenda tidak boleh sebelum tanggal mulai.", "warning");
+            return;
+        }
         setLoading(true);
 
         let mediaUrl = form.mediaUrl;
@@ -255,6 +271,8 @@ export default function NewsManagementPage() {
             mediaName: mediaName || null,
             audience: form.audience,
             targetEmployeeIds: form.audience === "SELECTED" ? form.targetEmployeeIds : null,
+            eventStartDate: form.pinToCalendar ? form.eventStartDate || null : null,
+            eventEndDate: form.pinToCalendar ? (form.eventEndDate || form.eventStartDate || null) : null,
             ...(editId ? { id: editId } : {}),
             author: "Admin HR",
             createdAt: new Date().toISOString(),
@@ -270,6 +288,7 @@ export default function NewsManagementPage() {
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, editId ? "Gagal menyimpan perubahan berita." : "Gagal mempublikasikan berita."));
 
             const data = await res.json();
+            clearCompanyCalendarCache();
             if (editId) setNews((prev) => prev.map((n) => (n.id === editId ? data : n)));
             else setNews((prev) => [data, ...prev]);
             toast(editId ? "Berita berhasil diperbarui." : "Berita berhasil dipublikasikan.", "success");
@@ -292,6 +311,7 @@ export default function NewsManagementPage() {
                 try {
                     const res = await fetch(`/api/news?id=${id}`, { method: "DELETE" });
                     if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal menghapus berita."));
+                    clearCompanyCalendarCache();
                     setNews((prev) => prev.filter((n) => n.id !== id));
                     toast("Berita berhasil dihapus.", "success");
                 } catch (error) {
@@ -332,6 +352,12 @@ export default function NewsManagementPage() {
             mediaName: item.mediaName || null,
             audience: item.audience === "SELECTED" ? "SELECTED" : "ALL",
             targetEmployeeIds: Array.isArray(item.targetEmployeeIds) ? item.targetEmployeeIds : [],
+            pinToCalendar: Boolean(item.eventStartDate),
+            eventStartDate: item.eventStartDate ?? "",
+            eventEndDate:
+                item.eventEndDate && item.eventEndDate !== item.eventStartDate
+                    ? item.eventEndDate
+                    : "",
         });
         setEmpQuery("");
         setShowAllChips(false);
@@ -490,6 +516,12 @@ export default function NewsManagementPage() {
                                             {item.mediaUrl && (
                                                 <span className="badge bg-blue-50 text-blue-600 text-[10px] flex items-center gap-1">
                                                     <Paperclip className="w-2.5 h-2.5" /> Lampiran
+                                                </span>
+                                            )}
+                                            {item.eventStartDate && (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] text-[var(--primary)] border border-[color-mix(in_srgb,var(--primary)_30%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold">
+                                                    <CalendarDays className="w-3 h-3" />
+                                                    Kalender: {formatAgendaDateRange(item.eventStartDate, item.eventEndDate)}
                                                 </span>
                                             )}
                                         </div>
@@ -790,6 +822,96 @@ export default function NewsManagementPage() {
                                                     </button>
                                                 )}
                                             </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Sematan Agenda Kalender Global (Opsional) */}
+                            <div className="rounded-xl border border-[var(--border)] bg-[var(--secondary)]/35 p-3.5 space-y-3">
+                                <label className="flex items-start gap-2.5 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={form.pinToCalendar}
+                                        onChange={(e) => {
+                                            const checked = e.target.checked;
+                                            setForm((prev) => ({
+                                                ...prev,
+                                                pinToCalendar: checked,
+                                                ...(checked ? {} : { eventStartDate: "", eventEndDate: "" }),
+                                            }));
+                                        }}
+                                        className="w-4 h-4 mt-0.5 accent-[var(--primary)] shrink-0"
+                                    />
+                                    <span className="min-w-0">
+                                        <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
+                                            <CalendarDays className="w-3.5 h-3.5 text-[var(--primary)]" />
+                                            Sematkan sebagai Agenda di Kalender
+                                        </span>
+                                        <span className="block text-[11px] text-[var(--text-muted)] mt-0.5">
+                                            Berita otomatis tampil di Kalender sesuai target penerima di atas dan dapat diklik langsung ke detail berita.
+                                        </span>
+                                    </span>
+                                </label>
+
+                                {form.pinToCalendar && (
+                                    <div className="space-y-2.5 pt-2 border-t border-[var(--border)]">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div className="form-group !mb-0">
+                                                <label htmlFor="news-event-start" className="form-label text-xs">
+                                                    Tanggal Mulai Agenda
+                                                </label>
+                                                <input
+                                                    id="news-event-start"
+                                                    type="date"
+                                                    className="form-input"
+                                                    value={form.eventStartDate}
+                                                    onChange={(e) => {
+                                                        const nextStart = e.target.value;
+                                                        setForm((prev) => ({
+                                                            ...prev,
+                                                            eventStartDate: nextStart,
+                                                            eventEndDate:
+                                                                prev.eventEndDate && nextStart && prev.eventEndDate < nextStart
+                                                                    ? nextStart
+                                                                    : prev.eventEndDate,
+                                                        }));
+                                                    }}
+                                                    required
+                                                />
+                                            </div>
+                                            <div className="form-group !mb-0">
+                                                <label htmlFor="news-event-end" className="form-label text-xs">
+                                                    Tanggal Selesai (opsional)
+                                                </label>
+                                                <input
+                                                    id="news-event-end"
+                                                    type="date"
+                                                    className="form-input"
+                                                    min={form.eventStartDate || undefined}
+                                                    value={form.eventEndDate}
+                                                    onChange={(e) =>
+                                                        setForm((prev) => ({
+                                                            ...prev,
+                                                            eventEndDate: e.target.value,
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                        </div>
+                                        {form.eventStartDate && (
+                                            <p className="text-[11px] font-medium text-[var(--primary)] flex items-center gap-1.5">
+                                                <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                                                <span>
+                                                    Tampil di kalender:{" "}
+                                                    <strong>
+                                                        {formatAgendaDateRange(
+                                                            form.eventStartDate,
+                                                            form.eventEndDate || form.eventStartDate,
+                                                        )}
+                                                    </strong>
+                                                </span>
+                                            </p>
                                         )}
                                     </div>
                                 )}

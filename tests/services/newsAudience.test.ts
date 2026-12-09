@@ -22,12 +22,13 @@ vi.mock("@/lib/prisma", () => ({
 
 import {
     createNews,
+    getCalendarNewsItems,
     getNews,
     isNewsVisibleToEmployee,
     NewsValidationError,
     parseTargetEmployeeIds,
 } from "@/lib/services/newsService";
-import { newsCreateSchema } from "@/lib/validations/validationSchemas";
+import { newsCreateSchema, newsUpdateSchema } from "@/lib/validations/validationSchemas";
 
 function row(over: Record<string, unknown>) {
     return {
@@ -154,5 +155,79 @@ describe("newsCreateSchema", () => {
         const ok = newsCreateSchema.safeParse({ title: "A", content: "B", category: "general" });
         expect(ok.success).toBe(true);
         if (ok.success) expect(ok.data.audience).toBe("ALL");
+    });
+
+    it("memvalidasi rentang tanggal agenda kalender (eventStartDate / eventEndDate)", () => {
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventStartDate: "2026-12-20",
+                eventEndDate: "2026-12-19",
+            }).success,
+        ).toBe(false);
+
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventEndDate: "2026-12-20",
+            }).success,
+        ).toBe(false);
+
+        const valid = newsCreateSchema.safeParse({
+            title: "Acara",
+            content: "Detail",
+            category: "event",
+            eventStartDate: "2026-12-20",
+            eventEndDate: "2026-12-22",
+        });
+        expect(valid.success).toBe(true);
+
+        const clearEnd = newsUpdateSchema.safeParse({
+            id: "n1",
+            eventStartDate: null,
+            eventEndDate: "2026-12-22",
+        });
+        expect(clearEnd.success).toBe(false);
+    });
+});
+
+describe("getCalendarNewsItems", () => {
+    it("menyaring berita agenda sesuai audience ALL/SELECTED tanpa membocorkan target", async () => {
+        mocks.newsFindMany.mockResolvedValue([
+            row({
+                id: "cal-public",
+                title: "Rapat Umum",
+                category: "event",
+                eventStartDate: new Date("2026-12-15T00:00:00.000Z"),
+                eventEndDate: new Date("2026-12-16T00:00:00.000Z"),
+            }),
+            row({
+                id: "cal-private-other",
+                title: "Khusus Orang Lain",
+                audience: "SELECTED",
+                targetEmployeeIds: ["EMP999"],
+                eventStartDate: new Date("2026-12-15T00:00:00.000Z"),
+                eventEndDate: new Date("2026-12-15T00:00:00.000Z"),
+            }),
+        ]);
+
+        const empItems = await getCalendarNewsItems("2026-12-01", "2026-12-31", {
+            viewerEmployeeId: "EMP001",
+            includeAllForHr: false,
+        });
+        expect(empItems).toHaveLength(1);
+        expect(empItems[0]).toEqual({
+            id: "cal-public",
+            title: "Rapat Umum",
+            category: "event",
+            audience: "ALL",
+            isPinned: false,
+            eventStartDate: "2026-12-15",
+            eventEndDate: "2026-12-16",
+        });
     });
 });

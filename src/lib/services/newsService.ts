@@ -3,7 +3,8 @@ import { NewsAudience, NewsItem, NewsTargetEmployee } from "@/types";
 import { unlink } from "fs/promises";
 import path from "path";
 import logger from "@/lib/logger";
-import { toISOOrNull } from "@/lib/utils";
+import { toDateString, toISOOrNull } from "@/lib/utils";
+import { addCalendarDays, isValidCalendarDate, toUTCDateKey } from "@/lib/timezone";
 import { Prisma } from "@prisma/client";
 
 const getUploadDir = () => path.join(process.cwd(), "public");
@@ -74,6 +75,42 @@ export function isNewsVisibleToEmployee(
     return targets.includes(employeeId);
 }
 
+function toNullableCalendarDateString(value: Date | string | null | undefined): string | null {
+    if (!value) return null;
+    const formatted = toDateString(value);
+    return formatted && isValidCalendarDate(formatted) ? formatted : null;
+}
+
+function normalizeNewsEventDates(input: {
+    eventStartDate?: string | null;
+    eventEndDate?: string | null;
+}): { eventStartDate: Date | null; eventEndDate: Date | null } {
+    const startStr = typeof input.eventStartDate === "string" ? input.eventStartDate.trim() : "";
+    const endStr = typeof input.eventEndDate === "string" ? input.eventEndDate.trim() : "";
+
+    if (!startStr && !endStr) {
+        return { eventStartDate: null, eventEndDate: null };
+    }
+    if (!startStr && endStr) {
+        throw new NewsValidationError("Tanggal mulai agenda wajib diisi jika tanggal selesai diisi.");
+    }
+    if (!isValidCalendarDate(startStr)) {
+        throw new NewsValidationError("Tanggal mulai agenda tidak valid.");
+    }
+    if (endStr && !isValidCalendarDate(endStr)) {
+        throw new NewsValidationError("Tanggal selesai agenda tidak valid.");
+    }
+    if (endStr && endStr < startStr) {
+        throw new NewsValidationError("Tanggal selesai agenda tidak boleh sebelum tanggal mulai.");
+    }
+
+    const effectiveEndStr = endStr || startStr;
+    return {
+        eventStartDate: toUTCDateKey(startStr),
+        eventEndDate: toUTCDateKey(effectiveEndStr),
+    };
+}
+
 function mapNewsItem(
     row: Prisma.NewsItemGetPayload<Record<string, never>>,
     opts?: { redactTargetList?: boolean; employeeById?: Map<string, NewsTargetEmployee> },
@@ -81,6 +118,12 @@ function mapNewsItem(
     const audience = toNewsAudience((row as { audience?: string | null }).audience);
     const targetIds = audience === "SELECTED"
         ? parseTargetEmployeeIds((row as { targetEmployeeIds?: unknown }).targetEmployeeIds)
+        : null;
+    const rawEventStart = (row as { eventStartDate?: Date | string | null }).eventStartDate;
+    const rawEventEnd = (row as { eventEndDate?: Date | string | null }).eventEndDate;
+    const eventStartDate = toNullableCalendarDateString(rawEventStart);
+    const eventEndDate = eventStartDate
+        ? (toNullableCalendarDateString(rawEventEnd) ?? eventStartDate)
         : null;
 
     if (opts?.redactTargetList) {
@@ -96,6 +139,8 @@ function mapNewsItem(
             mediaUrl: row.mediaUrl,
             audience,
             targetEmployeeIds: null,
+            eventStartDate,
+            eventEndDate,
         };
     }
 
@@ -115,6 +160,8 @@ function mapNewsItem(
         mediaUrl: row.mediaUrl,
         audience,
         targetEmployeeIds: targetIds,
+        eventStartDate,
+        eventEndDate,
         ...(targetEmployees ? { targetEmployees } : {}),
     };
 }
@@ -204,6 +251,10 @@ export async function createNews(data: Omit<NewsItem, "id">): Promise<NewsItem> 
         audience: data.audience,
         targetEmployeeIds: data.targetEmployeeIds,
     });
+    const eventDates = normalizeNewsEventDates({
+        eventStartDate: data.eventStartDate,
+        eventEndDate: data.eventEndDate,
+    });
 
     const row = await prisma.newsItem.create({
         data: {
@@ -217,6 +268,8 @@ export async function createNews(data: Omit<NewsItem, "id">): Promise<NewsItem> 
             mediaName: data.mediaName ?? null,
             audience: normalized.audience,
             targetEmployeeIds: normalized.targetEmployeeIds ?? Prisma.DbNull,
+            eventStartDate: eventDates.eventStartDate,
+            eventEndDate: eventDates.eventEndDate,
         },
     });
     const employeeById = normalized.targetEmployeeIds
@@ -228,7 +281,13 @@ export async function createNews(data: Omit<NewsItem, "id">): Promise<NewsItem> 
 export async function updateNews(id: string, data: Partial<NewsItem>): Promise<NewsItem | null> {
     const existing = await prisma.newsItem.findUnique({
         where: { id },
-        select: { mediaUrl: true, audience: true, targetEmployeeIds: true },
+        select: {
+            mediaUrl: true,
+            audience: true,
+            targetEmployeeIds: true,
+            eventStartDate: true,
+            eventEndDate: true,
+        },
     });
     if (!existing) return null;
 
@@ -259,6 +318,22 @@ export async function updateNews(id: string, data: Partial<NewsItem>): Promise<N
         };
     }
 
+    let eventDatePatch: { eventStartDate: Date | null; eventEndDate: Date | null } | undefined;
+    if (data.eventStartDate !== undefined || data.eventEndDate !== undefined) {
+        const nextStart = data.eventStartDate !== undefined
+            ? data.eventStartDate
+            : toNullableCalendarDateString(existing.eventStartDate);
+        const nextEnd = nextStart === null
+            ? null
+            : data.eventEndDate !== undefined
+                ? data.eventEndDate
+                : toNullableCalendarDateString(existing.eventEndDate);
+        eventDatePatch = normalizeNewsEventDates({
+            eventStartDate: nextStart,
+            eventEndDate: nextEnd,
+        });
+    }
+
     const row = await prisma.newsItem.update({
         where: { id },
         data: {
@@ -269,6 +344,7 @@ export async function updateNews(id: string, data: Partial<NewsItem>): Promise<N
             ...(data.mediaUrl !== undefined && { mediaUrl: data.mediaUrl }),
             ...(data.mediaName !== undefined && { mediaName: data.mediaName }),
             ...(audiencePatch ? audiencePatch : {}),
+            ...(eventDatePatch ? eventDatePatch : {}),
         },
     });
 
@@ -277,6 +353,80 @@ export async function updateNews(id: string, data: Partial<NewsItem>): Promise<N
         : [];
     const employeeById = targetIds.length > 0 ? await resolveTargetEmployeeMap(targetIds) : undefined;
     return mapNewsItem(row, { employeeById });
+}
+
+export interface CalendarNewsItem {
+    id: string;
+    title: string;
+    category: NewsItem["category"];
+    audience: NewsAudience;
+    isPinned: boolean;
+    eventStartDate: string; // YYYY-MM-DD (WIB)
+    eventEndDate: string; // YYYY-MM-DD (WIB)
+}
+
+/**
+ * Ambil daftar berita WITS News yang memiliki tanggal agenda pada rentang bulan tertentu.
+ * - Hanya mengambil field ringkas (tanpa kolom `content` panjang).
+ * - Menegakkan privasi `audience: "SELECTED"` melalui `isNewsVisibleToEmployee`
+ *   ketika `includeAllForHr === false`, tanpa pernah membocorkan `targetEmployeeIds`.
+ */
+export async function getCalendarNewsItems(
+    monthStartKey: string,
+    monthEndKey: string,
+    options: { viewerEmployeeId?: string | null; includeAllForHr: boolean },
+): Promise<CalendarNewsItem[]> {
+    const queryRangeStart = toUTCDateKey(addCalendarDays(monthStartKey, -1));
+    const queryRangeEnd = new Date(toUTCDateKey(addCalendarDays(monthEndKey, 1)).getTime() - 1);
+
+    const rows = await prisma.newsItem.findMany({
+        where: {
+            eventStartDate: { not: null, lte: queryRangeEnd },
+            OR: [
+                { eventEndDate: { gte: queryRangeStart } },
+                { eventEndDate: null, eventStartDate: { gte: queryRangeStart } },
+            ],
+        },
+        select: {
+            id: true,
+            title: true,
+            category: true,
+            audience: true,
+            targetEmployeeIds: true,
+            isPinned: true,
+            eventStartDate: true,
+            eventEndDate: true,
+        },
+        orderBy: [
+            { eventStartDate: "asc" },
+            { isPinned: "desc" },
+            { createdAt: "desc" },
+        ],
+    });
+
+    const items: CalendarNewsItem[] = [];
+
+    for (const row of rows) {
+        if (!options.includeAllForHr && !isNewsVisibleToEmployee(row, options.viewerEmployeeId)) {
+            continue;
+        }
+        const startDate = toNullableCalendarDateString(row.eventStartDate);
+        if (!startDate) continue;
+        const endDate = toNullableCalendarDateString(row.eventEndDate) ?? startDate;
+        if (startDate > monthEndKey || endDate < monthStartKey) continue;
+
+        items.push({
+            id: row.id,
+            title: row.title,
+            category: toNewsCategory(row.category),
+            audience: toNewsAudience(row.audience),
+            isPinned: row.isPinned,
+            eventStartDate: startDate,
+            eventEndDate: endDate < startDate ? startDate : endDate,
+        });
+    }
+
+    return items;
 }
 
 export async function deleteNews(id: string): Promise<boolean> {

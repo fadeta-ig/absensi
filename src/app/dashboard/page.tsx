@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Activity, AlertCircle, RefreshCw } from "lucide-react";
-import { CalendarOff } from "lucide-react";
-import LeaveCalendar from "@/components/LeaveCalendar";
+import { Activity, AlertCircle, CalendarDays, RefreshCw } from "lucide-react";
+import CompanyCalendarFull from "@/components/calendar/CompanyCalendarFull";
 import StatsGrid from "@/components/dashboard/StatsGrid";
 import PendingBadges from "@/components/dashboard/PendingBadges";
 import QuickMenu from "@/components/dashboard/QuickMenu";
@@ -213,12 +212,16 @@ export default function DashboardPage() {
                         newsCount={news.length}
                     />
 
-                    {/* Leave Calendar */}
+                    {/* Kalender Global Perusahaan */}
                     <div className="space-y-3">
                         <h2 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                            <CalendarOff className="w-4 h-4 text-[var(--primary)]" /> Monitoring Cuti Karyawan
+                            <CalendarDays className="w-4 h-4 text-[var(--primary)]" /> Kalender Perusahaan
                         </h2>
-                        <LeaveCalendar leaves={leaves} />
+                        <CompanyCalendarFull
+                            scope="hr"
+                            serverWibDate={analytics?.serverWibDate}
+                            refreshKey={lastUpdated}
+                        />
                     </div>
 
                     {/* Charts Row */}

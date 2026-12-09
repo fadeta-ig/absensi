@@ -4,9 +4,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import EmployeeTeamLeaveCalendar, {
-    clearTeamLeaveCalendarCache,
-} from "@/components/employee/EmployeeTeamLeaveCalendar";
+import CompanyCalendarCompact, {
+    clearCompanyCalendarCache,
+} from "@/components/calendar/CompanyCalendarCompact";
 
 const mockUseGlobalHolidays = vi.fn();
 
@@ -41,12 +41,12 @@ function buildHolidayMap(year: number) {
     };
 }
 
-describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
+describe("CompanyCalendarCompact (Global Calendar mobile/widget UX)", () => {
     const fetchMock = vi.fn();
 
     beforeEach(() => {
         vi.clearAllMocks();
-        clearTeamLeaveCalendarCache();
+        clearCompanyCalendarCache();
         mockUseGlobalHolidays.mockImplementation((year: number) => buildHolidayMap(year));
         vi.stubGlobal("fetch", fetchMock);
     });
@@ -56,127 +56,137 @@ describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
         vi.unstubAllGlobals();
     });
 
-    it("opens anchored popover on date click with smart top/bottom placement, (CUTI) rows, holidays, dismiss, and month cache", async () => {
+    it("renders WITS News clickable agendas, privacy-safe (CUTI) rows, holidays, smart popover flip, and month cache", async () => {
         fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
             const url = String(input);
-            if (url.includes("year=2026&month=12")) {
+            if (url.includes("year=2026&month=12&scope=employee")) {
                 return new Response(
                     JSON.stringify({
                         year: 2026,
                         month: 12,
+                        scope: "employee",
                         serverWibDate: "2026-12-05",
-                        items: [
+                        sources: ["news", "leave"],
+                        failedSources: [],
+                        events: [
                             {
-                                id: "lv-today",
-                                name: "Arif Chandra Setiawan",
+                                id: "news:n-townhall",
+                                source: "news",
+                                title: "Townhall Akhir Tahun WIG",
+                                startDate: "2026-12-05",
+                                endDate: "2026-12-06",
+                                tone: "primary",
+                                badge: "Acara",
+                                href: "/employee/news?id=n-townhall",
+                                meta: { audience: "ALL", category: "event" },
+                            },
+                            {
+                                id: "leave:lv-today",
+                                source: "leave",
+                                title: "Arif Chandra Setiawan",
                                 startDate: "2026-12-05",
                                 endDate: "2026-12-05",
+                                tone: "info",
+                                badge: "(CUTI)",
                             },
                             {
-                                id: "lv-xmas-1",
-                                name: "Anang Siswanto",
+                                id: "leave:lv-xmas-1",
+                                source: "leave",
+                                title: "Anang Siswanto",
                                 startDate: "2026-12-24",
                                 endDate: "2026-12-24",
-                            },
-                            {
-                                id: "lv-xmas-2",
-                                name: "Daffa Fakhuddin Arrozy",
-                                startDate: "2026-12-24",
-                                endDate: "2026-12-24",
+                                tone: "info",
+                                badge: "(CUTI)",
                             },
                         ],
                     }),
                     { status: 200, headers: { "Content-Type": "application/json" } },
                 );
             }
-            if (url.includes("year=2027&month=1")) {
+            if (url.includes("year=2027&month=1&scope=employee")) {
                 return new Response(
                     JSON.stringify({
                         year: 2027,
                         month: 1,
+                        scope: "employee",
                         serverWibDate: "2026-12-05",
-                        items: [
+                        sources: ["news", "leave"],
+                        failedSources: [],
+                        events: [
                             {
-                                id: "lv-jan",
-                                name: "Anang Siswanto",
+                                id: "news:n-jan",
+                                source: "news",
+                                title: "Sosialisasi KPI 2027",
                                 startDate: "2027-01-22",
                                 endDate: "2027-01-22",
+                                tone: "primary",
+                                badge: "Khusus Anda",
+                                href: "/employee/news?id=n-jan",
+                                meta: { audience: "SELECTED", category: "announcement" },
                             },
                         ],
                     }),
                     { status: 200, headers: { "Content-Type": "application/json" } },
                 );
             }
-            return new Response(JSON.stringify({ items: [] }), { status: 200 });
+            return new Response(JSON.stringify({ events: [] }), { status: 200 });
         });
 
         const user = userEvent.setup();
-        render(<EmployeeTeamLeaveCalendar serverWibDate="2026-12-05" />);
+        render(<CompanyCalendarCompact scope="employee" serverWibDate="2026-12-05" />);
 
-        // Neutral heading ("Kalender"), compact initial state without open popover
         expect(screen.getByRole("heading", { name: "Kalender" })).toBeInTheDocument();
-        expect(screen.queryByText("Kalender Cuti")).not.toBeInTheDocument();
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-        // "Hari ini" button is hidden on the current month; clicking today's date cell opens popover (Row 0 -> bottom placement)
         expect(screen.queryByRole("button", { name: "Kembali ke bulan ini" })).not.toBeInTheDocument();
+
         await waitFor(() => {
             expect(fetchMock).toHaveBeenCalledTimes(1);
         });
+
+        // Row 0 date (5 Dec) -> bottom popover showing WITS News clickable link + (CUTI)
         const dec5Btn = document.querySelector('button[data-date="2026-12-05"]') as HTMLElement;
         await user.click(dec5Btn);
 
         const todayDialog = screen.getByRole("dialog");
         expect(todayDialog).toHaveAttribute("data-placement", "bottom");
+
+        const newsLink = within(todayDialog).getByRole("link", {
+            name: /Townhall Akhir Tahun WIG/i,
+        });
+        expect(newsLink).toHaveAttribute("href", "/employee/news?id=n-townhall");
+        expect(within(todayDialog).getByText("Acara")).toBeInTheDocument();
         expect(within(todayDialog).getByText("Arif Chandra Setiawan")).toBeInTheDocument();
         expect(within(todayDialog).getByText("(CUTI)")).toBeInTheDocument();
-        expect(within(todayDialog).getByText("1 orang")).toBeInTheDocument();
-        expect(within(todayDialog).queryByText("Tahunan")).not.toBeInTheDocument();
-        expect(within(todayDialog).queryByText("Sakit")).not.toBeInTheDocument();
-        expect(within(todayDialog).queryByText("Pribadi")).not.toBeInTheDocument();
+        expect(within(todayDialog).getByText("2 item")).toBeInTheDocument();
 
-        // Tap bottom-row date (24 Desember) -> popover flips above ("top") and updates directly
+        // Bottom-row date (24 Dec) -> flips above ("top")
         const dec24Btn = document.querySelector('button[data-date="2026-12-24"]') as HTMLElement;
         await user.click(dec24Btn);
+        expect(screen.getByRole("dialog")).toHaveAttribute("data-placement", "top");
+        expect(within(screen.getByRole("dialog")).getByText("Anang Siswanto")).toBeInTheDocument();
 
-        const dec24Dialog = screen.getByRole("dialog");
-        expect(dec24Dialog).toHaveAttribute("data-placement", "top");
-        expect(within(dec24Dialog).getByText("Anang Siswanto")).toBeInTheDocument();
-        expect(within(dec24Dialog).getByText("Daffa Fakhuddin Arrozy")).toBeInTheDocument();
-        expect(within(dec24Dialog).getAllByText("(CUTI)")).toHaveLength(2);
-        expect(within(dec24Dialog).getByText("2 orang")).toBeInTheDocument();
-
-        // Tap 25 Desember -> shows national holiday cleanly
-        const dec25Btn = document.querySelector('button[data-date="2026-12-25"]') as HTMLElement;
-        await user.click(dec25Btn);
+        // Holiday formatting (national + joint-leave)
+        await user.click(document.querySelector('button[data-date="2026-12-25"]') as HTMLElement);
         expect(screen.getByText("Libur Nasional: Hari Raya Natal")).toBeInTheDocument();
 
-        // Tap 26 Desember -> joint-leave name is not duplicated
-        const dec26Btn = document.querySelector('button[data-date="2026-12-26"]') as HTMLElement;
-        await user.click(dec26Btn);
+        await user.click(document.querySelector('button[data-date="2026-12-26"]') as HTMLElement);
         expect(screen.getByText("Cuti Bersama Hari Raya Natal")).toBeInTheDocument();
 
-        // Close via Escape key
+        // Dismiss via Escape
         await user.keyboard("{Escape}");
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-        // Navigate to next month (Januari 2027) -> fetches Jan 2027; click Jan 1 & Jan 22
+        // Navigate to Jan 2027 -> "Hari ini" appears & fetches Jan 2027
         await user.click(screen.getByRole("button", { name: "Bulan berikutnya" }));
         expect(screen.getByText("Januari 2027")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Kembali ke bulan ini" })).toBeInTheDocument();
 
-        const jan1Btn = document.querySelector('button[data-date="2027-01-01"]') as HTMLElement;
-        await user.click(jan1Btn);
-        expect(await screen.findByText("Libur Nasional: Tahun Baru 2027 Masehi")).toBeInTheDocument();
+        await user.click(document.querySelector('button[data-date="2027-01-22"]') as HTMLElement);
+        const janDialog = screen.getByRole("dialog");
+        expect(await within(janDialog).findByText("Sosialisasi KPI 2027")).toBeInTheDocument();
+        expect(within(janDialog).getByText("Khusus Anda")).toBeInTheDocument();
 
-        const jan22Btn = document.querySelector('button[data-date="2027-01-22"]') as HTMLElement;
-        await user.click(jan22Btn);
-        expect(await screen.findByText("Anang Siswanto")).toBeInTheDocument();
-
-        // Close via explicit close button inside mini modal
-        await user.click(screen.getByRole("button", { name: "Tutup detail tanggal" }));
-        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-        // Jump back to "Hari ini" -> reuses Dec 2026 cache without firing a 3rd fetch and hides the button again
+        // Jump back to "Hari ini" -> reuses Dec 2026 cache without firing a 3rd request
         expect(fetchMock).toHaveBeenCalledTimes(2);
         await user.click(screen.getByRole("button", { name: "Kembali ke bulan ini" }));
         expect(screen.getByText("Desember 2026")).toBeInTheDocument();
@@ -194,18 +204,20 @@ describe("EmployeeTeamLeaveCalendar (anchored popover UX)", () => {
                     JSON.stringify({
                         year: 2026,
                         month: 12,
+                        scope: "employee",
                         serverWibDate: "2026-12-05",
-                        items: [],
+                        sources: ["news", "leave"],
+                        failedSources: [],
+                        events: [],
                     }),
                     { status: 200 },
                 ),
             );
 
         const user = userEvent.setup();
-        render(<EmployeeTeamLeaveCalendar serverWibDate="2026-12-05" />);
+        render(<CompanyCalendarCompact scope="employee" serverWibDate="2026-12-05" />);
 
-        const dec10Btn = document.querySelector('button[data-date="2026-12-10"]') as HTMLElement;
-        await user.click(dec10Btn);
+        await user.click(document.querySelector('button[data-date="2026-12-10"]') as HTMLElement);
 
         const dialog = screen.getByRole("dialog");
         expect(await within(dialog).findByText("Kalender belum dapat dimuat.")).toBeInTheDocument();

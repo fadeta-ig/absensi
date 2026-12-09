@@ -158,6 +158,14 @@ export async function POST(request: NextRequest) {
    - **Default Light Mode**: Aplikasi secara default menggunakan Mode Terang (`defaultTheme="light"`, `enableSystem={false}` pada `ThemeProvider` di `src/app/layout.tsx`) untuk seluruh pengunjung baru.
    - **Penyimpanan Preferensi Persisten**: Ketika pengguna beralih ke Mode Gelap (*Dark Mode*) melalui tombol `ThemeToggle`, preferensi tersebut otomatis disimpan di `localStorage` peramban dengan kunci `"theme"`.
    - **Pemulihan Otomatis**: Pada kunjungan/muat ulang berikutnya, `next-themes` secara otomatis memulihkan mode gelap yang dipilih pengguna tanpa kedipan (*anti-FOUC* via script inline di `<head>`).
+
+9. **Standarisasi Kalender Global (1 Core Engine, Provider Plug-in, Multi-View UI)**:
+   - Jangan membuat komponen kalender bulanan informasi baru dari nol. Seluruh kalender informasi lintas portal wajib memakai core engine bersama di `src/lib/calendar/` (`types.ts`, `monthGrid.ts`), hook `useCompanyCalendar`, dan endpoint `GET /api/calendar/events`.
+   - **Cara mendaftarkan modul baru ke Kalender Global**:
+     1. Tambahkan identifier sumber di `CALENDAR_EVENT_SOURCES` / `CALENDAR_DB_SOURCES` (`src/lib/calendar/types.ts`).
+     2. Buat file provider yang mengimplementasikan `CalendarEventProvider` di `src/lib/calendar/providers/<modul>CalendarProvider.ts` dengan aturan privasi per `ctx.scope` (`employee`, `hr`, dll.).
+     3. Daftarkan provider di `CALENDAR_PROVIDERS` pada `src/lib/services/companyCalendarService.ts`.
+   - Seluruh varian UI (`CompanyCalendarCompact` untuk mobile/widget dan `CompanyCalendarFull` untuk desktop) otomatis menampilkan sumber baru melalui renderer standar + fallback generik, dengan isolasi error `Promise.allSettled` dan otorisasi ketat di server.
    - **CSS Variables Mapping**: Seluruh komponen antarmuka wajib mengacu pada token variabel CSS di `src/app/globals.css` (`:root` untuk mode terang dan `.dark` untuk mode gelap) dengan konfigurasi Tailwind `darkMode: "class"`.
 
 9. **Standarisasi Komponen Scoped per Domain Dipakai Lintas Portal (contoh: `src/components/equipment/`)**:

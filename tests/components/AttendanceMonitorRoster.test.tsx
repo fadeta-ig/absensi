@@ -136,7 +136,7 @@ describe("AttendanceMonitorPage roster loading", () => {
                     },
                 ]);
             }
-            if (url.startsWith("/api/holidays?")) return jsonResponse({ data: [] });
+            if (url.startsWith("/api/calendar/holidays?")) return jsonResponse({ data: [] });
             if (url === "/api/attendance/correction") return jsonResponse([]);
             if (url.startsWith("/api/shifts/assignments?date=")) {
                 rosterUrls.push(url);

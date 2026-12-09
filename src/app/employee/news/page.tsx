@@ -3,10 +3,11 @@
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-    Newspaper, Pin, X, Megaphone, PartyPopper, BookOpen, Globe,
+    CalendarDays, Newspaper, Pin, X, Megaphone, PartyPopper, BookOpen, Globe,
     Download, FileText, Paperclip, Maximize2, ExternalLink, Eye, Lock
 } from "lucide-react";
 import { formatDisplayDate } from "@/lib/utils";
+import { formatAgendaDateRange } from "@/lib/calendar/monthGrid";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import AccessibleModal from "@/components/ui/AccessibleModal";
 import DataTablePagination from "@/components/ui/DataTablePagination";
@@ -40,6 +41,8 @@ interface NewsItem {
     mediaUrl?: string | null;
     mediaName?: string | null;
     audience?: "ALL" | "SELECTED";
+    eventStartDate?: string | null;
+    eventEndDate?: string | null;
 }
 
 function PrivateNewsBadge() {
@@ -205,6 +208,11 @@ function NewsPageContent() {
                                                     Lampiran
                                                 </StatusBadge>
                                             )}
+                                            {item.eventStartDate && (
+                                                <StatusBadge tone="progress" icon={CalendarDays}>
+                                                    Agenda: {formatAgendaDateRange(item.eventStartDate, item.eventEndDate)}
+                                                </StatusBadge>
+                                            )}
                                         </div>
                                         <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-1">{item.title}</h3>
                                         <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{item.content}</p>
@@ -252,6 +260,11 @@ function NewsPageContent() {
                         <div className="flex items-center gap-3 mb-4 flex-wrap">
                             <StatusBadge tone="neutral">{getCategoryInfo(selected.category).label}</StatusBadge>
                             {selected.audience === "SELECTED" && <PrivateNewsBadge />}
+                            {selected.eventStartDate && (
+                                <StatusBadge tone="progress" icon={CalendarDays}>
+                                    Agenda: {formatAgendaDateRange(selected.eventStartDate, selected.eventEndDate)}
+                                </StatusBadge>
+                            )}
                             <span className="text-xs text-[var(--text-muted)]">Oleh {selected.author}</span>
                             <span className="text-xs text-[var(--text-muted)]">{new Date(selected.createdAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "long", year: "numeric" })}</span>
                         </div>

@@ -34,7 +34,7 @@ import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import AllMenusSheet from "./components/AllMenusSheet";
 import QuickActionsCustomizerSheet from "./components/QuickActionsCustomizerSheet";
 import { EMPLOYEE_MENU_ICONS } from "./components/employeeMenuIcons";
-import EmployeeTeamLeaveCalendar from "@/components/employee/EmployeeTeamLeaveCalendar";
+import CompanyCalendarCompact from "@/components/calendar/CompanyCalendarCompact";
 import { useAttendanceServerContext } from "@/hooks/useAttendanceServerContext";
 
 interface NewsItem { id: string; title: string; audience?: "ALL" | "SELECTED"; }
@@ -512,8 +512,11 @@ export default function EmployeeHomePage() {
                 </div>
             </section>
 
-            {/* ─── Kalender ────────────────────────────────────── */}
-            <EmployeeTeamLeaveCalendar serverWibDate={serverContext.displayWibDate} />
+            {/* ─── Kalender Global ─────────────────────────────── */}
+            <CompanyCalendarCompact
+                scope="employee"
+                serverWibDate={serverContext.displayWibDate}
+            />
 
             {/* ─── Informasi / Pengumuman ──────────────────────── */}
             <div className="emp-surface overflow-hidden">

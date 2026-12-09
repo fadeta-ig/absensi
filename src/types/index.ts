@@ -246,6 +246,8 @@ export type NewsItem = {
     audience?: NewsAudience;
     targetEmployeeIds?: string[] | null;
     targetEmployees?: NewsTargetEmployee[];
+    eventStartDate?: string | null;
+    eventEndDate?: string | null;
 };
 
 export type TodoItem = {
