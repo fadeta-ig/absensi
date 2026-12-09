@@ -14,6 +14,7 @@ import DataTablePagination from "@/components/ui/DataTablePagination";
 import EmptyState from "@/components/ui/EmptyState";
 import ListSkeleton from "@/components/ui/ListSkeleton";
 import PageHeader from "@/components/ui/PageHeader";
+import ResponsiveSheet from "@/components/ui/ResponsiveSheet";
 import StateCard from "@/components/ui/StateCard";
 import StatusBadge from "@/components/ui/StatusBadge";
 
@@ -59,7 +60,8 @@ function NewsPageContent() {
     const queryId = searchParams.get("id");
 
     const [news, setNews] = useState<NewsItem[]>([]);
-    const [selected, setSelected] = useState<NewsItem | null>(null);
+    const [manualSelected, setManualSelected] = useState<NewsItem | null>(null);
+    const [dismissedQueryId, setDismissedQueryId] = useState<string | null>(null);
     const [previewPdf, setPreviewPdf] = useState<{ url: string; name: string } | null>(null);
     const [previewImage, setPreviewImage] = useState<string | null>(null);
     const [filter, setFilter] = useState(() => readNewsFilter());
@@ -78,53 +80,50 @@ function NewsPageContent() {
     const [pageSize, setPageSize] = useState(5);
 
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                if (previewPdf) setPreviewPdf(null);
-                else if (previewImage) setPreviewImage(null);
-            }
-        };
-        window.addEventListener("keydown", handleKeyDown);
-        return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [previewPdf, previewImage]);
-
-    useEffect(() => {
+        const controller = new AbortController();
         const loadNews = async () => {
             setLoading(true);
             setLoadError("");
             try {
-                const res = await fetch("/api/news");
+                const res = await fetch("/api/news", { signal: controller.signal });
                 if (!res.ok) {
                     throw new Error(await getResponseErrorMessage(res, "Gagal memuat berita."));
                 }
 
                 const data = await res.json() as NewsItem[];
-                const newsList = Array.isArray(data) ? data : [];
-                setNews(newsList);
+                if (controller.signal.aborted) return;
 
-                // Auto-open modal if URL has ?id=... parameter
-                if (queryId) {
-                    const matched = newsList.find((item) => item.id === queryId);
-                    if (matched) {
-                        setSelected(matched);
-                    }
-                }
+                setNews(Array.isArray(data) ? data : []);
             } catch (err) {
+                if (controller.signal.aborted) return;
                 reportClientError("EmployeeNewsPage", "Gagal memuat berita employee", err);
                 setNews([]);
                 setLoadError(err instanceof Error ? err.message : "Gagal memuat berita.");
             } finally {
-                setLoading(false);
+                if (!controller.signal.aborted) {
+                    setLoading(false);
+                }
             }
         };
 
         void loadNews();
-    }, [queryId]);
+        return () => controller.abort();
+    }, []);
+
+    // Derivasi murni: tangani deep-link ?id=... baik saat buka halaman baru maupun navigasi SPA.
+    const querySelected =
+        queryId && queryId !== dismissedQueryId
+            ? (news.find((item) => item.id === queryId) ?? null)
+            : null;
+    const selected = manualSelected ?? querySelected;
+
+    const hasNestedLightbox = Boolean(previewPdf || previewImage);
 
     const handleCloseModal = () => {
-        setSelected(null);
-        // Clean URL if query parameter was used
+        if (hasNestedLightbox) return;
+        setManualSelected(null);
         if (queryId) {
+            setDismissedQueryId(queryId);
             router.replace("/employee/news", { scroll: false });
         }
     };
@@ -193,7 +192,7 @@ function NewsPageContent() {
                         const info = getCategoryInfo(item.category);
                         const CatIcon = info.icon;
                         return (
-                            <button key={item.id} type="button" className="emp-surface emp-surface-hover p-4 w-full text-left active:scale-[0.99] transition-colors" onClick={() => setSelected(item)}>
+                            <button key={item.id} type="button" className="emp-surface emp-surface-hover p-4 w-full text-left active:scale-[0.99] transition-colors" onClick={() => setManualSelected(item)}>
                                 <div className="flex gap-3">
                                     <div className={`w-10 h-10 rounded-xl ${info.bg} flex items-center justify-center shrink-0`}>
                                         <CatIcon className={`w-5 h-5 ${info.color}`} />
@@ -240,24 +239,39 @@ function NewsPageContent() {
                 </div>
             )}
 
-            {/* Detail Modal */}
-            {selected && (
-                <AccessibleModal
-                    ariaLabel={`Berita: ${selected.title}`}
-                    onClose={handleCloseModal}
-                    className={`transition-all duration-300 ${
-                        selected.mediaUrl && isPdf(selected.mediaUrl, selected.mediaName)
-                            ? "!max-w-3xl"
-                            : selected.mediaUrl && isImage(selected.mediaUrl)
-                            ? "!max-w-2xl"
-                            : ""
-                    }`}
-                >
-                        <div className="modal-header">
-                            <h2 className="modal-title">{selected.title}</h2>
-                            <button className="modal-close" onClick={handleCloseModal} aria-label="Tutup detail berita"><X className="w-4 h-4" /></button>
-                        </div>
-                        <div className="flex items-center gap-3 mb-4 flex-wrap">
+            {/* Detail Berita (ResponsiveSheet: Bottom Sheet mobile / Centered Modal desktop) */}
+            <ResponsiveSheet
+                isOpen={Boolean(selected)}
+                onClose={handleCloseModal}
+                title={selected?.title}
+                description={
+                    selected
+                        ? `Oleh ${selected.author} · ${new Date(selected.createdAt).toLocaleDateString("id-ID", {
+                              timeZone: "Asia/Jakarta",
+                              day: "numeric",
+                              month: "long",
+                              year: "numeric",
+                          })}`
+                        : undefined
+                }
+                size={
+                    selected?.mediaUrl && (isPdf(selected.mediaUrl, selected.mediaName) || isImage(selected.mediaUrl))
+                        ? "2xl"
+                        : "xl"
+                }
+                className={
+                    selected?.mediaUrl && isPdf(selected.mediaUrl, selected.mediaName)
+                        ? "lg:!max-w-3xl"
+                        : ""
+                }
+                closeLabel="Tutup detail berita"
+                disableClose={hasNestedLightbox}
+                bodyClassName="space-y-4"
+            >
+                {selected && (
+                    <>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {selected.isPinned && <Pin className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />}
                             <StatusBadge tone="neutral">{getCategoryInfo(selected.category).label}</StatusBadge>
                             {selected.audience === "SELECTED" && <PrivateNewsBadge />}
                             {selected.eventStartDate && (
@@ -265,14 +279,15 @@ function NewsPageContent() {
                                     Agenda: {formatAgendaDateRange(selected.eventStartDate, selected.eventEndDate)}
                                 </StatusBadge>
                             )}
-                            <span className="text-xs text-[var(--text-muted)]">Oleh {selected.author}</span>
-                            <span className="text-xs text-[var(--text-muted)]">{new Date(selected.createdAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "long", year: "numeric" })}</span>
                         </div>
-                        <p className="text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">{selected.content}</p>
+
+                        <p className="text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+                            {selected.content}
+                        </p>
 
                         {/* Media Preview & Download Section */}
                         {selected.mediaUrl && (
-                            <div className="mt-6 pt-5 border-t border-[var(--border)] space-y-3">
+                            <div className="pt-4 border-t border-[var(--border)] space-y-3">
                                 <div className="flex items-center justify-between flex-wrap gap-2">
                                     <span className="emp-eyebrow flex items-center gap-1.5">
                                         <Paperclip className="w-3.5 h-3.5 text-[var(--primary)]" />
@@ -296,9 +311,13 @@ function NewsPageContent() {
                                             <button
                                                 type="button"
                                                 onClick={() => setPreviewImage(selected.mediaUrl!)}
-                                                className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-semibold text-xs gap-2"
+                                                className="absolute inset-0 bg-black/0 hover:bg-black/35 focus-visible:bg-black/35 transition-colors flex items-end justify-end p-2.5"
+                                                aria-label="Perbesar Gambar"
                                             >
-                                                <Eye className="w-4 h-4" /> Perbesar Gambar
+                                                <span className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+                                                    <Eye className="w-3.5 h-3.5" />
+                                                    Perbesar
+                                                </span>
                                             </button>
                                         </div>
                                         <div className="flex items-center gap-2 flex-wrap">
@@ -415,8 +434,9 @@ function NewsPageContent() {
                                 )}
                             </div>
                         )}
-                    </AccessibleModal>
-            )}
+                    </>
+                )}
+            </ResponsiveSheet>
 
             {/* Fullscreen PDF Viewer Modal */}
             {previewPdf && (
