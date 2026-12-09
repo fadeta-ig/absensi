@@ -27,6 +27,7 @@ import {
     isNewsVisibleToEmployee,
     NewsValidationError,
     parseTargetEmployeeIds,
+    updateNews,
 } from "@/lib/services/newsService";
 import { newsCreateSchema, newsUpdateSchema } from "@/lib/validations/validationSchemas";
 
@@ -192,6 +193,46 @@ describe("newsCreateSchema", () => {
             eventEndDate: "2026-12-22",
         });
         expect(clearEnd.success).toBe(false);
+
+        // Out-of-bounds calendar years (e.g. typo year 0026 or 2150) are rejected
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventStartDate: "0026-12-20",
+            }).success,
+        ).toBe(false);
+        expect(
+            newsCreateSchema.safeParse({
+                title: "Acara",
+                content: "Detail",
+                category: "event",
+                eventStartDate: "2150-01-01",
+            }).success,
+        ).toBe(false);
+    });
+});
+
+describe("updateNews single-day agenda shift", () => {
+    it("menggeser eventEndDate secara otomatis bila agenda 1 hari hanya mengubah eventStartDate", async () => {
+        mocks.newsFindUnique.mockResolvedValue({
+            mediaUrl: null,
+            audience: "ALL",
+            targetEmployeeIds: null,
+            eventStartDate: new Date("2026-12-10T00:00:00.000Z"),
+            eventEndDate: new Date("2026-12-10T00:00:00.000Z"),
+        });
+        mocks.newsUpdate.mockResolvedValue(
+            row({
+                eventStartDate: new Date("2026-12-20T00:00:00.000Z"),
+                eventEndDate: new Date("2026-12-20T00:00:00.000Z"),
+            }),
+        );
+
+        const updated = await updateNews("n1", { eventStartDate: "2026-12-20" });
+        expect(updated?.eventStartDate).toBe("2026-12-20");
+        expect(updated?.eventEndDate).toBe("2026-12-20");
     });
 });
 

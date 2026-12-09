@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CALENDAR_MAX_YEAR, CALENDAR_MIN_YEAR } from "@/lib/calendar/types";
 import { isValidCalendarDate } from "@/lib/timezone";
 import { validateLeaveDateRange } from "@/lib/services/leaveDateRange";
 
@@ -456,7 +457,14 @@ const nullableNewsDateSchema = z.preprocess(
     z
         .string()
         .trim()
-        .refine(isValidCalendarDate, "Tanggal agenda harus berformat YYYY-MM-DD yang valid")
+        .refine(
+            (val) => {
+                if (!isValidCalendarDate(val)) return false;
+                const year = Number(val.slice(0, 4));
+                return year >= CALENDAR_MIN_YEAR && year <= CALENDAR_MAX_YEAR;
+            },
+            `Tanggal agenda harus valid antara tahun ${CALENDAR_MIN_YEAR} dan ${CALENDAR_MAX_YEAR}`,
+        )
         .nullable()
         .optional(),
 );

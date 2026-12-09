@@ -515,6 +515,7 @@ export default function EmployeeHomePage() {
             {/* ─── Kalender Global ─────────────────────────────── */}
             <CompanyCalendarCompact
                 scope="employee"
+                viewerKey={user?.userId}
                 serverWibDate={serverContext.displayWibDate}
             />
 

@@ -21,6 +21,8 @@ import {
     formatAgendaDateRange,
     formatCalendarDateHeading,
     formatHolidayDisplayText,
+    partitionCalendarEvents,
+    pickCellDotEvents,
     WEEKDAY_HEADERS_SHORT,
 } from "@/lib/calendar/monthGrid";
 import type {
@@ -74,6 +76,7 @@ function getDotColorVar(event: CalendarEvent): string {
 export interface CompanyCalendarCompactProps {
     scope?: CalendarScope;
     sources?: readonly CalendarDbEventSource[];
+    viewerKey?: string | null;
     /** Tanggal WIB dari konteks server (`/api/attendance/context`) bila tersedia. */
     serverWibDate?: string | null;
     title?: string;
@@ -88,6 +91,7 @@ export interface CompanyCalendarCompactProps {
 export default function CompanyCalendarCompact({
     scope = "employee",
     sources,
+    viewerKey,
     serverWibDate,
     title = "Kalender",
     refreshKey,
@@ -95,6 +99,7 @@ export default function CompanyCalendarCompact({
     const calendar = useCompanyCalendar({
         scope,
         sources,
+        viewerKey,
         serverWibDate,
         refreshKey,
     });
@@ -253,28 +258,12 @@ export default function CompanyCalendarCompact({
         () => (openDate ? (calendar.eventsByDate.get(openDate) ?? []) : []),
         [openDate, calendar.eventsByDate],
     );
-    const activeNews = useMemo(
-        () => activeEvents.filter((event) => event.source === "news"),
-        [activeEvents],
-    );
-    const activeBirthdays = useMemo(
-        () => activeEvents.filter((event) => event.source === "birthday"),
-        [activeEvents],
-    );
-    const activeLeaves = useMemo(
-        () => activeEvents.filter((event) => event.source === "leave"),
-        [activeEvents],
-    );
-    const activeOtherEvents = useMemo(
-        () =>
-            activeEvents.filter(
-                (event) =>
-                    event.source !== "news"
-                    && event.source !== "birthday"
-                    && event.source !== "leave",
-            ),
-        [activeEvents],
-    );
+    const {
+        news: activeNews,
+        birthdays: activeBirthdays,
+        leaves: activeLeaves,
+        others: activeOtherEvents,
+    } = useMemo(() => partitionCalendarEvents(activeEvents), [activeEvents]);
     const activeHolidays = openDate ? (calendar.holidaysByDate.get(openDate) ?? []) : [];
 
     const activeHeading = useMemo(
@@ -383,9 +372,10 @@ export default function CompanyCalendarCompact({
                         const dayHolidays = calendar.holidaysByDate.get(dateKey) ?? [];
                         const hasHoliday = dayHolidays.length > 0;
 
-                        const newsCount = dayEvents.filter((e) => e.source === "news").length;
-                        const leaveCount = dayEvents.filter((e) => e.source === "leave").length;
-                        const dotEvents = dayEvents.slice(0, MAX_CELL_DOTS);
+                        const partitionedDay = partitionCalendarEvents(dayEvents);
+                        const newsCount = partitionedDay.news.length;
+                        const leaveCount = partitionedDay.leaves.length;
+                        const dotEvents = pickCellDotEvents(dayEvents, MAX_CELL_DOTS);
 
                         const ariaParts = [`${day} ${calendar.monthName} ${calendar.viewYear}`];
                         if (hasHoliday) {

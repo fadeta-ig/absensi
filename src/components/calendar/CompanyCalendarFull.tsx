@@ -22,6 +22,7 @@ import {
     formatAgendaDateRange,
     formatCalendarDateHeading,
     formatHolidayDisplayText,
+    partitionCalendarEvents,
     WEEKDAY_HEADERS_SHORT,
 } from "@/lib/calendar/monthGrid";
 import {
@@ -54,6 +55,7 @@ function getLeaveChipClass(event: CalendarEvent): string {
 export interface CompanyCalendarFullProps {
     scope?: CalendarScope;
     sources?: readonly CalendarDbEventSource[];
+    viewerKey?: string | null;
     serverWibDate?: string | null;
     title?: string;
     refreshKey?: string | number | null;
@@ -67,6 +69,7 @@ export interface CompanyCalendarFullProps {
 export default function CompanyCalendarFull({
     scope = "hr",
     sources,
+    viewerKey,
     serverWibDate,
     title = "Kalender Perusahaan",
     refreshKey,
@@ -74,6 +77,7 @@ export default function CompanyCalendarFull({
     const calendar = useCompanyCalendar({
         scope,
         sources,
+        viewerKey,
         serverWibDate,
         refreshKey,
     });
@@ -86,18 +90,39 @@ export default function CompanyCalendarFull({
         [calendar.viewYear, calendar.viewMonth],
     );
 
+    const allowedSourceSet = useMemo(() => {
+        if (sources && sources.length > 0) return new Set<CalendarDbEventSource>(sources);
+        return new Set<CalendarDbEventSource>(
+            scope === "hr" ? ["news", "leave", "birthday"] : ["news", "leave"],
+        );
+    }, [scope, sources]);
+
     const filterOptions = useMemo<Array<{ key: SourceFilter; label: string }>>(() => {
         const list: Array<{ key: SourceFilter; label: string }> = [
             { key: "all", label: "Semua" },
-            { key: "news", label: CALENDAR_SOURCE_LABELS.news },
-            { key: "leave", label: CALENDAR_SOURCE_LABELS.leave },
         ];
-        if (scope === "hr") {
+        if (allowedSourceSet.has("news")) {
+            list.push({ key: "news", label: CALENDAR_SOURCE_LABELS.news });
+        }
+        if (allowedSourceSet.has("leave")) {
+            list.push({ key: "leave", label: CALENDAR_SOURCE_LABELS.leave });
+        }
+        if (scope === "hr" && allowedSourceSet.has("birthday")) {
             list.push({ key: "birthday", label: CALENDAR_SOURCE_LABELS.birthday });
         }
         list.push({ key: "holiday", label: CALENDAR_SOURCE_LABELS.holiday });
         return list;
-    }, [scope]);
+    }, [scope, allowedSourceSet]);
+
+    const handleStepMonth = (delta: -1 | 1) => {
+        setSelectedDateKey(null);
+        calendar.stepMonth(delta);
+    };
+
+    const handleJumpToday = () => {
+        setSelectedDateKey(null);
+        calendar.jumpToday();
+    };
 
     const warningMessages = [
         calendar.eventsError,
@@ -115,6 +140,10 @@ export default function CompanyCalendarFull({
     const selectedEvents = useMemo(
         () => (selectedDateKey ? (calendar.eventsByDate.get(selectedDateKey) ?? []) : []),
         [selectedDateKey, calendar.eventsByDate],
+    );
+    const partitionedSelected = useMemo(
+        () => partitionCalendarEvents(selectedEvents),
+        [selectedEvents],
     );
     const selectedHeading = useMemo(
         () =>
@@ -149,7 +178,7 @@ export default function CompanyCalendarFull({
                     {!calendar.isViewingCurrentMonth && (
                         <button
                             type="button"
-                            onClick={calendar.jumpToday}
+                            onClick={handleJumpToday}
                             aria-label="Kembali ke bulan ini"
                             className="inline-flex items-center gap-1.5 rounded-lg border border-[color-mix(in_srgb,var(--primary)_45%,transparent)] bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--primary)] shadow-sm transition-all hover:bg-[color-mix(in_srgb,var(--primary)_14%,transparent)] active:scale-95"
                         >
@@ -168,7 +197,7 @@ export default function CompanyCalendarFull({
                     <div className="flex items-center gap-1">
                         <button
                             type="button"
-                            onClick={() => calendar.stepMonth(-1)}
+                            onClick={() => handleStepMonth(-1)}
                             className="p-1.5 hover:bg-[var(--secondary)] rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                             aria-label="Bulan sebelumnya"
                         >
@@ -176,7 +205,7 @@ export default function CompanyCalendarFull({
                         </button>
                         <button
                             type="button"
-                            onClick={() => calendar.stepMonth(1)}
+                            onClick={() => handleStepMonth(1)}
                             className="p-1.5 hover:bg-[var(--secondary)] rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                             aria-label="Bulan berikutnya"
                         >
@@ -270,15 +299,12 @@ export default function CompanyCalendarFull({
                                 ? []
                                 : allDayEvents.filter((e) => e.source === activeFilter);
 
-                    const visibleNews = visibleEvents.filter((e) => e.source === "news");
-                    const visibleBirthdays = visibleEvents.filter((e) => e.source === "birthday");
-                    const visibleLeaves = visibleEvents.filter((e) => e.source === "leave");
-                    const visibleOthers = visibleEvents.filter(
-                        (e) =>
-                            e.source !== "news"
-                            && e.source !== "birthday"
-                            && e.source !== "leave",
-                    );
+                    const {
+                        news: visibleNews,
+                        birthdays: visibleBirthdays,
+                        leaves: visibleLeaves,
+                        others: visibleOthers,
+                    } = partitionCalendarEvents(visibleEvents);
 
                     const isToday = cell.inCurrentMonth && cell.dateKey === calendar.todayWib;
                     const cellBackground = !cell.inCurrentMonth
@@ -410,19 +436,21 @@ export default function CompanyCalendarFull({
 
             {/* Footer legenda */}
             <div className="p-3 bg-[var(--secondary)]/50 border-t border-[var(--border)] flex flex-wrap gap-x-4 gap-y-2 items-center justify-center">
-                <div className="flex items-center gap-1.5">
-                    <div className="h-2.5 w-2.5 rounded border border-[color-mix(in_srgb,var(--primary)_40%,transparent)] bg-[var(--accent)]" />
-                    <span className="text-[10px] text-[var(--text-secondary)] font-medium">
-                        Agenda WITS News
-                    </span>
-                </div>
+                {allowedSourceSet.has("news") && (
+                    <div className="flex items-center gap-1.5">
+                        <div className="h-2.5 w-2.5 rounded border border-[color-mix(in_srgb,var(--primary)_40%,transparent)] bg-[var(--accent)]" />
+                        <span className="text-[10px] text-[var(--text-secondary)] font-medium">
+                            Agenda WITS News
+                        </span>
+                    </div>
+                )}
                 <div className="flex items-center gap-1.5">
                     <div className="h-2.5 w-2.5 rounded border border-red-200 bg-red-100 dark:border-red-800 dark:bg-red-900/50" />
                     <span className="text-[10px] text-[var(--text-secondary)] font-medium">
                         Libur Nasional
                     </span>
                 </div>
-                {scope === "hr" && (
+                {scope === "hr" && allowedSourceSet.has("birthday") && (
                     <div className="flex items-center gap-1.5">
                         <div className="h-2.5 w-2.5 rounded border border-cyan-200 bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-900/50" />
                         <span className="text-[10px] text-[var(--text-secondary)] font-medium">
@@ -430,13 +458,15 @@ export default function CompanyCalendarFull({
                         </span>
                     </div>
                 )}
-                <div className="flex items-center gap-1.5">
-                    <div className="h-2.5 w-2.5 rounded border border-blue-200 bg-blue-100 dark:border-blue-800 dark:bg-blue-900/50" />
-                    <span className="text-[10px] text-[var(--text-secondary)] font-medium">
-                        Cuti Disetujui
-                    </span>
-                </div>
-                {scope === "hr" && (
+                {allowedSourceSet.has("leave") && (
+                    <div className="flex items-center gap-1.5">
+                        <div className="h-2.5 w-2.5 rounded border border-blue-200 bg-blue-100 dark:border-blue-800 dark:bg-blue-900/50" />
+                        <span className="text-[10px] text-[var(--text-secondary)] font-medium">
+                            Cuti Disetujui
+                        </span>
+                    </div>
+                )}
+                {scope === "hr" && allowedSourceSet.has("leave") && (
                     <div className="flex items-center gap-1.5">
                         <div className="h-2.5 w-2.5 rounded border border-orange-300 bg-[var(--card)]" />
                         <span className="text-[10px] text-[var(--text-secondary)] font-medium">
@@ -487,14 +517,12 @@ export default function CompanyCalendarFull({
                             </div>
                         )}
 
-                        {selectedEvents.filter((e) => e.source === "news").length > 0 && (
+                        {partitionedSelected.news.length > 0 && (
                             <div className="space-y-1.5">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                     Agenda WITS News
                                 </p>
-                                {selectedEvents
-                                    .filter((e) => e.source === "news")
-                                    .map((event) => (
+                                {partitionedSelected.news.map((event) => (
                                         <div
                                             key={event.id}
                                             className="flex items-start justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--primary)_25%,transparent)] bg-[var(--accent)] p-3"
@@ -529,14 +557,12 @@ export default function CompanyCalendarFull({
                             </div>
                         )}
 
-                        {selectedEvents.filter((e) => e.source === "birthday").length > 0 && (
+                        {partitionedSelected.birthdays.length > 0 && (
                             <div className="space-y-1.5">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                     Ulang Tahun Karyawan
                                 </p>
-                                {selectedEvents
-                                    .filter((e) => e.source === "birthday")
-                                    .map((event) => (
+                                {partitionedSelected.birthdays.map((event) => (
                                         <div
                                             key={event.id}
                                             className="flex items-center justify-between gap-2 rounded-xl border border-cyan-200 bg-cyan-50/70 px-3 py-2 text-xs dark:border-cyan-900 dark:bg-cyan-950/30"
@@ -559,14 +585,12 @@ export default function CompanyCalendarFull({
                             </div>
                         )}
 
-                        {selectedEvents.filter((e) => e.source === "leave").length > 0 && (
+                        {partitionedSelected.leaves.length > 0 && (
                             <div className="space-y-1.5">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                     Cuti Karyawan
                                 </p>
-                                {selectedEvents
-                                    .filter((e) => e.source === "leave")
-                                    .map((event) => (
+                                {partitionedSelected.leaves.map((event) => (
                                         <div
                                             key={event.id}
                                             className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--secondary)]/60 px-3 py-2"
@@ -592,24 +616,12 @@ export default function CompanyCalendarFull({
                             </div>
                         )}
 
-                        {selectedEvents.filter(
-                            (e) =>
-                                e.source !== "news"
-                                && e.source !== "birthday"
-                                && e.source !== "leave",
-                        ).length > 0 && (
+                        {partitionedSelected.others.length > 0 && (
                             <div className="space-y-1.5">
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                     Agenda Lainnya
                                 </p>
-                                {selectedEvents
-                                    .filter(
-                                        (e) =>
-                                            e.source !== "news"
-                                            && e.source !== "birthday"
-                                            && e.source !== "leave",
-                                    )
-                                    .map((event) => (
+                                {partitionedSelected.others.map((event) => (
                                         <div
                                             key={event.id}
                                             className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--secondary)]/60 px-3 py-2"

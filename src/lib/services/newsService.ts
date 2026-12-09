@@ -4,6 +4,8 @@ import { unlink } from "fs/promises";
 import path from "path";
 import logger from "@/lib/logger";
 import { toDateString, toISOOrNull } from "@/lib/utils";
+import { CALENDAR_MAX_YEAR, CALENDAR_MIN_YEAR } from "@/lib/calendar/types";
+import { isCalendarYearInBounds } from "@/lib/calendar/monthGrid";
 import { addCalendarDays, isValidCalendarDate, toUTCDateKey } from "@/lib/timezone";
 import { Prisma } from "@prisma/client";
 
@@ -94,11 +96,15 @@ function normalizeNewsEventDates(input: {
     if (!startStr && endStr) {
         throw new NewsValidationError("Tanggal mulai agenda wajib diisi jika tanggal selesai diisi.");
     }
-    if (!isValidCalendarDate(startStr)) {
-        throw new NewsValidationError("Tanggal mulai agenda tidak valid.");
+    if (!isCalendarYearInBounds(startStr)) {
+        throw new NewsValidationError(
+            `Tanggal mulai agenda harus valid antara tahun ${CALENDAR_MIN_YEAR} dan ${CALENDAR_MAX_YEAR}.`,
+        );
     }
-    if (endStr && !isValidCalendarDate(endStr)) {
-        throw new NewsValidationError("Tanggal selesai agenda tidak valid.");
+    if (endStr && !isCalendarYearInBounds(endStr)) {
+        throw new NewsValidationError(
+            `Tanggal selesai agenda harus valid antara tahun ${CALENDAR_MIN_YEAR} dan ${CALENDAR_MAX_YEAR}.`,
+        );
     }
     if (endStr && endStr < startStr) {
         throw new NewsValidationError("Tanggal selesai agenda tidak boleh sebelum tanggal mulai.");
@@ -320,14 +326,18 @@ export async function updateNews(id: string, data: Partial<NewsItem>): Promise<N
 
     let eventDatePatch: { eventStartDate: Date | null; eventEndDate: Date | null } | undefined;
     if (data.eventStartDate !== undefined || data.eventEndDate !== undefined) {
-        const nextStart = data.eventStartDate !== undefined
-            ? data.eventStartDate
-            : toNullableCalendarDateString(existing.eventStartDate);
+        const existingStart = toNullableCalendarDateString(existing.eventStartDate);
+        const existingEnd = toNullableCalendarDateString(existing.eventEndDate);
+        const wasSingleDay = Boolean(existingStart && (!existingEnd || existingEnd === existingStart));
+
+        const nextStart = data.eventStartDate !== undefined ? data.eventStartDate : existingStart;
         const nextEnd = nextStart === null
             ? null
             : data.eventEndDate !== undefined
                 ? data.eventEndDate
-                : toNullableCalendarDateString(existing.eventEndDate);
+                : wasSingleDay
+                    ? nextStart
+                    : existingEnd;
         eventDatePatch = normalizeNewsEventDates({
             eventStartDate: nextStart,
             eventEndDate: nextEnd,

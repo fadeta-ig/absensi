@@ -4,6 +4,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notifyAuthChanged } from "@/lib/authEvents";
+import { pickCellDotEvents } from "@/lib/calendar/monthGrid";
+import type { CalendarEvent } from "@/lib/calendar/types";
 import CompanyCalendarCompact, {
     clearCompanyCalendarCache,
 } from "@/components/calendar/CompanyCalendarCompact";
@@ -230,5 +233,78 @@ describe("CompanyCalendarCompact (Global Calendar mobile/widget UX)", () => {
             ).toBeInTheDocument();
         });
         expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("clears module cache immediately on auth change so switching users on a shared tab never leaks private agendas", async () => {
+        fetchMock
+            .mockResolvedValueOnce(
+                new Response(
+                    JSON.stringify({
+                        year: 2026,
+                        month: 12,
+                        scope: "employee",
+                        serverWibDate: "2026-12-05",
+                        sources: ["news", "leave"],
+                        failedSources: [],
+                        events: [
+                            {
+                                id: "news:private-user-a",
+                                source: "news",
+                                title: "Agenda Rahasia User A",
+                                startDate: "2026-12-05",
+                                endDate: "2026-12-05",
+                                tone: "primary",
+                                badge: "Khusus Anda",
+                                href: "/employee/news?id=private-user-a",
+                                meta: { audience: "SELECTED" },
+                            },
+                        ],
+                    }),
+                    { status: 200 },
+                ),
+            )
+            .mockResolvedValueOnce(
+                new Response(
+                    JSON.stringify({
+                        year: 2026,
+                        month: 12,
+                        scope: "employee",
+                        serverWibDate: "2026-12-05",
+                        sources: ["news", "leave"],
+                        failedSources: [],
+                        events: [],
+                    }),
+                    { status: 200 },
+                ),
+            );
+
+        const first = render(
+            <CompanyCalendarCompact scope="employee" viewerKey="user-a" serverWibDate="2026-12-05" />,
+        );
+        await waitFor(() => {
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+        first.unmount();
+
+        // Logout broadcast must flush calendarMonthCache even after unmount
+        notifyAuthChanged("logout");
+
+        render(
+            <CompanyCalendarCompact scope="employee" viewerKey="user-a" serverWibDate="2026-12-05" />,
+        );
+        await waitFor(() => {
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    it("prioritizes distinct sources in pickCellDotEvents so busy agenda days still show leave indicators", () => {
+        const busyDay: CalendarEvent[] = [
+            { id: "news:1", source: "news", title: "A1", startDate: "2026-12-05", endDate: "2026-12-05", tone: "primary" },
+            { id: "news:2", source: "news", title: "A2", startDate: "2026-12-05", endDate: "2026-12-05", tone: "primary" },
+            { id: "news:3", source: "news", title: "A3", startDate: "2026-12-05", endDate: "2026-12-05", tone: "primary" },
+            { id: "leave:1", source: "leave", title: "Budi", startDate: "2026-12-05", endDate: "2026-12-05", tone: "info" },
+        ];
+        const dots = pickCellDotEvents(busyDay, 3);
+        expect(dots.map((d) => d.source)).toEqual(["news", "leave", "news"]);
     });
 });

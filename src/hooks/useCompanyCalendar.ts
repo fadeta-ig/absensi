@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useGlobalHolidays } from "@/hooks/useGlobalHolidays";
+import { subscribeAuthChanged } from "@/lib/authEvents";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import {
     getMonthBounds,
@@ -34,13 +35,24 @@ export function clearCompanyCalendarCache(): void {
     calendarMonthCache.clear();
 }
 
+let authCacheListenerBound = false;
+function ensureAuthCacheIsolation(): void {
+    if (authCacheListenerBound || typeof window === "undefined") return;
+    authCacheListenerBound = true;
+    // Pastikan pergantian akun / logout di tab atau perangkat bersama langsung menghapus cache kalender privat.
+    subscribeAuthChanged(() => {
+        calendarMonthCache.clear();
+    });
+}
+
 function buildCacheKey(
     scope: CalendarScope,
+    viewerKey: string,
     sourcesKey: string,
     year: number,
     month: number,
 ): string {
-    return `${scope}:${sourcesKey}:${getMonthKey(year, month)}`;
+    return `${scope}:${viewerKey}:${sourcesKey}:${getMonthKey(year, month)}`;
 }
 
 function getFreshCache(cacheKey: string, refreshTag: string): CachedCalendarEntry | null {
@@ -56,6 +68,8 @@ function getFreshCache(cacheKey: string, refreshTag: string): CachedCalendarEntr
 export interface UseCompanyCalendarOptions {
     scope: CalendarScope;
     sources?: readonly CalendarDbEventSource[];
+    /** Identitas sesi opsional (mis. userId) untuk partisi cache antar-akun di perangkat bersama. */
+    viewerKey?: string | null;
     /** Tanggal WIB dari konteks server bila sudah dimiliki halaman induk. */
     serverWibDate?: string | null;
     /** Kunci opsional untuk memaksa refresh ketika halaman induk memperbarui data. */
@@ -96,14 +110,20 @@ export interface UseCompanyCalendarResult {
 export function useCompanyCalendar({
     scope,
     sources,
+    viewerKey,
     serverWibDate,
     refreshKey,
 }: UseCompanyCalendarOptions): UseCompanyCalendarResult {
+    useEffect(() => {
+        ensureAuthCacheIsolation();
+    }, []);
+
     const normalizedSources = useMemo(
         () => (sources && sources.length > 0 ? [...new Set(sources)].sort() : []),
         [sources],
     );
     const sourcesKey = normalizedSources.join(",");
+    const normalizedViewerKey = viewerKey?.trim() || "session";
 
     const [fallbackServerDate, setFallbackServerDate] = useState<string | null>(null);
     const todayWib = useMemo(() => {
@@ -123,7 +143,7 @@ export function useCompanyCalendar({
     const viewMonth = selectedPeriod ? selectedPeriod.month : todayParts.month;
 
     const bounds = useMemo(() => getMonthBounds(viewYear, viewMonth), [viewYear, viewMonth]);
-    const cacheKey = buildCacheKey(scope, sourcesKey, viewYear, viewMonth);
+    const cacheKey = buildCacheKey(scope, normalizedViewerKey, sourcesKey, viewYear, viewMonth);
 
     const [reloadToken, setReloadToken] = useState(0);
     const [fetchResult, setFetchResult] = useState<{
@@ -189,6 +209,8 @@ export function useCompanyCalendar({
                         ? data.serverWibDate
                         : null;
 
+                if (controller.signal.aborted) return;
+
                 calendarMonthCache.set(cacheKey, {
                     events: nextEvents,
                     failedSources: nextFailed,
@@ -196,8 +218,6 @@ export function useCompanyCalendar({
                     refreshTag,
                     fetchedAt: Date.now(),
                 });
-
-                if (controller.signal.aborted) return;
 
                 if (nextServerDate && !serverWibDate) {
                     setFallbackServerDate(nextServerDate);

@@ -1,3 +1,8 @@
+import {
+    CALENDAR_MAX_YEAR,
+    CALENDAR_MIN_YEAR,
+    type CalendarEvent,
+} from "@/lib/calendar/types";
 import { INDONESIAN_MONTHS } from "@/lib/birthdayUtils";
 import type { IndonesianHoliday } from "@/lib/services/holidayService";
 import {
@@ -177,6 +182,73 @@ export function indexEventsByDate<T extends { startDate: string; endDate: string
     }
 
     return index;
+}
+
+export function isCalendarYearInBounds(dateKey: string): boolean {
+    if (!isValidCalendarDate(dateKey)) return false;
+    const year = Number(dateKey.slice(0, 4));
+    return year >= CALENDAR_MIN_YEAR && year <= CALENDAR_MAX_YEAR;
+}
+
+export interface PartitionedCalendarEvents {
+    news: CalendarEvent[];
+    birthdays: CalendarEvent[];
+    leaves: CalendarEvent[];
+    others: CalendarEvent[];
+}
+
+/** Partisi event per sumber dalam 1 kali iterasi O(N) (hindari 4x .filter() per sel). */
+export function partitionCalendarEvents(
+    events: readonly CalendarEvent[],
+): PartitionedCalendarEvents {
+    const news: CalendarEvent[] = [];
+    const birthdays: CalendarEvent[] = [];
+    const leaves: CalendarEvent[] = [];
+    const others: CalendarEvent[] = [];
+
+    for (const event of events) {
+        if (event.source === "news") news.push(event);
+        else if (event.source === "birthday") birthdays.push(event);
+        else if (event.source === "leave") leaves.push(event);
+        else others.push(event);
+    }
+
+    return { news, birthdays, leaves, others };
+}
+
+/**
+ * Pilih maksimal `maxDots` event untuk indikator titik sel tanggal,
+ * memprioritaskan 1 perwakilan per sumber berbeda lebih dulu agar
+ * tanggal yang memiliki Agenda + Cuti sekaligus tetap menampilkan kedua warna titik.
+ */
+export function pickCellDotEvents(
+    events: readonly CalendarEvent[],
+    maxDots = 3,
+): CalendarEvent[] {
+    if (events.length <= maxDots) return [...events];
+
+    const picked: CalendarEvent[] = [];
+    const pickedIds = new Set<string>();
+    const seenSources = new Set<string>();
+
+    for (const event of events) {
+        if (picked.length >= maxDots) break;
+        if (!seenSources.has(event.source)) {
+            seenSources.add(event.source);
+            picked.push(event);
+            pickedIds.add(event.id);
+        }
+    }
+
+    for (const event of events) {
+        if (picked.length >= maxDots) break;
+        if (!pickedIds.has(event.id)) {
+            picked.push(event);
+            pickedIds.add(event.id);
+        }
+    }
+
+    return picked;
 }
 
 export function getMonthDisplayName(month: number): string {
