@@ -108,7 +108,7 @@ export async function GET(request: Request) {
                     status: { in: ["approved", "rejected"] },
                     hrAcknowledgedAt: null,
                 },
-                orderBy: { decidedAt: "desc" },
+                orderBy: [{ decidedAt: "desc" }, { updatedAt: "desc" }],
                 take: 5,
                 include: { employee: { select: { name: true } } },
             }),

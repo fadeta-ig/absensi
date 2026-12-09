@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useRef, useCallback, Suspense } from "react";
 import { formatDisplayDate, formatDisplayTime } from "@/lib/utils";
+import { toWIBDateString } from "@/lib/timezone";
 import { stripGelar } from "@/lib/utils/formatters";
 import {
     Clock4,
@@ -378,7 +379,7 @@ function DashboardOvertimeContent() {
             createdAt: formatDisplayDate(r.createdAt),
         }));
 
-        exportToExcel(data, columns, `Data_Lembur_Export_${new Date().toISOString().split("T")[0]}`, "Lembur");
+        exportToExcel(data, columns, `Data_Lembur_Export_${toWIBDateString()}`, "Lembur");
         toast(`${selectedRecords.length} data lembur diekspor ke Excel.`, "success");
     };
 
@@ -513,6 +514,14 @@ function DashboardOvertimeContent() {
     const canHrAckSelected = Boolean(
         selectedReq && selectedReq.assignedManagerId && selectedReq.status !== "pending" && !selectedReq.hrAcknowledgedAt,
     );
+    const isApprovedHoursValid =
+        Number.isFinite(approvedHoursInput) &&
+        approvedHoursInput >= 0.1 &&
+        approvedHoursInput <= OVERTIME_MAX_APPROVE_HOURS;
+    const hrDirectTotalCount = useMemo(
+        () => requests.filter((r) => !r.assignedManagerId).length,
+        [requests],
+    );
 
     return (
         <div className="space-y-6 animate-[fadeIn_0.5s_ease]">
@@ -564,7 +573,7 @@ function DashboardOvertimeContent() {
                     {(
                         [
                             { key: "all", label: "Semua Alur", count: requests.length },
-                            { key: "hr_direct", label: "Perlu Persetujuan HR", count: stats.pendingHr },
+                            { key: "hr_direct", label: "Langsung ke HR", count: hrDirectTotalCount },
                             { key: "manager_flow", label: "Alur Atasan", count: requests.filter((r) => Boolean(r.assignedManagerId)).length },
                             { key: "unacknowledged", label: "Belum Diketahui HR", count: stats.unacknowledged },
                         ] as const
@@ -974,7 +983,7 @@ function DashboardOvertimeContent() {
                                 </button>
                                 <button
                                     type="button"
-                                    disabled={updating === selectedReq.id}
+                                    disabled={updating === selectedReq.id || !isApprovedHoursValid}
                                     onClick={() =>
                                         void handleHrDecision(selectedReq, "approved", {
                                             approvedHours: approvedHoursInput,
@@ -984,7 +993,7 @@ function DashboardOvertimeContent() {
                                     }
                                     className="btn btn-primary flex-1"
                                 >
-                                    <Check className="w-4 h-4" /> Setujui ({approvedHoursInput} jam)
+                                    <Check className="w-4 h-4" /> Setujui ({isApprovedHoursValid ? approvedHoursInput : 0} jam)
                                 </button>
                             </div>
                         ) : canHrAckSelected ? (

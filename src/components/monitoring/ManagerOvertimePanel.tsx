@@ -492,6 +492,11 @@ export function ManagerOvertimePanel({ onPendingCountChange }: ManagerOvertimePa
         );
     }
 
+    const isApprovedHoursValid =
+        Number.isFinite(approvedHoursInput) &&
+        approvedHoursInput >= 0.1 &&
+        approvedHoursInput <= OVERTIME_MAX_APPROVE_HOURS;
+
     const allFilteredSubordinatesSelected =
         filteredSubordinates.length > 0 &&
         filteredSubordinates.every((sub) => chosenEmployeeIds.has(sub.employeeId));
@@ -1038,7 +1043,7 @@ export function ManagerOvertimePanel({ onPendingCountChange }: ManagerOvertimePa
                             </button>
                             <button
                                 type="button"
-                                disabled={decidingId === selectedItem.id}
+                                disabled={decidingId === selectedItem.id || !isApprovedHoursValid}
                                 onClick={() =>
                                     void handleSingleDecision(selectedItem, "approved", {
                                         approvedHours: approvedHoursInput,

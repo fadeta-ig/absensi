@@ -602,6 +602,7 @@ export async function updateOvertimeRequest(
         const decidedAtNow = isDecisionTransition ? new Date() : undefined;
         const decidedByName = authContext?.displayName ?? actor?.name ?? actor?.identifier ?? null;
         const autoHrAck = isDecisionTransition && authContext?.mode === "hr";
+        const isRevertingToPending = nextStatus === "pending" && existing.status !== "pending";
 
         const updatePayload: Prisma.OvertimeRequestUncheckedUpdateManyInput = {
             ...(nextSchedule && {
@@ -628,6 +629,16 @@ export async function updateOvertimeRequest(
                 hrAcknowledgedAt: decidedAtNow,
                 hrAcknowledgedByUserId: actor?.userId ?? authContext?.userId ?? null,
                 hrAcknowledgedByName: decidedByName,
+            }),
+            ...(isRevertingToPending && {
+                approvedHours: null,
+                decidedByEmployeeId: null,
+                decidedByUserId: null,
+                decidedByNameSnapshot: null,
+                decidedAt: null,
+                hrAcknowledgedAt: null,
+                hrAcknowledgedByUserId: null,
+                hrAcknowledgedByName: null,
             }),
         };
 

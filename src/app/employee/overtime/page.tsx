@@ -272,7 +272,8 @@ export default function EmployeeOvertimePage() {
         return r.status === filterStatus;
     });
     const totalPages = Math.ceil(filtered.length / pageSize) || 1;
-    const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const paginated = filtered.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize);
 
     const canCancelSelected = Boolean(
         selectedReq && selectedReq.status === "pending" && selectedReq.source !== "manager_assigned",
@@ -410,7 +411,7 @@ export default function EmployeeOvertimePage() {
                     })}
 
                     <DataTablePagination
-                        currentPage={currentPage}
+                        currentPage={safeCurrentPage}
                         totalPages={totalPages}
                         totalItems={filtered.length}
                         pageSize={pageSize}
