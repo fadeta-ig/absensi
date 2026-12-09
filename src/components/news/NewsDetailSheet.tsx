@@ -149,23 +149,14 @@ function NewsDetailSheetBody({
                 bodyClassName="space-y-4"
                 footer={
                     showArchiveLink ? (
-                        <div className="flex items-center justify-between gap-3">
-                            <Link
-                                href="/employee/news"
-                                onClick={handleClose}
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)] hover:underline"
-                            >
-                                <span>Lihat semua WITS News</span>
-                                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                            </Link>
-                            <button
-                                type="button"
-                                onClick={handleClose}
-                                className="btn btn-secondary btn-sm"
-                            >
-                                Tutup
-                            </button>
-                        </div>
+                        <Link
+                            href="/employee/news"
+                            onClick={handleClose}
+                            className="w-full inline-flex items-center justify-between gap-2 text-xs font-semibold text-[var(--primary)] hover:underline"
+                        >
+                            <span>Lihat semua WITS News</span>
+                            <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        </Link>
                     ) : undefined
                 }
             >
