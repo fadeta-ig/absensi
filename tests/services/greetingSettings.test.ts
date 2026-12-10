@@ -16,8 +16,11 @@ vi.mock("@/lib/prisma", () => ({
             groupBy: vi.fn(),
             create: vi.fn(),
             update: vi.fn(),
+            updateMany: vi.fn(),
             delete: vi.fn(),
+            deleteMany: vi.fn(),
         },
+        $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     },
 }));
 
@@ -32,8 +35,12 @@ import { prisma } from "@/lib/prisma";
 import {
     DEFAULT_GREETING_COPY,
     FALLBACK_GREETING,
+    computeRollingQuoteSchedules,
     formatGreetingDays,
+    formatGreetingQuoteTimeLabel,
     formatGreetingWindow,
+    getGreetingQuoteScheduleState,
+    greetingQuoteMatches,
     greetingRuleMatches,
     parseTimeToMinutes,
     pickDailyGreetingQuote,
@@ -47,6 +54,8 @@ import {
 } from "@/lib/greeting";
 import {
     GREETING_EDITOR_KEY,
+    bulkDeleteEmployeeGreetingQuotes,
+    bulkUpdateEmployeeGreetingQuotes,
     canManageGreeting,
     createGreetingRule,
     deleteEmployeeGreetingQuote,
@@ -393,30 +402,156 @@ describe("editor sapaan", () => {
     });
 });
 
-describe("integrasi quotes karyawan (rotasi & kurasi)", () => {
-    it("menormalkan authorName opsional pada GreetingRule dan menampilkannya saat rule cocok", () => {
+describe("integrasi quotes karyawan (prioritas, penjadwalan, rolling bulk & kurasi)", () => {
+    it("menegakkan prioritas Quotes Karyawan aktif -> Aturan Sapaan -> Fallback Default", () => {
         const normalized = validateGreetingRuleInput(ruleInput({ authorName: "  Daffa Fakhuddin  " }));
         expect(normalized.authorName).toBe("Daffa Fakhuddin");
         expect(validateGreetingRuleInput(ruleInput({ authorName: "   " })).authorName).toBeNull();
 
-        const resolved = resolveGreetingForMoment(
-            [ruleLike({ greeting: "Good Morning", authorName: "Daffa Fakhuddin" })],
-            { wibDate: "2026-11-16", hour: 9, minute: 0 },
-            [
-                {
-                    id: "q-1",
-                    greeting: null,
-                    quote: "Quote karyawan seharusnya kalah dari rule manual.",
-                    authorName: "Sari",
-                    slot: "PAGI",
-                },
-            ]
+        const rules = [ruleLike({ greeting: "Good Morning", authorName: "Daffa Fakhuddin" })];
+        const quotes: GreetingQuoteLike[] = [
+            {
+                id: "q-1",
+                greeting: null,
+                quote: "Very good mood to start the day,",
+                authorName: "Maretha Ririt Nurcahyani",
+                slot: "PAGI",
+                displayStartDate: "2026-12-10",
+                displayEndDate: "2026-12-12",
+            },
+        ];
+
+        // Saat quote aktif pada 10 Des jam 09:00 -> Quote menang di atas Aturan Sapaan
+        const onActiveDate = resolveGreetingForMoment(
+            rules,
+            { wibDate: "2026-12-10", hour: 9, minute: 0 },
+            quotes
         );
-        expect(resolved).toEqual({
+        expect(onActiveDate).toEqual({
+            greeting: DEFAULT_GREETING_COPY.pagi.greeting,
+            subGreeting: "Very good mood to start the day,",
+            authorName: "Maretha Ririt Nurcahyani",
+        });
+
+        // Setelah tanggal selesai lewat (13 Des jam 09:00, Minggu -> rule hari kerja tidak cocok) -> jatuh ke Default
+        const expiredWeekend = resolveGreetingForMoment(
+            rules,
+            { wibDate: "2026-12-13", hour: 9, minute: 0 },
+            quotes
+        );
+        expect(expiredWeekend).toEqual(DEFAULT_GREETING_COPY.pagi);
+
+        // Pada hari kerja setelah quote selesai (14 Des Senin jam 09:00) -> jatuh ke Aturan Sapaan
+        const expiredWeekday = resolveGreetingForMoment(
+            rules,
+            { wibDate: "2026-12-14", hour: 9, minute: 0 },
+            quotes
+        );
+        expect(expiredWeekday).toEqual({
             greeting: "Good Morning",
             subGreeting: "Awali hari dengan semangat.",
             authorName: "Daffa Fakhuddin",
         });
+    });
+
+    it("mendukung jam custom (termasuk lintas hari), batas tanggal, dan spesifisitas quote bertanggal atas Selamanya", () => {
+        const foreverQuote: GreetingQuoteLike = {
+            id: "q-forever",
+            greeting: null,
+            quote: "Quote selamanya",
+            authorName: "Budi",
+            slot: "ALL",
+            startTime: null,
+            endTime: null,
+            displayStartDate: null,
+            displayEndDate: null,
+        };
+        const scheduledCustomQuote: GreetingQuoteLike = {
+            id: "q-custom",
+            greeting: "Semangat Pagi!",
+            quote: "Very good mood to start the day,",
+            authorName: "Maretha",
+            slot: "ALL",
+            startTime: "07:00",
+            endTime: "10:30",
+            displayStartDate: "2026-12-10",
+            displayEndDate: "2026-12-12",
+        };
+        const overnightQuote: GreetingQuoteLike = {
+            id: "q-overnight",
+            greeting: null,
+            quote: "Semangat shift malam!",
+            authorName: "Rudi",
+            slot: "ALL",
+            startTime: "22:00",
+            endTime: "02:00",
+            displayStartDate: "2026-12-10",
+            displayEndDate: "2026-12-10",
+        };
+
+        // 10 Des 08:00: q-custom (Tier 3) mengalahkan q-forever (Tier 0)
+        expect(
+            pickDailyGreetingQuote([foreverQuote, scheduledCustomQuote], {
+                wibDate: "2026-12-10",
+                hour: 8,
+                minute: 0,
+            })?.id
+        ).toBe("q-custom");
+
+        // 10 Des 11:00 (di luar 07:00-10:30): q-custom tidak cocok -> q-forever tampil
+        expect(
+            pickDailyGreetingQuote([foreverQuote, scheduledCustomQuote], {
+                wibDate: "2026-12-10",
+                hour: 11,
+                minute: 0,
+            })?.id
+        ).toBe("q-forever");
+
+        // Lintas hari 22:00-02:00 untuk tanggal 10 Des:
+        expect(greetingQuoteMatches(overnightQuote, { wibDate: "2026-12-10", hour: 22, minute: 30 })).toBe(true);
+        expect(greetingQuoteMatches(overnightQuote, { wibDate: "2026-12-11", hour: 1, minute: 30 })).toBe(true);
+        expect(greetingQuoteMatches(overnightQuote, { wibDate: "2026-12-11", hour: 2, minute: 0 })).toBe(false);
+        expect(greetingQuoteMatches(overnightQuote, { wibDate: "2026-12-11", hour: 22, minute: 30 })).toBe(false);
+
+        // Status jadwal live
+        expect(
+            getGreetingQuoteScheduleState(
+                { status: "APPROVED", displayStartDate: "2026-12-15", displayEndDate: "2026-12-17" },
+                "2026-12-10"
+            )
+        ).toBe("SCHEDULED");
+        expect(
+            getGreetingQuoteScheduleState(
+                { status: "APPROVED", displayStartDate: "2026-12-10", displayEndDate: "2026-12-12" },
+                "2026-12-10"
+            )
+        ).toBe("ACTIVE");
+        expect(
+            getGreetingQuoteScheduleState(
+                { status: "APPROVED", displayStartDate: "2026-12-01", displayEndDate: "2026-12-09" },
+                "2026-12-10"
+            )
+        ).toBe("EXPIRED");
+        expect(formatGreetingQuoteTimeLabel(scheduledCustomQuote)).toBe("07:00–10:30 WIB");
+    });
+
+    it("menghitung jadwal estafet (computeRollingQuoteSchedules) dengan opsi lewati Minggu dan Akhir Pekan", () => {
+        // 2026-12-11 adalah Jumat, 12 = Sabtu, 13 = Minggu, 14 = Senin
+        expect(
+            computeRollingQuoteSchedules(["q1", "q2", "q3"], "2026-12-11", 1, "SUNDAY")
+        ).toEqual([
+            { id: "q1", displayStartDate: "2026-12-11", displayEndDate: "2026-12-11" },
+            { id: "q2", displayStartDate: "2026-12-12", displayEndDate: "2026-12-12" },
+            { id: "q3", displayStartDate: "2026-12-14", displayEndDate: "2026-12-14" },
+        ]);
+
+        // 2 hari kerja per quote, lewati Sabtu & Minggu: Jum+Sen, lalu Sel+Rab
+        expect(
+            computeRollingQuoteSchedules(["q1", "q2"], "2026-12-11", 2, "WEEKEND")
+        ).toEqual([
+            { id: "q1", displayStartDate: "2026-12-11", displayEndDate: "2026-12-14" },
+            { id: "q2", displayStartDate: "2026-12-15", displayEndDate: "2026-12-16" },
+        ]);
     });
 
     it("merotasi quotes karyawan disetujui secara deterministik per hari & slot WIB bila tidak ada GreetingRule yang cocok", () => {
@@ -528,38 +663,181 @@ describe("integrasi quotes karyawan (rotasi & kurasi)", () => {
         expect(mockedGreetingQuote.findMany).toHaveBeenCalledTimes(2);
     });
 
-    it("menyajikan list kurasi beserta identitas pengirim dan menerjemahkan P2025 saat hapus/ubah", async () => {
-        mockedGreetingQuote.count.mockResolvedValueOnce(1);
+    it("menyajikan list kurasi lengkap dengan counts jadwal live, preview 7 hari, dan menerjemahkan P2025", async () => {
+        mockedGreetingQuote.count
+            .mockResolvedValueOnce(1) // total
+            .mockResolvedValueOnce(1) // ACTIVE
+            .mockResolvedValueOnce(0) // SCHEDULED
+            .mockResolvedValueOnce(0); // EXPIRED
         mockedGreetingQuote.groupBy.mockResolvedValueOnce([
             { status: "PENDING", _count: { _all: 1 } },
+            { status: "APPROVED", _count: { _all: 1 } },
         ] as never);
-        mockedGreetingQuote.findMany.mockResolvedValueOnce([
-            {
-                id: "q-1",
-                employeeId: "ID-10",
-                shiftDate: new Date("2026-11-25T00:00:00.000Z"),
-                greeting: null,
-                quote: "Tetap semangat!",
-                authorName: "Daffa Fakhuddin",
-                slot: "ALL",
-                status: "PENDING",
-                reviewedAt: null,
-                createdAt: new Date("2026-11-25T01:00:00.000Z"),
-                employee: { name: "Daffa Fakhuddin", departmentRel: { name: "IT" } },
-            },
-        ] as never);
+        mockedGreetingQuote.findMany
+            .mockResolvedValueOnce([
+                {
+                    id: "q-1",
+                    employeeId: "ID-26060097",
+                    shiftDate: new Date("2026-12-07T00:00:00.000Z"),
+                    greeting: null,
+                    quote: "Very good mood to start the day,",
+                    authorName: "Maretha Ririt Nurcahyani",
+                    slot: "ALL",
+                    startTime: "07:00",
+                    endTime: "11:00",
+                    displayStartDate: "2026-12-10",
+                    displayEndDate: "2026-12-12",
+                    status: "PENDING",
+                    reviewedAt: null,
+                    createdAt: new Date("2026-12-07T01:00:00.000Z"),
+                    employee: { name: "Maretha Ririt Nurcahyani", departmentRel: { name: "Produksi" } },
+                },
+            ] as never)
+            .mockResolvedValueOnce([
+                {
+                    id: "q-approved",
+                    employeeId: "ID-24010014",
+                    shiftDate: new Date("2026-12-07T00:00:00.000Z"),
+                    greeting: null,
+                    quote: "Happy Sunday!",
+                    authorName: "Wicaksono",
+                    slot: "ALL",
+                    startTime: null,
+                    endTime: null,
+                    displayStartDate: "2026-12-10",
+                    displayEndDate: "2026-12-10",
+                    status: "APPROVED",
+                    reviewedAt: new Date("2026-12-08T01:00:00.000Z"),
+                    createdAt: new Date("2026-12-07T00:52:00.000Z"),
+                    employee: { name: "Wicaksono", departmentRel: { name: "QA" } },
+                },
+                {
+                    id: "q-forever-backup",
+                    employeeId: "ID-25010038",
+                    shiftDate: new Date("2026-12-06T00:00:00.000Z"),
+                    greeting: null,
+                    quote: "Quote cadangan selamanya",
+                    authorName: "Ibnu",
+                    slot: "ALL",
+                    startTime: null,
+                    endTime: null,
+                    displayStartDate: null,
+                    displayEndDate: null,
+                    status: "APPROVED",
+                    reviewedAt: new Date("2026-12-06T01:00:00.000Z"),
+                    createdAt: new Date("2026-12-06T00:52:00.000Z"),
+                    employee: { name: "Ibnu", departmentRel: { name: "IT" } },
+                },
+            ] as never);
+        mockedGreetingRule.findMany.mockResolvedValueOnce([] as never);
 
-        const res = await listEmployeeGreetingQuotes({ status: "PENDING" });
-        expect(res.counts).toEqual({ ALL: 1, PENDING: 1, APPROVED: 0, REJECTED: 0 });
-        expect(res.items[0]).toMatchObject({
-            employeeId: "ID-10",
-            submitterName: "Daffa Fakhuddin",
-            departmentName: "IT",
-            shiftDate: "2026-11-25",
+        const res = await listEmployeeGreetingQuotes({
             status: "PENDING",
+            includePreview: true,
+            todayWib: "2026-12-10",
+        });
+        expect(res.counts).toEqual({
+            ALL: 2,
+            PENDING: 1,
+            APPROVED: 1,
+            REJECTED: 0,
+            ACTIVE: 1,
+            SCHEDULED: 0,
+            EXPIRED: 0,
+        });
+        expect(res.todayWib).toBe("2026-12-10");
+        expect(res.upcomingPreview).toHaveLength(7);
+        // Hari 1 (10 Des): q-approved (bertanggal khusus 24 jam) menyembunyikan q-forever-backup dari peta
+        expect(res.upcomingPreview?.[0].quotes.map((q) => q.id)).toEqual(["q-approved"]);
+        // Hari 2 (11 Des): q-approved sudah selesai -> q-forever-backup tampil di peta
+        expect(res.upcomingPreview?.[1].quotes.map((q) => q.id)).toEqual(["q-forever-backup"]);
+        expect(res.items[0]).toMatchObject({
+            employeeId: "ID-26060097",
+            submitterName: "Maretha Ririt Nurcahyani",
+            departmentName: "Produksi",
+            startTime: "07:00",
+            endTime: "11:00",
+            displayStartDate: "2026-12-10",
+            displayEndDate: "2026-12-12",
+            scheduleState: "PENDING",
         });
 
         mockedGreetingQuote.delete.mockRejectedValueOnce({ code: "P2025" });
         await expect(deleteEmployeeGreetingQuote("missing")).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it("menjalankan bulkUpdateEmployeeGreetingQuotes untuk mode rolling, uniform, status_only, dan bulk delete", async () => {
+        mockedGreetingQuote.findMany.mockResolvedValueOnce([{ id: "q-1" }, { id: "q-2" }] as never);
+        mockedGreetingQuote.update.mockResolvedValue({} as never);
+
+        const rollingRes = await bulkUpdateEmployeeGreetingQuotes(
+            {
+                mode: "rolling",
+                ids: ["q-1", "q-2"],
+                startDate: "2026-12-10",
+                daysPerQuote: 2,
+                skipDaysMode: "NONE",
+                slot: "ALL",
+                startTime: "07:00",
+                endTime: "11:00",
+            },
+            "wig002-id"
+        );
+        expect(rollingRes).toEqual({
+            mode: "rolling",
+            updatedCount: 2,
+            plans: [
+                { id: "q-1", displayStartDate: "2026-12-10", displayEndDate: "2026-12-11" },
+                { id: "q-2", displayStartDate: "2026-12-12", displayEndDate: "2026-12-13" },
+            ],
+        });
+        expect(mockedGreetingQuote.update).toHaveBeenCalledTimes(2);
+
+        // Mode uniform
+        mockedGreetingQuote.findMany.mockResolvedValueOnce([{ id: "q-1" }] as never);
+        mockedGreetingQuote.updateMany.mockResolvedValueOnce({ count: 1 } as never);
+        const uniformRes = await bulkUpdateEmployeeGreetingQuotes(
+            {
+                mode: "uniform",
+                ids: ["q-1"],
+                status: "APPROVED",
+                slot: "PAGI",
+                displayStartDate: "2026-12-10",
+                displayEndDate: "2026-12-15",
+            },
+            "wig002-id"
+        );
+        expect(uniformRes).toEqual({ mode: "uniform", updatedCount: 1 });
+
+        // Missing ID -> 404
+        mockedGreetingQuote.findMany.mockResolvedValueOnce([{ id: "q-1" }] as never);
+        await expect(
+            bulkUpdateEmployeeGreetingQuotes(
+                { mode: "status_only", ids: ["q-1", "q-missing"], status: "REJECTED" },
+                "wig002-id"
+            )
+        ).rejects.toMatchObject({ statusCode: 404 });
+
+        // Invalid date pair -> 400
+        mockedGreetingQuote.findMany.mockResolvedValueOnce([{ id: "q-1" }] as never);
+        await expect(
+            bulkUpdateEmployeeGreetingQuotes(
+                {
+                    mode: "uniform",
+                    ids: ["q-1"],
+                    status: "APPROVED",
+                    slot: "ALL",
+                    displayStartDate: "2026-12-20",
+                    displayEndDate: "2026-12-10",
+                },
+                "wig002-id"
+            )
+        ).rejects.toMatchObject({ statusCode: 400 });
+
+        // Bulk delete
+        mockedGreetingQuote.deleteMany.mockResolvedValueOnce({ count: 2 } as never);
+        await expect(bulkDeleteEmployeeGreetingQuotes(["q-1", "q-2"])).resolves.toEqual({
+            deletedCount: 2,
+        });
     });
 });

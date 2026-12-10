@@ -603,10 +603,11 @@ export default function GreetingSettingsPanel({
             ) : (
                 <div className="space-y-5">
                     <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_45%,transparent)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                        Buat aturan sapaan khusus sesuai jam, hari, atau tanggal tertentu. Aturan dengan
-                        prioritas tertinggi yang cocok selalu tampil lebih dulu. Bila tidak ada aturan khusus
-                        yang cocok, beranda mengambil quotes karyawan yang disetujui untuk slot jam WIB aktif
-                        (berotasi tiap hari), lalu sapaan bawaan. Perubahan berlaku maksimal 60 detik.
+                        Aturan sapaan tampil sesuai jam, hari, atau tanggal tertentu ketika tidak ada{" "}
+                        <strong className="text-[var(--text-primary)]">Quotes Karyawan</strong> yang
+                        sedang aktif tayang pada waktu tersebut (prioritas: Quotes Karyawan aktif →
+                        Aturan Sapaan → Sapaan Bawaan). Di antara aturan yang cocok, prioritas terbesar
+                        menang. Perubahan berlaku maksimal 60 detik.
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -623,7 +624,7 @@ export default function GreetingSettingsPanel({
                         <EmptyState
                             icon={MessageSquareText}
                             title="Belum ada aturan sapaan"
-                            description="Beranda memakai quotes karyawan yang disetujui (bila ada) atau sapaan bawaan. Tambahkan aturan untuk jadwal khusus."
+                            description="Beranda memakai Quotes Karyawan yang aktif tayang (bila ada), lalu sapaan bawaan. Tambahkan aturan sebagai sapaan cadangan kantor saat tidak ada quotes karyawan."
                             action={
                                 <button
                                     type="button"

@@ -3,24 +3,43 @@ import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/permissions";
 import type { SessionPayload } from "@/lib/auth";
 import { AppSettingsError } from "@/lib/services/appSettingsService";
-import { isValidCalendarDate, toUTCDateKey } from "@/lib/timezone";
+import { isValidCalendarDate, toUTCDateKey, toWIBDateString } from "@/lib/timezone";
 import { stripGelar } from "@/lib/utils/formatters";
 import {
     MAX_GREETING_AUTHOR_LENGTH,
+    MAX_GREETING_BULK_IDS,
     MAX_GREETING_LENGTH,
     MAX_GREETING_NAME_LENGTH,
     MAX_GREETING_PRIORITY,
     MAX_GREETING_QUOTE_LENGTH,
+    MAX_ROLLING_DAYS_PER_QUOTE,
     MAX_SUB_GREETING_LENGTH,
+    computeRollingQuoteSchedules,
+    doDateRangesOverlap,
+    doQuoteTimeWindowsOverlap,
+    getGreetingQuoteScheduleState,
+    getGreetingQuoteSpecificity,
+    greetingRuleMatchesDate,
+    hasBoundedQuoteDates,
+    hasCustomQuoteTimeWindow,
+    isValidWibDateString,
     parseTimeToMinutes,
+    shiftDateString,
+    wibDayOfWeek,
     type EmployeeGreetingQuoteView,
+    type GreetingQuoteBulkUpdateInput,
     type GreetingQuoteLike,
+    type GreetingQuoteScheduleState,
     type GreetingQuoteSlotValue,
     type GreetingQuoteStatusValue,
     type GreetingQuoteUpdateInput,
     type GreetingRuleInput,
     type GreetingRuleLike,
     type GreetingRuleView,
+    type GreetingUpcomingDayPreview,
+    type GreetingUpcomingQuoteItem,
+    type RollingSchedulePlanItem,
+    type RollingSkipDaysMode,
 } from "@/lib/greeting";
 
 /** Cache baca 60 detik, pola yang sama dengan pengaturan cleaning/meeting. */
@@ -30,6 +49,12 @@ export const GREETING_EDITOR_KEY = "greeting.editorEmployeeId" as const;
 
 const VALID_QUOTE_SLOTS = new Set<GreetingQuoteSlotValue>(["ALL", "PAGI", "SIANG", "SORE", "MALAM"]);
 const VALID_QUOTE_STATUSES = new Set<GreetingQuoteStatusValue>(["PENDING", "APPROVED", "REJECTED"]);
+const VALID_SCHEDULE_FILTERS = new Set<"ACTIVE" | "SCHEDULED" | "EXPIRED">([
+    "ACTIVE",
+    "SCHEDULED",
+    "EXPIRED",
+]);
+const VALID_SKIP_MODES = new Set<RollingSkipDaysMode>(["NONE", "SUNDAY", "WEEKEND"]);
 
 export interface GreetingEditorInfo {
     employeeId: string;
@@ -44,21 +69,42 @@ export interface GreetingEditorCandidate {
 
 export interface ListEmployeeGreetingQuotesParams {
     status?: string | null;
+    schedule?: string | null;
     slot?: string | null;
     search?: string | null;
     page?: number;
     limit?: number;
+    includePreview?: boolean;
+    todayWib?: string;
+}
+
+export interface GreetingQuoteListCounts {
+    ALL: number;
+    PENDING: number;
+    APPROVED: number;
+    REJECTED: number;
+    ACTIVE: number;
+    SCHEDULED: number;
+    EXPIRED: number;
 }
 
 export interface ListEmployeeGreetingQuotesResult {
     items: EmployeeGreetingQuoteView[];
-    counts: Record<"ALL" | GreetingQuoteStatusValue, number>;
+    counts: GreetingQuoteListCounts;
+    todayWib: string;
+    upcomingPreview?: GreetingUpcomingDayPreview[];
     pagination: {
         page: number;
         limit: number;
         total: number;
         totalPages: number;
     };
+}
+
+export interface BulkUpdateEmployeeGreetingQuotesResult {
+    mode: GreetingQuoteBulkUpdateInput["mode"];
+    updatedCount: number;
+    plans?: RollingSchedulePlanItem[];
 }
 
 interface GreetingRuleRow {
@@ -76,9 +122,53 @@ interface GreetingRuleRow {
     isActive: boolean;
 }
 
+interface GreetingQuoteRowWithEmployee {
+    id: string;
+    employeeId: string;
+    shiftDate: Date;
+    greeting: string | null;
+    quote: string;
+    authorName: string | null;
+    slot: string;
+    startTime?: string | null;
+    endTime?: string | null;
+    displayStartDate?: string | null;
+    displayEndDate?: string | null;
+    status: string;
+    reviewedAt: Date | null;
+    createdAt: Date;
+    employee?: {
+        name: string;
+        departmentRel?: { name: string } | null;
+    } | null;
+}
+
+const QUOTE_WITH_EMPLOYEE_SELECT = {
+    id: true,
+    employeeId: true,
+    shiftDate: true,
+    greeting: true,
+    quote: true,
+    authorName: true,
+    slot: true,
+    startTime: true,
+    endTime: true,
+    displayStartDate: true,
+    displayEndDate: true,
+    status: true,
+    reviewedAt: true,
+    createdAt: true,
+    employee: {
+        select: {
+            name: true,
+            departmentRel: { select: { name: true } },
+        },
+    },
+} as const;
+
 let greetingRulesCache: { value: GreetingRuleView[]; expiresAt: number } | null = null;
 let greetingEditorCache: { value: string | null; expiresAt: number } | null = null;
-let approvedQuotesCache: { value: GreetingQuoteLike[]; expiresAt: number } | null = null;
+let approvedQuotesCache: { dateKey: string; value: GreetingQuoteLike[]; expiresAt: number } | null = null;
 
 export function invalidateGreetingRulesCache(): void {
     greetingRulesCache = null;
@@ -154,6 +244,41 @@ function formatUtcDateKey(date: Date): string {
     return `${year}-${month}-${day}`;
 }
 
+function toQuoteView(
+    row: GreetingQuoteRowWithEmployee,
+    todayWib: string,
+    overlapCount?: number
+): EmployeeGreetingQuoteView {
+    const status = row.status as GreetingQuoteStatusValue;
+    const displayStartDate = row.displayStartDate ?? null;
+    const displayEndDate = row.displayEndDate ?? null;
+    const scheduleState: GreetingQuoteScheduleState = getGreetingQuoteScheduleState(
+        { status, displayStartDate, displayEndDate },
+        todayWib
+    );
+
+    return {
+        id: row.id,
+        employeeId: row.employeeId,
+        submitterName: row.employee?.name ?? row.employeeId,
+        departmentName: row.employee?.departmentRel?.name ?? "-",
+        shiftDate: formatUtcDateKey(row.shiftDate),
+        greeting: row.greeting ?? null,
+        quote: row.quote,
+        authorName: row.authorName ?? null,
+        slot: row.slot as GreetingQuoteSlotValue,
+        startTime: row.startTime ?? null,
+        endTime: row.endTime ?? null,
+        displayStartDate,
+        displayEndDate,
+        status,
+        scheduleState,
+        ...(overlapCount !== undefined ? { overlapCount } : {}),
+        reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+        createdAt: row.createdAt.toISOString(),
+    };
+}
+
 /** Semua aturan (termasuk nonaktif) untuk GUI pengelola. */
 export async function listGreetingRules(): Promise<GreetingRuleView[]> {
     const cached = greetingRulesCache;
@@ -193,19 +318,31 @@ export async function listActiveGreetingRules(): Promise<GreetingRuleLike[]> {
 }
 
 /**
- * Quotes karyawan yang telah disetujui (`APPROVED`) untuk rotasi beranda.
- * Hanya mengirim field tampilan (tanpa employeeId/NIP/data pribadi selain
- * `authorName` yang memang disetujui untuk tampil).
+ * Quotes karyawan yang telah disetujui (`APPROVED`) dan belum kedaluwarsa untuk
+ * beranda karyawan. Hanya mengirim field tampilan (tanpa employeeId/NIP/data
+ * pribadi selain `authorName` yang disetujui tampil). Menyertakan tanggal
+ * kemarin (`todayWib - 1`) agar jendela lintas hari / slot Malam tetap akurat.
  */
-export async function listActiveGreetingQuotes(): Promise<GreetingQuoteLike[]> {
+export async function listActiveGreetingQuotes(
+    todayWib: string = toWIBDateString()
+): Promise<GreetingQuoteLike[]> {
     const cached = approvedQuotesCache;
-    if (cached && Date.now() <= cached.expiresAt) {
+    if (cached && cached.dateKey === todayWib && Date.now() <= cached.expiresAt) {
         return cached.value.map((item) => ({ ...item }));
     }
 
+    const minEndDate = shiftDateString(todayWib, -1);
+    const maxStartDate = shiftDateString(todayWib, 1);
+
     try {
         const rows = await prisma.employeeGreetingQuote.findMany({
-            where: { status: "APPROVED" },
+            where: {
+                status: "APPROVED",
+                AND: [
+                    { OR: [{ displayStartDate: null }, { displayStartDate: { lte: maxStartDate } }] },
+                    { OR: [{ displayEndDate: null }, { displayEndDate: { gte: minEndDate } }] },
+                ],
+            },
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
             select: {
                 id: true,
@@ -213,6 +350,10 @@ export async function listActiveGreetingQuotes(): Promise<GreetingQuoteLike[]> {
                 quote: true,
                 authorName: true,
                 slot: true,
+                startTime: true,
+                endTime: true,
+                displayStartDate: true,
+                displayEndDate: true,
             },
         });
         const value: GreetingQuoteLike[] = rows.map((row) => ({
@@ -221,8 +362,16 @@ export async function listActiveGreetingQuotes(): Promise<GreetingQuoteLike[]> {
             quote: row.quote,
             authorName: row.authorName ?? null,
             slot: row.slot as GreetingQuoteSlotValue,
+            startTime: row.startTime ?? null,
+            endTime: row.endTime ?? null,
+            displayStartDate: row.displayStartDate ?? null,
+            displayEndDate: row.displayEndDate ?? null,
         }));
-        approvedQuotesCache = { value, expiresAt: Date.now() + CACHE_TTL_MS };
+        approvedQuotesCache = {
+            dateKey: todayWib,
+            value,
+            expiresAt: Date.now() + CACHE_TTL_MS,
+        };
         return value.map((item) => ({ ...item }));
     } catch {
         return [];
@@ -249,15 +398,44 @@ function normalizeOptionalText(raw: unknown, maxLength: number, label: string): 
     return value;
 }
 
-function isValidDateString(value: string): boolean {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-    const [year, month, day] = value.split("-").map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    return (
-        date.getUTCFullYear() === year &&
-        date.getUTCMonth() === month - 1 &&
-        date.getUTCDate() === day
-    );
+function normalizeOptionalTimePair(
+    rawStart: string | null | undefined,
+    rawEnd: string | null | undefined
+): { startTime: string | null; endTime: string | null } {
+    const start = typeof rawStart === "string" ? rawStart.trim() : "";
+    const end = typeof rawEnd === "string" ? rawEnd.trim() : "";
+    if (!start && !end) return { startTime: null, endTime: null };
+    if (!start || !end) {
+        throw new AppSettingsError("Jam mulai dan jam selesai harus diisi berpasangan.", 400);
+    }
+    if (parseTimeToMinutes(start) === null || parseTimeToMinutes(end) === null) {
+        throw new AppSettingsError("Format jam harus HH:MM (00:00–23:59).", 400);
+    }
+    if (start === end) {
+        throw new AppSettingsError("Jam mulai dan jam selesai tidak boleh sama.", 400);
+    }
+    return { startTime: start, endTime: end };
+}
+
+function normalizeOptionalDatePair(
+    rawStart: string | null | undefined,
+    rawEnd: string | null | undefined
+): { displayStartDate: string | null; displayEndDate: string | null } {
+    const start = typeof rawStart === "string" ? rawStart.trim() : "";
+    const end = typeof rawEnd === "string" ? rawEnd.trim() : "";
+    if (start && !isValidWibDateString(start)) {
+        throw new AppSettingsError("Tanggal mulai tayang harus berformat YYYY-MM-DD yang valid.", 400);
+    }
+    if (end && !isValidWibDateString(end)) {
+        throw new AppSettingsError("Tanggal selesai tayang harus berformat YYYY-MM-DD yang valid.", 400);
+    }
+    if (start && end && start > end) {
+        throw new AppSettingsError("Tanggal selesai tayang harus sama atau setelah tanggal mulai.", 400);
+    }
+    return {
+        displayStartDate: start || null,
+        displayEndDate: end || null,
+    };
 }
 
 /** Validasi penuh satu aturan; melempar AppSettingsError 400 bila tidak valid. */
@@ -290,7 +468,7 @@ export function validateGreetingRuleInput(input: GreetingRuleInput): GreetingRul
             throw new AppSettingsError("Pilih minimal satu hari untuk sapaan mingguan.", 400);
         }
     } else {
-        if (!input.specificDate || !isValidDateString(input.specificDate)) {
+        if (!input.specificDate || !isValidWibDateString(input.specificDate)) {
             throw new AppSettingsError("Tanggal khusus wajib diisi dengan format YYYY-MM-DD.", 400);
         }
         specificDate = input.specificDate;
@@ -387,7 +565,7 @@ export async function deleteGreetingRule(id: string): Promise<void> {
     }
 }
 
-// ─── Quotes Kiriman Karyawan (Kurasi) ───────────────────────────
+// ─── Quotes Kiriman Karyawan (Kurasi & Penjadwalan) ─────────────
 
 /**
  * Menyimpan quotes opsional kiriman karyawan dari langkah Stressmeter.
@@ -439,6 +617,137 @@ export async function submitEmployeeGreetingQuoteFromCheckin(
     }
 }
 
+function buildScheduleWhere(
+    schedule: "ACTIVE" | "SCHEDULED" | "EXPIRED",
+    todayWib: string
+): Prisma.EmployeeGreetingQuoteWhereInput {
+    if (schedule === "SCHEDULED") {
+        return {
+            status: "APPROVED",
+            displayStartDate: { gt: todayWib },
+        };
+    }
+    if (schedule === "EXPIRED") {
+        return {
+            status: "APPROVED",
+            displayEndDate: { lt: todayWib },
+        };
+    }
+    return {
+        status: "APPROVED",
+        AND: [
+            { OR: [{ displayStartDate: null }, { displayStartDate: { lte: todayWib } }] },
+            { OR: [{ displayEndDate: null }, { displayEndDate: { gte: todayWib } }] },
+        ],
+    };
+}
+
+/**
+ * Membangun peta jadwal tayang 7 hari ke depan (hari ini s.d. H+6) dari
+ * seluruh quotes `APPROVED` yang aktif/terjadwal dan aturan sapaan aktif.
+ */
+async function buildUpcomingPreviewAndApprovedPool(
+    todayWib: string
+): Promise<{
+    upcomingPreview: GreetingUpcomingDayPreview[];
+    activePool: EmployeeGreetingQuoteView[];
+}> {
+    const previewDays = Array.from({ length: 7 }, (_, i) => shiftDateString(todayWib, i));
+
+    const [approvedRows, activeRules] = await Promise.all([
+        prisma.employeeGreetingQuote.findMany({
+            where: {
+                status: "APPROVED",
+                OR: [{ displayEndDate: null }, { displayEndDate: { gte: todayWib } }],
+            },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            select: QUOTE_WITH_EMPLOYEE_SELECT,
+        }),
+        listActiveGreetingRules(),
+    ]);
+
+    const activePool = approvedRows.map((row) => toQuoteView(row, todayWib));
+
+    const upcomingPreview: GreetingUpcomingDayPreview[] = previewDays.map((date) => {
+        const dayCandidates = activePool.filter((q) => {
+            if (q.displayStartDate && date < q.displayStartDate) return false;
+            if (q.displayEndDate && date > q.displayEndDate) return false;
+            return true;
+        });
+
+        // Jika pada hari ini ada quote bertanggal khusus yang mencakup 24 jam (slot ALL tanpa jam custom),
+        // quote "Selamanya" (Tier 0/1) tidak akan pernah menang di menit mana pun pada hari itu.
+        const hasBoundedAllDay = dayCandidates.some(
+            (q) => hasBoundedQuoteDates(q) && !hasCustomQuoteTimeWindow(q) && q.slot === "ALL"
+        );
+        const visibleForDay = hasBoundedAllDay
+            ? dayCandidates.filter((q) => hasBoundedQuoteDates(q))
+            : dayCandidates;
+
+        const eligible: GreetingUpcomingQuoteItem[] = visibleForDay
+            .map((q) => ({
+                id: q.id,
+                employeeId: q.employeeId,
+                submitterName: q.submitterName,
+                departmentName: q.departmentName,
+                shiftDate: q.shiftDate,
+                greeting: q.greeting,
+                quote: q.quote,
+                authorName: q.authorName,
+                slot: q.slot,
+                startTime: q.startTime,
+                endTime: q.endTime,
+                displayStartDate: q.displayStartDate,
+                displayEndDate: q.displayEndDate,
+                status: q.status,
+                scheduleState: q.scheduleState,
+                reviewedAt: q.reviewedAt,
+                createdAt: q.createdAt,
+                isBoundedDate: hasBoundedQuoteDates(q),
+            }))
+            .sort((a, b) => getGreetingQuoteSpecificity(b) - getGreetingQuoteSpecificity(a));
+
+        return {
+            date,
+            dayOfWeek: wibDayOfWeek(date),
+            quotes: eligible,
+            hasActiveRule: activeRules.some((rule) => greetingRuleMatchesDate(rule, date)),
+        };
+    });
+
+    return { upcomingPreview, activePool };
+}
+
+/**
+ * Hitung berapa quote aktif/terjadwal lain pada tingkat prioritas (spesifisitas)
+ * yang sama yang tanggal & jam tayangnya bertumpuk dengan `item`.
+ */
+function countSameTierOverlaps(
+    item: EmployeeGreetingQuoteView,
+    activePool: readonly EmployeeGreetingQuoteView[]
+): number {
+    if (item.status !== "APPROVED" || item.scheduleState === "EXPIRED") return 0;
+    const itemTier = getGreetingQuoteSpecificity(item);
+    let count = 0;
+    for (const other of activePool) {
+        if (other.id === item.id) continue;
+        if (other.status !== "APPROVED" || other.scheduleState === "EXPIRED") continue;
+        if (getGreetingQuoteSpecificity(other) !== itemTier) continue;
+        if (
+            doDateRangesOverlap(
+                item.displayStartDate,
+                item.displayEndDate,
+                other.displayStartDate,
+                other.displayEndDate
+            ) &&
+            doQuoteTimeWindowsOverlap(item, other)
+        ) {
+            count++;
+        }
+    }
+    return count;
+}
+
 /**
  * Daftar quotes karyawan untuk sub-menu kurasi WIG001, WIG002, dan editor.
  * Sengaja TIDAK pernah menarik data rating Stressmeter agar privasi HR terjaga.
@@ -448,20 +757,38 @@ export async function listEmployeeGreetingQuotes(
 ): Promise<ListEmployeeGreetingQuotesResult> {
     const page = Math.max(1, Math.floor(params.page ?? 1));
     const limit = Math.min(50, Math.max(5, Math.floor(params.limit ?? 15)));
+    const todayWib =
+        params.todayWib && isValidWibDateString(params.todayWib)
+            ? params.todayWib
+            : toWIBDateString();
 
+    const scheduleFilter =
+        params.schedule &&
+        VALID_SCHEDULE_FILTERS.has(params.schedule as "ACTIVE" | "SCHEDULED" | "EXPIRED")
+            ? (params.schedule as "ACTIVE" | "SCHEDULED" | "EXPIRED")
+            : null;
     const statusFilter =
-        params.status && VALID_QUOTE_STATUSES.has(params.status as GreetingQuoteStatusValue)
+        !scheduleFilter &&
+        params.status &&
+        VALID_QUOTE_STATUSES.has(params.status as GreetingQuoteStatusValue)
             ? (params.status as GreetingQuoteStatusValue)
             : null;
+    const isCustomSlotFilter = params.slot === "CUSTOM";
     const slotFilter =
-        params.slot && VALID_QUOTE_SLOTS.has(params.slot as GreetingQuoteSlotValue)
+        !isCustomSlotFilter &&
+        params.slot &&
+        VALID_QUOTE_SLOTS.has(params.slot as GreetingQuoteSlotValue)
             ? (params.slot as GreetingQuoteSlotValue)
             : null;
     const search = params.search?.trim() ?? "";
 
     const baseWhere: Prisma.EmployeeGreetingQuoteWhereInput = {};
-    if (slotFilter) {
+    if (isCustomSlotFilter) {
+        baseWhere.startTime = { not: null };
+        baseWhere.endTime = { not: null };
+    } else if (slotFilter) {
         baseWhere.slot = slotFilter;
+        baseWhere.startTime = null;
     }
     if (search) {
         baseWhere.OR = [
@@ -474,25 +801,36 @@ export async function listEmployeeGreetingQuotes(
         ];
     }
 
-    const listWhere: Prisma.EmployeeGreetingQuoteWhereInput = {
-        ...baseWhere,
-        ...(statusFilter ? { status: statusFilter } : {}),
-    };
+    const listWhere: Prisma.EmployeeGreetingQuoteWhereInput = scheduleFilter
+        ? { AND: [baseWhere, buildScheduleWhere(scheduleFilter, todayWib)] }
+        : { ...baseWhere, ...(statusFilter ? { status: statusFilter } : {}) };
 
-    const [total, grouped] = await Promise.all([
+    const [total, grouped, activeCount, scheduledCount, expiredCount] = await Promise.all([
         prisma.employeeGreetingQuote.count({ where: listWhere }),
         prisma.employeeGreetingQuote.groupBy({
             by: ["status"],
             where: baseWhere,
             _count: { _all: true },
         }),
+        prisma.employeeGreetingQuote.count({
+            where: { AND: [baseWhere, buildScheduleWhere("ACTIVE", todayWib)] },
+        }),
+        prisma.employeeGreetingQuote.count({
+            where: { AND: [baseWhere, buildScheduleWhere("SCHEDULED", todayWib)] },
+        }),
+        prisma.employeeGreetingQuote.count({
+            where: { AND: [baseWhere, buildScheduleWhere("EXPIRED", todayWib)] },
+        }),
     ]);
 
-    const counts: Record<"ALL" | GreetingQuoteStatusValue, number> = {
+    const counts: GreetingQuoteListCounts = {
         ALL: 0,
         PENDING: 0,
         APPROVED: 0,
         REJECTED: 0,
+        ACTIVE: activeCount ?? 0,
+        SCHEDULED: scheduledCount ?? 0,
+        EXPIRED: expiredCount ?? 0,
     };
     for (const g of grouped) {
         const key = g.status as GreetingQuoteStatusValue;
@@ -503,52 +841,33 @@ export async function listEmployeeGreetingQuotes(
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const safePage = Math.min(page, totalPages);
 
-    const rows =
+    const [rows, previewBundle] = await Promise.all([
         total === 0
-            ? []
-            : await prisma.employeeGreetingQuote.findMany({
+            ? Promise.resolve([])
+            : prisma.employeeGreetingQuote.findMany({
                   where: listWhere,
                   orderBy: [{ createdAt: "desc" }, { id: "desc" }],
                   skip: (safePage - 1) * limit,
                   take: limit,
-                  select: {
-                      id: true,
-                      employeeId: true,
-                      shiftDate: true,
-                      greeting: true,
-                      quote: true,
-                      authorName: true,
-                      slot: true,
-                      status: true,
-                      reviewedAt: true,
-                      createdAt: true,
-                      employee: {
-                          select: {
-                              name: true,
-                              departmentRel: { select: { name: true } },
-                          },
-                      },
-                  },
-              });
+                  select: QUOTE_WITH_EMPLOYEE_SELECT,
+              }),
+        params.includePreview ? buildUpcomingPreviewAndApprovedPool(todayWib) : Promise.resolve(null),
+    ]);
 
-    const items: EmployeeGreetingQuoteView[] = rows.map((row) => ({
-        id: row.id,
-        employeeId: row.employeeId,
-        submitterName: row.employee?.name ?? row.employeeId,
-        departmentName: row.employee?.departmentRel?.name ?? "-",
-        shiftDate: formatUtcDateKey(row.shiftDate),
-        greeting: row.greeting ?? null,
-        quote: row.quote,
-        authorName: row.authorName ?? null,
-        slot: row.slot as GreetingQuoteSlotValue,
-        status: row.status as GreetingQuoteStatusValue,
-        reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
-        createdAt: row.createdAt.toISOString(),
-    }));
+    const activePool = previewBundle?.activePool ?? [];
+    const items: EmployeeGreetingQuoteView[] = rows.map((row) => {
+        const base = toQuoteView(row, todayWib);
+        if (previewBundle) {
+            base.overlapCount = countSameTierOverlaps(base, activePool);
+        }
+        return base;
+    });
 
     return {
         items,
         counts,
+        todayWib,
+        ...(previewBundle ? { upcomingPreview: previewBundle.upcomingPreview } : {}),
         pagination: {
             page: safePage,
             limit,
@@ -560,7 +879,14 @@ export async function listEmployeeGreetingQuotes(
 
 export function validateGreetingQuoteUpdateInput(
     input: GreetingQuoteUpdateInput
-): GreetingQuoteUpdateInput {
+): Required<Pick<GreetingQuoteUpdateInput, "quote" | "slot" | "status">> & {
+    greeting: string | null;
+    authorName: string | null;
+    startTime: string | null;
+    endTime: string | null;
+    displayStartDate: string | null;
+    displayEndDate: string | null;
+} {
     const quote = normalizeText(input.quote, MAX_GREETING_QUOTE_LENGTH, "Teks quotes");
     const greeting = normalizeOptionalText(input.greeting, MAX_GREETING_LENGTH, "Judul sapaan");
     const authorName = normalizeOptionalText(
@@ -576,11 +902,21 @@ export function validateGreetingQuoteUpdateInput(
         throw new AppSettingsError("Status kurasi quotes tidak valid.", 400);
     }
 
+    const { startTime, endTime } = normalizeOptionalTimePair(input.startTime, input.endTime);
+    const { displayStartDate, displayEndDate } = normalizeOptionalDatePair(
+        input.displayStartDate,
+        input.displayEndDate
+    );
+
     return {
         quote,
         greeting,
         authorName,
         slot: input.slot,
+        startTime,
+        endTime,
+        displayStartDate,
+        displayEndDate,
         status: input.status,
     };
 }
@@ -591,56 +927,181 @@ export async function updateEmployeeGreetingQuote(
     actorUserId?: string | null
 ): Promise<EmployeeGreetingQuoteView> {
     const data = validateGreetingQuoteUpdateInput(input);
+    const todayWib = toWIBDateString();
     try {
         const row = await prisma.employeeGreetingQuote.update({
             where: { id },
             data: {
                 quote: data.quote,
-                greeting: data.greeting ?? null,
-                authorName: data.authorName ?? null,
+                greeting: data.greeting,
+                authorName: data.authorName,
                 slot: data.slot,
+                startTime: data.startTime,
+                endTime: data.endTime,
+                displayStartDate: data.displayStartDate,
+                displayEndDate: data.displayEndDate,
                 status: data.status,
                 reviewedByUserId: actorUserId ?? null,
                 reviewedAt: new Date(),
             },
-            select: {
-                id: true,
-                employeeId: true,
-                shiftDate: true,
-                greeting: true,
-                quote: true,
-                authorName: true,
-                slot: true,
-                status: true,
-                reviewedAt: true,
-                createdAt: true,
-                employee: {
-                    select: {
-                        name: true,
-                        departmentRel: { select: { name: true } },
-                    },
-                },
-            },
+            select: QUOTE_WITH_EMPLOYEE_SELECT,
         });
         invalidateGreetingQuotesCache();
-        return {
-            id: row.id,
-            employeeId: row.employeeId,
-            submitterName: row.employee?.name ?? row.employeeId,
-            departmentName: row.employee?.departmentRel?.name ?? "-",
-            shiftDate: formatUtcDateKey(row.shiftDate),
-            greeting: row.greeting ?? null,
-            quote: row.quote,
-            authorName: row.authorName ?? null,
-            slot: row.slot as GreetingQuoteSlotValue,
-            status: row.status as GreetingQuoteStatusValue,
-            reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
-            createdAt: row.createdAt.toISOString(),
-        };
+        return toQuoteView(row, todayWib);
     } catch (err) {
         if (isPrismaNotFound(err)) throw new AppSettingsError("Quotes karyawan tidak ditemukan.", 404);
         throw err;
     }
+}
+
+function normalizeBulkIds(ids: readonly string[]): string[] {
+    if (!Array.isArray(ids) || ids.length === 0) {
+        throw new AppSettingsError("Pilih minimal satu quotes.", 400);
+    }
+    if (ids.length > MAX_GREETING_BULK_IDS) {
+        throw new AppSettingsError(
+            `Maksimal ${MAX_GREETING_BULK_IDS} quotes dalam satu aksi massal.`,
+            400
+        );
+    }
+    const cleaned = ids.map((id) => (typeof id === "string" ? id.trim() : "")).filter(Boolean);
+    if (cleaned.length !== ids.length || new Set(cleaned).size !== cleaned.length) {
+        throw new AppSettingsError("Daftar ID quotes tidak valid atau mengandung duplikat.", 400);
+    }
+    return cleaned;
+}
+
+/**
+ * Penjadwalan & kurasi massal Quotes Karyawan secara atomik:
+ * - `rolling`: auto-bagi rentang tanggal berurutan (estafet) per quote sesuai urutan `ids`
+ * - `uniform`: terapkan status, jam/slot, dan rentang tanggal seragam ke seluruh `ids`
+ * - `status_only`: ubah status (APPROVED/REJECTED/PENDING) tanpa menghapus jadwal masing-masing
+ */
+export async function bulkUpdateEmployeeGreetingQuotes(
+    input: GreetingQuoteBulkUpdateInput,
+    actorUserId?: string | null
+): Promise<BulkUpdateEmployeeGreetingQuotesResult> {
+    const ids = normalizeBulkIds(input.ids);
+    const reviewedAt = new Date();
+    const reviewedByUserId = actorUserId ?? null;
+
+    const existing = await prisma.employeeGreetingQuote.findMany({
+        where: { id: { in: ids } },
+        select: { id: true },
+    });
+    if (existing.length !== ids.length) {
+        throw new AppSettingsError("Sebagian quotes yang dipilih tidak ditemukan.", 404);
+    }
+
+    if (input.mode === "status_only") {
+        if (!VALID_QUOTE_STATUSES.has(input.status)) {
+            throw new AppSettingsError("Status kurasi quotes tidak valid.", 400);
+        }
+        const res = await prisma.employeeGreetingQuote.updateMany({
+            where: { id: { in: ids } },
+            data: { status: input.status, reviewedByUserId, reviewedAt },
+        });
+        invalidateGreetingQuotesCache();
+        return { mode: "status_only", updatedCount: res.count };
+    }
+
+    if (!VALID_QUOTE_SLOTS.has(input.slot)) {
+        throw new AppSettingsError("Slot waktu quotes tidak valid.", 400);
+    }
+    const { startTime, endTime } = normalizeOptionalTimePair(input.startTime, input.endTime);
+
+    if (input.mode === "uniform") {
+        if (!VALID_QUOTE_STATUSES.has(input.status)) {
+            throw new AppSettingsError("Status kurasi quotes tidak valid.", 400);
+        }
+        const { displayStartDate, displayEndDate } = normalizeOptionalDatePair(
+            input.displayStartDate,
+            input.displayEndDate
+        );
+        const res = await prisma.employeeGreetingQuote.updateMany({
+            where: { id: { in: ids } },
+            data: {
+                status: input.status,
+                slot: input.slot,
+                startTime,
+                endTime,
+                displayStartDate,
+                displayEndDate,
+                reviewedByUserId,
+                reviewedAt,
+            },
+        });
+        invalidateGreetingQuotesCache();
+        return { mode: "uniform", updatedCount: res.count };
+    }
+
+    // Mode rolling (estafet berurutan)
+    if (!isValidWibDateString(input.startDate)) {
+        throw new AppSettingsError("Tanggal mulai estafet harus berformat YYYY-MM-DD yang valid.", 400);
+    }
+    const daysPerQuote = Number(input.daysPerQuote);
+    if (
+        !Number.isInteger(daysPerQuote) ||
+        daysPerQuote < 1 ||
+        daysPerQuote > MAX_ROLLING_DAYS_PER_QUOTE
+    ) {
+        throw new AppSettingsError(
+            `Durasi per quote harus antara 1 sampai ${MAX_ROLLING_DAYS_PER_QUOTE} hari.`,
+            400
+        );
+    }
+    const skipMode: RollingSkipDaysMode = input.skipDaysMode ?? "NONE";
+    if (!VALID_SKIP_MODES.has(skipMode)) {
+        throw new AppSettingsError("Mode lewati hari tidak valid.", 400);
+    }
+
+    const plans = computeRollingQuoteSchedules(ids, input.startDate, daysPerQuote, skipMode);
+    const operations = plans.map((plan) =>
+        prisma.employeeGreetingQuote.update({
+            where: { id: plan.id },
+            data: {
+                status: "APPROVED",
+                slot: input.slot,
+                startTime,
+                endTime,
+                displayStartDate: plan.displayStartDate,
+                displayEndDate: plan.displayEndDate,
+                reviewedByUserId,
+                reviewedAt,
+            },
+        })
+    );
+
+    try {
+        if (typeof prisma.$transaction === "function") {
+            await prisma.$transaction(operations);
+        } else {
+            await Promise.all(operations);
+        }
+    } catch (err) {
+        if (isPrismaNotFound(err)) {
+            throw new AppSettingsError("Sebagian quotes yang dipilih tidak ditemukan.", 404);
+        }
+        throw err;
+    }
+
+    invalidateGreetingQuotesCache();
+    return {
+        mode: "rolling",
+        updatedCount: plans.length,
+        plans,
+    };
+}
+
+export async function bulkDeleteEmployeeGreetingQuotes(
+    rawIds: readonly string[]
+): Promise<{ deletedCount: number }> {
+    const ids = normalizeBulkIds(rawIds);
+    const res = await prisma.employeeGreetingQuote.deleteMany({
+        where: { id: { in: ids } },
+    });
+    invalidateGreetingQuotesCache();
+    return { deletedCount: res.count };
 }
 
 export async function deleteEmployeeGreetingQuote(id: string): Promise<void> {
