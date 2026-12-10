@@ -28,6 +28,8 @@ vi.mock("@/lib/services/appSettingsService", () => {
 });
 
 vi.mock("@/lib/services/greetingSettingsService", () => ({
+    bulkDeleteEmployeeGreetingQuotes: vi.fn(),
+    bulkUpdateEmployeeGreetingQuotes: vi.fn(),
     canManageGreeting: vi.fn(),
     createGreetingRule: vi.fn(),
     deleteEmployeeGreetingQuote: vi.fn(),
@@ -49,6 +51,8 @@ vi.mock("@/lib/services/greetingSettingsService", () => ({
 import { requireAuth } from "@/lib/middleware/apiGuard";
 import { AppSettingsError } from "@/lib/services/appSettingsService";
 import {
+    bulkDeleteEmployeeGreetingQuotes,
+    bulkUpdateEmployeeGreetingQuotes,
     canManageGreeting,
     createGreetingRule,
     deleteEmployeeGreetingQuote,
@@ -70,6 +74,7 @@ import { PUT as rulePUT, DELETE as ruleDELETE } from "@/app/api/ga/greeting-sett
 import { GET as editorGET, PUT as editorPUT } from "@/app/api/ga/greeting-settings/editor/route";
 import { GET as quotesGET } from "@/app/api/ga/greeting-settings/quotes/route";
 import { PATCH as quotePATCH, DELETE as quoteDELETE } from "@/app/api/ga/greeting-settings/quotes/[id]/route";
+import { PATCH as quotesBulkPATCH, DELETE as quotesBulkDELETE } from "@/app/api/ga/greeting-settings/quotes/bulk/route";
 import { GET as employeeGET } from "@/app/api/employee/greeting/route";
 
 function jsonRequest(url: string, body: unknown, method = "PUT") {
@@ -298,21 +303,35 @@ describe("Kurasi quotes karyawan (WIG001, WIG002, editor)", () => {
         vi.mocked(canManageGreeting).mockResolvedValue(true);
         vi.mocked(listEmployeeGreetingQuotes).mockResolvedValue({
             items: [],
-            counts: { ALL: 0, PENDING: 0, APPROVED: 0, REJECTED: 0 },
+            counts: {
+                ALL: 0,
+                PENDING: 0,
+                APPROVED: 0,
+                REJECTED: 0,
+                ACTIVE: 0,
+                SCHEDULED: 0,
+                EXPIRED: 0,
+            },
+            todayWib: "2026-12-10",
+            upcomingPreview: [],
             pagination: { page: 1, limit: 15, total: 0, totalPages: 1 },
         });
 
         const res = await quotesGET(
-            new NextRequest("http://localhost/api/ga/greeting-settings/quotes?status=PENDING&slot=PAGI&search=daffa&page=2")
+            new NextRequest(
+                "http://localhost/api/ga/greeting-settings/quotes?status=PENDING&schedule=ACTIVE&slot=CUSTOM&search=daffa&page=2&includePreview=1"
+            )
         );
         expect(res.status).toBe(200);
         expect(res.headers.get("cache-control")).toBe("private, no-store");
         expect(listEmployeeGreetingQuotes).toHaveBeenCalledWith({
             status: "PENDING",
-            slot: "PAGI",
+            schedule: "ACTIVE",
+            slot: "CUSTOM",
             search: "daffa",
             page: 2,
             limit: 15,
+            includePreview: true,
         });
     });
 
@@ -384,5 +403,103 @@ describe("Kurasi quotes karyawan (WIG001, WIG002, editor)", () => {
         expect(
             (await editorPUT(jsonRequest("http://localhost/api/ga/greeting-settings/editor", { employeeId: "ID-1" }))).status
         ).toBe(403);
+    });
+
+    it("PATCH/DELETE /quotes/bulk menegakkan guard akses, validasi Zod rolling/uniform, dan delegasi service", async () => {
+        vi.mocked(requireAuth).mockResolvedValue(null);
+        expect(
+            (
+                await quotesBulkPATCH(
+                    jsonRequest("http://localhost/api/ga/greeting-settings/quotes/bulk", {}, "PATCH")
+                )
+            ).status
+        ).toBe(401);
+
+        vi.mocked(requireAuth).mockResolvedValue(makeEmployeeSession({ employeeId: "ID-9" }));
+        vi.mocked(canManageGreeting).mockResolvedValue(false);
+        expect(
+            (
+                await quotesBulkPATCH(
+                    jsonRequest(
+                        "http://localhost/api/ga/greeting-settings/quotes/bulk",
+                        { mode: "status_only", ids: ["q-1"], status: "REJECTED" },
+                        "PATCH"
+                    )
+                )
+            ).status
+        ).toBe(403);
+
+        vi.mocked(requireAuth).mockResolvedValue(makeWig002Session());
+        vi.mocked(canManageGreeting).mockResolvedValue(true);
+
+        // Invalid custom time pair (same startTime & endTime) -> 400
+        expect(
+            (
+                await quotesBulkPATCH(
+                    jsonRequest(
+                        "http://localhost/api/ga/greeting-settings/quotes/bulk",
+                        {
+                            mode: "rolling",
+                            ids: ["q-1", "q-2"],
+                            startDate: "2026-12-10",
+                            daysPerQuote: 1,
+                            slot: "ALL",
+                            startTime: "08:00",
+                            endTime: "08:00",
+                        },
+                        "PATCH"
+                    )
+                )
+            ).status
+        ).toBe(400);
+
+        // Valid rolling request -> 200
+        vi.mocked(bulkUpdateEmployeeGreetingQuotes).mockResolvedValueOnce({
+            mode: "rolling",
+            updatedCount: 2,
+            plans: [
+                { id: "q-1", displayStartDate: "2026-12-10", displayEndDate: "2026-12-10" },
+                { id: "q-2", displayStartDate: "2026-12-11", displayEndDate: "2026-12-11" },
+            ],
+        });
+        const okBulk = await quotesBulkPATCH(
+            jsonRequest(
+                "http://localhost/api/ga/greeting-settings/quotes/bulk",
+                {
+                    mode: "rolling",
+                    ids: ["q-1", "q-2"],
+                    startDate: "2026-12-10",
+                    daysPerQuote: 1,
+                    skipDaysMode: "SUNDAY",
+                    slot: "ALL",
+                    startTime: "07:00",
+                    endTime: "11:00",
+                },
+                "PATCH"
+            )
+        );
+        expect(okBulk.status).toBe(200);
+        expect(bulkUpdateEmployeeGreetingQuotes).toHaveBeenCalledWith(
+            expect.objectContaining({
+                mode: "rolling",
+                ids: ["q-1", "q-2"],
+                startDate: "2026-12-10",
+                daysPerQuote: 1,
+                skipDaysMode: "SUNDAY",
+            }),
+            expect.any(String)
+        );
+
+        // Bulk delete -> 200
+        vi.mocked(bulkDeleteEmployeeGreetingQuotes).mockResolvedValueOnce({ deletedCount: 2 });
+        const delBulk = await quotesBulkDELETE(
+            jsonRequest(
+                "http://localhost/api/ga/greeting-settings/quotes/bulk",
+                { ids: ["q-1", "q-2"] },
+                "DELETE"
+            )
+        );
+        expect(delBulk.status).toBe(200);
+        expect(bulkDeleteEmployeeGreetingQuotes).toHaveBeenCalledWith(["q-1", "q-2"]);
     });
 });

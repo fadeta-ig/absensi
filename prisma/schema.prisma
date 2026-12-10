@@ -1980,6 +1980,10 @@ model EmployeeGreetingQuote {
   quote            String              @db.Text
   authorName       String?             @map("author_name") @db.VarChar(120)
   slot             GreetingQuoteSlot   @default(ALL)
+  startTime        String?             @map("start_time") @db.VarChar(5)
+  endTime          String?             @map("end_time") @db.VarChar(5)
+  displayStartDate String?             @map("display_start_date") @db.VarChar(10)
+  displayEndDate   String?             @map("display_end_date") @db.VarChar(10)
   status           GreetingQuoteStatus @default(PENDING)
   reviewedByUserId String?             @map("reviewed_by_user_id")
   reviewedAt       DateTime?           @map("reviewed_at")
@@ -1990,6 +1994,7 @@ model EmployeeGreetingQuote {
 
   @@unique([employeeId, shiftDate], map: "uq_greeting_quote_employee_shift_date")
   @@index([status, slot], map: "idx_greeting_quote_status_slot")
+  @@index([status, displayStartDate, displayEndDate], map: "idx_greeting_quote_status_dates")
   @@index([createdAt], map: "idx_greeting_quote_created_at")
   @@map("employee_greeting_quotes")
 }
