@@ -4,10 +4,10 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { WorkTaskError, getWorkTaskMonitoring } from "@/lib/services/workTaskService";
 
 /**
- * GET /api/my-tasks/monitoring — Pantau Tugas: tingkat ketepatan
+ * GET /api/my-tasks/monitoring — Pantau Tugas: tingkat ketepatan & timeline
  * penyelesaian task per karyawan per periode untuk pemantau (baca saja).
  * Param: from, to (YYYY-MM-DD, bawaan bulan berjalan), source (opsional),
- * q, division (filter server), page/limit (pagination baris karyawan).
+ * q, division, focus (ATTENTION|ON_PROGRESS|ON_TIME), page/limit (pagination baris karyawan).
  */
 export async function GET(request: NextRequest) {
     const session = await requireAuth();
@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
             sourceType: searchParams.get("source") ?? undefined,
             q: searchParams.get("q") ?? undefined,
             division: searchParams.get("division") ?? undefined,
+            focus: searchParams.get("focus") ?? undefined,
             page: Number.isFinite(page) ? page : 1,
             limit: Number.isFinite(limit) ? limit : 10,
         });

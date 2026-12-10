@@ -10,6 +10,12 @@ import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 import { extensionForMime, hasExpectedSignature } from "@/lib/fileMagic";
 import { getUploadLimit } from "@/lib/services/appSettingsService";
+import {
+    buildMonitorTaskTimeline,
+    type MonitorTaskProgressStep,
+    type MonitorTaskTimelineEvent,
+    type MonitorTaskWorkflowStage,
+} from "@/lib/services/workTaskMonitorTimeline";
 
 type TxClient = Prisma.TransactionClient;
 
@@ -739,18 +745,26 @@ export async function getSubmissionAttachment(
  *  Tunggakan = tumpukan task yang belum dikerjakan sampai tuntas (termasuk
  *  yang Overdue dan yang masih antre). Satu task bisa di dua kolom sekaligus. */
 export type PantauTaskStatus = "Tepat Waktu" | "Overdue" | "Tunggakan";
+export type PantauFocusFilter = "ATTENTION" | "ON_PROGRESS" | "ON_TIME";
 
 export interface PantauTaskItem {
     taskId: string;
     title: string;
+    detail: string | null;
     /** Sumber task: APPOINTMENTS (E-Meeting) atau OPERASIONAL. */
     sourceType: string;
     meetingId: string | null;
     meetingTitle: string;
     assignerEmployeeId: string;
     assignerName: string;
+    createdAt: string;
     deadline: string;
+    initialDeadlineAt: string;
+    activeDeadlineAt: string;
+    resubmitDueAt: string | null;
     submittedAt: string | null;
+    completedAt: string | null;
+    assigneeStatus: string;
     status: PantauTaskStatus;
     /** Selisih hari (deadline awal − kumpul pertama). Positif = maju, negatif = telat. */
     selisihHari: number | null;
@@ -758,6 +772,14 @@ export interface PantauTaskItem {
     masihBerjalan: boolean;
     /** Masih menumpuk (belum ada pengumpulan, atau revisi belum dikerjakan ulang). */
     belumTuntas: boolean;
+    extensionsCount: number;
+    revisionCount: number;
+    submissionCount: number;
+    workflowStage: MonitorTaskWorkflowStage;
+    progressSteps: MonitorTaskProgressStep[];
+    currentProgressHeadline: string;
+    lastActivityAt: string;
+    timeline: MonitorTaskTimelineEvent[];
 }
 
 export interface PantauKinerjaRow {
@@ -771,11 +793,31 @@ export interface PantauKinerjaRow {
     tunggakan: number;
     /** Masih dalam tenggat (belum jatuh tempo / menunggu resubmit). Tanpa hitungan, hanya terlihat jumlahnya. */
     onProgress: number;
+    /** Jumlah tugas yang sudah dikumpulkan penerima dan menunggu verifikasi pemberi. */
+    awaitingVerification: number;
     /** Tepat ÷ (Tepat + Overdue) × 100. Null bila belum bisa dinilai. */
     tingkatKetepatan: number | null;
     /** Rata-rata selisih hari pengumpulan pertama. Null bila belum ada pengumpulan. */
     rataPengumpulan: number | null;
     tasks: PantauTaskItem[];
+}
+
+export interface PantauSummary {
+    totalEmployees: number;
+    totalTasks: number;
+    tepat: number;
+    overdue: number;
+    tunggakan: number;
+    onProgress: number;
+    awaitingVerification: number;
+    avgKetepatan: number | null;
+}
+
+export interface PantauFocusCounts {
+    all: number;
+    attention: number;
+    onProgress: number;
+    onTime: number;
 }
 
 export interface PantauTunggakanBulan {
@@ -815,10 +857,19 @@ function classifyPantauTask(
     return { status: sticky ? "Overdue" : "Tepat Waktu", firstSubmitAt: first, belumTuntas: false, masihBerjalan: false };
 }
 
+function pantauTaskUrgencyRank(item: PantauTaskItem): number {
+    if (item.status === "Overdue" && item.belumTuntas) return 0;
+    if (item.status === "Overdue") return 1;
+    if (item.workflowStage === "NEEDS_REVISION") return 2;
+    if (item.belumTuntas) return 3;
+    if (item.workflowStage === "AWAITING_VERIFICATION") return 4;
+    return 5;
+}
+
 /** Kinerja penyelesaian task per karyawan untuk pemantau (baca saja). */
 export async function getKinerjaPantau(
     session: SessionPayload,
-    filters: { from?: string; to?: string; sourceType?: string; q?: string; division?: string; page?: number; limit?: number }
+    filters: { from?: string; to?: string; sourceType?: string; q?: string; division?: string; focus?: string; page?: number; limit?: number }
 ): Promise<{
     data: PantauKinerjaRow[];
     tunggakanLalu: PantauTunggakanBulan[];
@@ -828,6 +879,8 @@ export async function getKinerjaPantau(
     limit: number;
     totalPages: number;
     divisions: string[];
+    summary: PantauSummary;
+    focusCounts: PantauFocusCounts;
 }> {
     if (!session.employeeId && !isWig002(session)) {
         throw new MeetingTaskError("Hanya karyawan yang dapat memantau penyelesaian task.", 403);
@@ -863,6 +916,8 @@ export async function getKinerjaPantau(
         select: {
             id: true,
             title: true,
+            detail: true,
+            createdAt: true,
             sourceType: true,
             appointmentId: true,
             assignerEmployeeId: true,
@@ -873,6 +928,8 @@ export async function getKinerjaPantau(
                 select: {
                     employeeId: true,
                     status: true,
+                    acceptanceRespondedAt: true,
+                    completedAt: true,
                     employee: {
                         select: {
                             name: true,
@@ -883,10 +940,25 @@ export async function getKinerjaPantau(
                     },
                 },
             },
-            deadlineHistory: { orderBy: { sequence: "asc" as const }, select: { sequence: true, deadlineDate: true } },
+            deadlineHistory: {
+                orderBy: { sequence: "asc" as const },
+                select: { sequence: true, deadlineDate: true, reason: true, createdBy: true, createdAt: true },
+            },
             submissions: {
                 orderBy: { attemptNo: "asc" as const },
-                select: { employeeId: true, attemptNo: true, verdict: true, createdAt: true, resubmitDueAt: true },
+                select: {
+                    id: true,
+                    employeeId: true,
+                    attemptNo: true,
+                    verdict: true,
+                    note: true,
+                    createdAt: true,
+                    resubmitDueAt: true,
+                    verifiedBy: true,
+                    verifiedAt: true,
+                    verifyNote: true,
+                    attachments: { select: { id: true } },
+                },
             },
         },
     });
@@ -903,10 +975,52 @@ export async function getKinerjaPantau(
             const mine = t.submissions.filter((s) => s.employeeId === a.employeeId);
             const { status, firstSubmitAt, belumTuntas, masihBerjalan } = classifyPantauTask(mine, originalDue, now);
             const selisihHari = firstSubmitAt ? Math.round((originalDue.getTime() - firstSubmitAt.getTime()) / 86_400_000) : null;
+            const sourceType = t.sourceType ?? "APPOINTMENTS";
+            const meetingTitle = sourceType === "OPERASIONAL" ? "Operasional" : (t.appointment?.title ?? "Meeting");
+            const assignerName = t.assigner?.name ?? t.assignerEmployeeId ?? "Admin GA";
+            const empName = emp.name ?? a.employeeId;
+            const timelineResult = buildMonitorTaskTimeline({
+                taskId: t.id,
+                sourceType,
+                meetingTitle,
+                createdAt: t.createdAt ?? null,
+                assignerEmployeeId: t.assignerEmployeeId ?? "",
+                assignerName,
+                assignee: {
+                    employeeId: a.employeeId,
+                    name: empName,
+                    status: a.status,
+                    acceptanceRespondedAt: a.acceptanceRespondedAt ?? null,
+                    completedAt: a.completedAt ?? null,
+                },
+                deadlineHistory: t.deadlineHistory.map((d) => ({
+                    sequence: d.sequence,
+                    deadlineDate: d.deadlineDate,
+                    reason: d.reason ?? null,
+                    createdBy: d.createdBy ?? null,
+                    createdAt: d.createdAt ?? null,
+                })),
+                submissions: mine.map((s) => ({
+                    id: s.id,
+                    attemptNo: s.attemptNo,
+                    verdict: s.verdict,
+                    note: s.note ?? null,
+                    createdAt: s.createdAt,
+                    resubmitDueAt: s.resubmitDueAt,
+                    verifiedBy: s.verifiedBy ?? null,
+                    verifiedAt: s.verifiedAt ?? null,
+                    verifyNote: s.verifyNote ?? null,
+                    // Privasi pemantau: hanya hitung jumlah, tanpa path/ID file.
+                    attachmentsCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
+                })),
+                assessment: { status, selisihHari, masihBerjalan, belumTuntas },
+                now,
+            });
+
             let slot = byEmployee.get(a.employeeId);
             if (!slot) {
                 slot = {
-                    name: emp.name ?? a.employeeId,
+                    name: empName,
                     division: emp.divisionRel?.name ?? emp.departmentRel?.division?.name ?? "-",
                     department: emp.departmentRel?.name ?? "-",
                     items: [],
@@ -916,41 +1030,64 @@ export async function getKinerjaPantau(
             slot.items.push({
                 taskId: t.id,
                 title: t.title,
-                sourceType: t.sourceType ?? "APPOINTMENTS",
+                detail: t.detail ?? null,
+                sourceType,
                 meetingId: t.appointmentId ?? null,
-                meetingTitle: t.sourceType === "OPERASIONAL" ? "Operasional" : (t.appointment?.title ?? "Meeting"),
+                meetingTitle,
                 assignerEmployeeId: t.assignerEmployeeId ?? "",
-                assignerName: t.assigner?.name ?? t.assignerEmployeeId ?? "Admin GA",
+                assignerName,
+                createdAt: (t.createdAt ?? originalDue).toISOString(),
                 deadline: toWIBDateString(originalDue),
+                initialDeadlineAt: timelineResult.initialDeadlineAt,
+                activeDeadlineAt: timelineResult.activeDeadlineAt,
+                resubmitDueAt: timelineResult.resubmitDueAt,
                 submittedAt: firstSubmitAt ? firstSubmitAt.toISOString() : null,
+                completedAt: a.completedAt ? a.completedAt.toISOString() : null,
+                assigneeStatus: a.status,
                 status,
                 selisihHari,
                 masihBerjalan,
                 belumTuntas,
+                extensionsCount: timelineResult.extensionsCount,
+                revisionCount: timelineResult.revisionCount,
+                submissionCount: timelineResult.submissionCount,
+                workflowStage: timelineResult.workflowStage,
+                progressSteps: timelineResult.progressSteps,
+                currentProgressHeadline: timelineResult.currentProgressHeadline,
+                lastActivityAt: timelineResult.lastActivityAt,
+                timeline: timelineResult.timeline,
             });
         }
     }
 
     const data: PantauKinerjaRow[] = [...byEmployee.entries()].map(([employeeId, slot]) => {
-        const tepat = slot.items.filter((i) => i.status === "Tepat Waktu").length;
-        const overdue = slot.items.filter((i) => i.status === "Overdue").length;
-        const tunggakan = slot.items.filter((i) => i.belumTuntas).length;
-        const onProgress = slot.items.filter((i) => i.masihBerjalan).length;
+        const sortedItems = [...slot.items].sort(
+            (a, b) =>
+                pantauTaskUrgencyRank(a) - pantauTaskUrgencyRank(b) ||
+                new Date(a.activeDeadlineAt).getTime() - new Date(b.activeDeadlineAt).getTime() ||
+                a.title.localeCompare(b.title)
+        );
+        const tepat = sortedItems.filter((i) => i.status === "Tepat Waktu").length;
+        const overdue = sortedItems.filter((i) => i.status === "Overdue").length;
+        const tunggakan = sortedItems.filter((i) => i.belumTuntas).length;
+        const onProgress = sortedItems.filter((i) => i.masihBerjalan).length;
+        const awaitingVerification = sortedItems.filter((i) => i.workflowStage === "AWAITING_VERIFICATION").length;
         const dinilai = tepat + overdue;
-        const diffs = slot.items.map((i) => i.selisihHari).filter((v): v is number => v !== null);
+        const diffs = sortedItems.map((i) => i.selisihHari).filter((v): v is number => v !== null);
         return {
             employeeId,
             name: slot.name,
             division: slot.division,
             department: slot.department,
-            total: slot.items.length,
+            total: sortedItems.length,
             tepat,
             overdue,
             tunggakan,
             onProgress,
+            awaitingVerification,
             tingkatKetepatan: dinilai > 0 ? Math.round((tepat / dinilai) * 1000) / 10 : null,
             rataPengumpulan: diffs.length > 0 ? Math.round(diffs.reduce((s, v) => s + v, 0) / diffs.length) : null,
-            tasks: slot.items,
+            tasks: sortedItems,
         };
     });
     // Urutan deterministik agar pagination stabil: ketepatan terendah dulu,
@@ -964,11 +1101,63 @@ export async function getKinerjaPantau(
     // daftar divisi adalah faset dari seluruh baris periode ini.
     const divisions = [...new Set(data.map((r) => r.division).filter((d) => d && d !== "-"))].sort();
     const q = filters.q?.trim().toLowerCase() ?? "";
-    const filteredRows = data.filter((r) => {
+    const scopedRows = data.filter((r) => {
         if (filters.division && r.division !== filters.division) return false;
         if (q && !(r.name.toLowerCase().includes(q) || r.employeeId.toLowerCase().includes(q))) return false;
         return true;
     });
+
+    // Ringkasan eksekutif & hitungan tab fokus dihitung dari seluruh karyawan
+    // yang cocok dengan periode/divisi/pencarian sebelum pagination.
+    let totalTasks = 0;
+    let totalTepat = 0;
+    let totalOverdue = 0;
+    let totalTunggakan = 0;
+    let totalOnProgress = 0;
+    let totalAwaitingVerification = 0;
+    let attentionCount = 0;
+    let onProgressEmpCount = 0;
+    let onTimeEmpCount = 0;
+    for (const r of scopedRows) {
+        totalTasks += r.total;
+        totalTepat += r.tepat;
+        totalOverdue += r.overdue;
+        totalTunggakan += r.tunggakan;
+        totalOnProgress += r.onProgress;
+        totalAwaitingVerification += r.awaitingVerification;
+        if (r.overdue > 0 || r.tunggakan > 0) attentionCount += 1;
+        if (r.onProgress > 0) onProgressEmpCount += 1;
+        if (r.tingkatKetepatan === 100 && r.overdue === 0 && r.tunggakan === 0) onTimeEmpCount += 1;
+    }
+    const totalDinilai = totalTepat + totalOverdue;
+    const summary: PantauSummary = {
+        totalEmployees: scopedRows.length,
+        totalTasks,
+        tepat: totalTepat,
+        overdue: totalOverdue,
+        tunggakan: totalTunggakan,
+        onProgress: totalOnProgress,
+        awaitingVerification: totalAwaitingVerification,
+        avgKetepatan: totalDinilai > 0 ? Math.round((totalTepat / totalDinilai) * 1000) / 10 : null,
+    };
+    const focusCounts: PantauFocusCounts = {
+        all: scopedRows.length,
+        attention: attentionCount,
+        onProgress: onProgressEmpCount,
+        onTime: onTimeEmpCount,
+    };
+
+    const focusFilter = filters.focus === "ATTENTION" || filters.focus === "ON_PROGRESS" || filters.focus === "ON_TIME"
+        ? filters.focus
+        : undefined;
+    const filteredRows = focusFilter
+        ? scopedRows.filter((r) => {
+            if (focusFilter === "ATTENTION") return r.overdue > 0 || r.tunggakan > 0;
+            if (focusFilter === "ON_PROGRESS") return r.onProgress > 0;
+            return r.tingkatKetepatan === 100 && r.overdue === 0 && r.tunggakan === 0;
+        })
+        : scopedRows;
+
     const total = filteredRows.length;
     const limit = Math.min(Math.max(filters.limit ?? 10, 1), 50);
     const totalPages = Math.max(1, Math.ceil(total / limit));
@@ -1024,7 +1213,18 @@ export async function getKinerjaPantau(
             };
         });
 
-    return { data: pageData, tunggakanLalu, period: { from: fromStr, to: toStr }, total, page, limit, totalPages, divisions };
+    return {
+        data: pageData,
+        tunggakanLalu,
+        period: { from: fromStr, to: toStr },
+        total,
+        page,
+        limit,
+        totalPages,
+        divisions,
+        summary,
+        focusCounts,
+    };
 }
 
 // ─── Inbox verifikator (task saya yang menunggu verifikasi) ────────
