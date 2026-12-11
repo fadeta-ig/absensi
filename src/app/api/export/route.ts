@@ -3,6 +3,7 @@ import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorRespon
 import { prisma } from "@/lib/prisma";
 import * as XLSX from "xlsx";
 import { toDateDisplay, toTimeString } from "@/lib/utils";
+import { isValidCalendarDate } from "@/lib/timezone";
 import { canManageHr } from "@/lib/permissions";
 import { getLeaveStatusLabel, getLeaveTypeLabel } from "@/lib/constants/leaveLabels";
 
@@ -50,6 +51,13 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: "Filter status karyawan tidak valid. Gunakan: active, inactive, atau all." }, { status: 400 });
         }
         const employeeStatus = statusParam as EmployeeStatusFilter;
+
+        if (!isValidCalendarDate(startDateStr) || !isValidCalendarDate(endDateStr)) {
+            return NextResponse.json({ error: "Format tanggal tidak valid. Gunakan format YYYY-MM-DD." }, { status: 400 });
+        }
+        if (startDateStr > endDateStr) {
+            return NextResponse.json({ error: "Tanggal mulai tidak boleh lebih besar dari tanggal selesai." }, { status: 400 });
+        }
 
         // Explicit WIB offset (+07:00) ensures consistent boundaries regardless of server timezone
         const startDate = new Date(`${startDateStr}T00:00:00+07:00`);
@@ -109,12 +117,30 @@ export async function GET(request: NextRequest) {
 
             if (mode === "matrix") {
                 finalHeaders = ["Nama Karyawan", "ID Karyawan", "Departemen"];
-                for (const d of dateList) finalHeaders.push(d.split("-").slice(1).join("-")); // MM-DD
+                const colKeys = dateList.map((d) => ({ date: d, colKey: d.split("-").slice(1).join("-") }));
+                for (const { colKey } of colKeys) finalHeaders.push(colKey); // MM-DD
                 finalHeaders.push("Hadir", "Lambat", "Alpa");
+
+                // Pre-indeks O(R) per karyawan & tanggal agar matriks ratusan karyawan tetap instan (tanpa O(E*R*D)).
+                const byEmployee = new Map<string, { byDate: Map<string, (typeof records)[number]>; hadir: number; lambat: number; alpa: number }>();
+                for (const r of records) {
+                    let bucket = byEmployee.get(r.employeeId);
+                    if (!bucket) {
+                        bucket = { byDate: new Map(), hadir: 0, lambat: 0, alpa: 0 };
+                        byEmployee.set(r.employeeId, bucket);
+                    }
+                    const dateKey = toDateStr(r.date);
+                    if (!bucket.byDate.has(dateKey)) {
+                        bucket.byDate.set(dateKey, r);
+                    }
+                    if (r.status === "present" || r.status === "late") bucket.hadir += 1;
+                    if (r.status === "late") bucket.lambat += 1;
+                    if (r.status === "absent") bucket.alpa += 1;
+                }
 
                 // Horizontal Matrix: Employees as Rows, Dates as Columns
                 rows = employees.map((emp) => {
-                    const empRecords = records.filter((r) => r.employeeId === emp.employeeId);
+                    const bucket = byEmployee.get(emp.employeeId);
                     const row: ExportRow = {
                         "Nama Karyawan": emp.name,
                         "ID Karyawan": emp.employeeId,
@@ -122,9 +148,8 @@ export async function GET(request: NextRequest) {
                     };
 
                     // Fill days from dateList
-                    for (const d of dateList) {
-                        const colKey = d.split("-").slice(1).join("-");
-                        const record = empRecords.find((r) => toDateStr(r.date) === d);
+                    for (const { date, colKey } of colKeys) {
+                        const record = bucket?.byDate.get(date);
 
                         if (record) {
                             // Use time format (HH:MM) for clock-in/out display
@@ -141,9 +166,9 @@ export async function GET(request: NextRequest) {
                     }
 
                     // Add Summary
-                    row["Hadir"] = empRecords.filter(r => r.status === "present" || r.status === "late").length;
-                    row["Lambat"] = empRecords.filter(r => r.status === "late").length;
-                    row["Alpa"] = empRecords.filter(r => r.status === "absent").length;
+                    row["Hadir"] = bucket?.hadir ?? 0;
+                    row["Lambat"] = bucket?.lambat ?? 0;
+                    row["Alpa"] = bucket?.alpa ?? 0;
 
                     return row;
                 });

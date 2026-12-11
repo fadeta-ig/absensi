@@ -61,17 +61,26 @@ function formatDisplayDate(dateStr: string): string {
     return `${d} ${monthName} ${y}`;
 }
 
+function getCurrentWibMonthRange(): { startDate: string; endDate: string } {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+    }).formatToParts(new Date());
+    const year = Number(parts.find((p) => p.type === "year")?.value ?? new Date().getFullYear());
+    const month = Number(parts.find((p) => p.type === "month")?.value ?? new Date().getMonth() + 1);
+    const mm = String(month).padStart(2, "0");
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return {
+        startDate: `${year}-${mm}-01`,
+        endDate: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+    };
+}
+
 export default function ReportsPage() {
     const [type, setType] = useState("attendance");
-    const [startDate, setStartDate] = useState(() => {
-        const now = new Date();
-        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-    });
-    const [endDate, setEndDate] = useState(() => {
-        const now = new Date();
-        const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-        return `${lastDay.getFullYear()}-${String(lastDay.getMonth() + 1).padStart(2, "0")}-${String(lastDay.getDate()).padStart(2, "0")}`;
-    });
+    const [startDate, setStartDate] = useState(() => getCurrentWibMonthRange().startDate);
+    const [endDate, setEndDate] = useState(() => getCurrentWibMonthRange().endDate);
     const [employeeStatus, setEmployeeStatus] = useState<EmployeeStatusFilter>("active");
     const [divisionId, setDivisionId] = useState("");
     const [departmentId, setDepartmentId] = useState("");
@@ -83,12 +92,13 @@ export default function ReportsPage() {
     const [employees, setEmployees] = useState<MasterEmployee[]>([]);
 
     useEffect(() => {
+        const controller = new AbortController();
         const loadFilters = async () => {
             try {
                 const [divisionsRes, departmentsRes, employeesRes] = await Promise.all([
-                    fetch("/api/master/divisions"),
-                    fetch("/api/master/departments"),
-                    fetch("/api/employees?status=all")
+                    fetch("/api/master/divisions", { signal: controller.signal }),
+                    fetch("/api/master/departments", { signal: controller.signal }),
+                    fetch("/api/employees?status=all", { signal: controller.signal })
                 ]);
 
                 if (!divisionsRes.ok) throw new Error(await getResponseErrorMessage(divisionsRes, "Gagal memuat divisi untuk filter laporan."));
@@ -101,16 +111,19 @@ export default function ReportsPage() {
                     employeesRes.json()
                 ]);
 
+                if (controller.signal.aborted) return;
                 if (Array.isArray(divs)) setDivisions(divs);
                 if (Array.isArray(depts)) setDepartments(depts);
                 if (Array.isArray(emps)) setEmployees(emps);
             } catch (err) {
+                if (err instanceof DOMException && err.name === "AbortError") return;
                 reportClientError("ReportsPage", "Gagal memuat pilihan filter laporan", err);
                 setError(err instanceof Error ? err.message : "Gagal memuat pilihan filter laporan.");
             }
         };
 
         void loadFilters();
+        return () => controller.abort();
     }, []);
 
     const sortedDivisions = useMemo(
@@ -151,9 +164,6 @@ export default function ReportsPage() {
             return true;
         });
     }, [employees, employeeStatus, departmentId, divisionId, deptDivisionMap]);
-
-    useEffect(() => { setDepartmentId(""); setEmployeeId(""); }, [divisionId]);
-    useEffect(() => { setEmployeeId(""); }, [departmentId, employeeStatus]);
 
     const [loading, setLoading] = useState(false);
     const [preview, setPreview] = useState<PreviewData | null>(null);
@@ -203,7 +213,7 @@ export default function ReportsPage() {
                 setError(await getResponseErrorMessage(res, "Gagal memuat data"));
             }
         } catch (error) {
-            reportClientError("ReportsPage", "Preview laporan gagal dimuat", error, { type, startDate, endDate, divisionId, departmentId, employeeId });
+            reportClientError("ReportsPage", "Preview laporan gagal dimuat", error, { type, startDate, endDate, employeeStatus, divisionId, departmentId, employeeId });
             setError("Laporan belum dapat dimuat karena koneksi bermasalah. Periksa internet lalu coba lagi.");
         }
         setLoading(false);
@@ -273,7 +283,7 @@ export default function ReportsPage() {
                 }
             }
         } catch (err: unknown) {
-            reportClientError("ReportsPage", "Download laporan gagal", err, { type, format, startDate, endDate, divisionId, departmentId, employeeId });
+            reportClientError("ReportsPage", "Download laporan gagal", err, { type, format, startDate, endDate, employeeStatus, divisionId, departmentId, employeeId });
             const message = err instanceof Error ? err.message : "Gagal mendownload file";
             setError(message);
         }
@@ -335,7 +345,7 @@ export default function ReportsPage() {
                             id="report-employee-status"
                             className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors"
                             value={employeeStatus}
-                            onChange={(e) => { setEmployeeStatus(e.target.value as EmployeeStatusFilter); setPreview(null); setError(""); }}
+                            onChange={(e) => { setEmployeeStatus(e.target.value as EmployeeStatusFilter); setEmployeeId(""); setPreview(null); setError(""); }}
                         >
                             <option value="active">Karyawan Aktif ({employeeCounts.active})</option>
                             <option value="inactive">Karyawan Nonaktif ({employeeCounts.inactive})</option>
@@ -348,7 +358,7 @@ export default function ReportsPage() {
                             id="report-division"
                             className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors"
                             value={divisionId}
-                            onChange={(e) => { setDivisionId(e.target.value); setPreview(null); setError(""); }}
+                            onChange={(e) => { setDivisionId(e.target.value); setDepartmentId(""); setEmployeeId(""); setPreview(null); setError(""); }}
                         >
                             <option value="">-- Semua Divisi --</option>
                             {sortedDivisions.map(d => (
@@ -364,7 +374,7 @@ export default function ReportsPage() {
                             id="report-department"
                             className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors disabled:opacity-50"
                             value={departmentId}
-                            onChange={(e) => { setDepartmentId(e.target.value); setPreview(null); setError(""); }}
+                            onChange={(e) => { setDepartmentId(e.target.value); setEmployeeId(""); setPreview(null); setError(""); }}
                             disabled={!!divisionId && filteredDepartments.length === 0}
                         >
                             <option value="">-- Semua Departemen --</option>

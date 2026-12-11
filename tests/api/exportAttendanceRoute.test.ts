@@ -105,5 +105,11 @@ describe("attendance matrix export", () => {
         ));
         expect(emptyRes.status).toBe(404);
         expect(mocks.attendanceFindMany).not.toHaveBeenCalled();
+
+        const badDateRes = await GET(new NextRequest(
+            "http://localhost/api/export?type=attendance&startDate=2026-09-30&endDate=2026-09-28&format=preview"
+        ));
+        expect(badDateRes.status).toBe(400);
+        expect(mocks.employeeFindMany).not.toHaveBeenCalled();
     });
 });
