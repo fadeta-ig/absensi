@@ -316,7 +316,7 @@ Seluruh endpoint cron wajib menyertakan header otorisasi rahasia: `Authorization
 ### K. Ekspor & Penarikan Laporan (`/api/export`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/export` | `GET` | Role `hr` | Penarikan data dan ekspor file laporan (Excel `.xlsx` atau JSON preview). Parameter wajib: `type` (`attendance`, `visits`, `overtime`, `leave`), `startDate` (`YYYY-MM-DD`), `endDate` (`YYYY-MM-DD`). Opsional: `mode=matrix`, `grouped=true`, `format=excel\|preview`, `divisionId`, `departmentId`, `employeeId`. Rentang waktu dihitung presisi menggunakan WIB offset (`+07:00`); sel tanggal matrix attendance mempertahankan jam masuk/pulang dan menambahkan catatan/alasan hari libur bila ada. |
+| `/api/export` | `GET` | Role `hr` | Penarikan data dan ekspor file laporan (Excel `.xlsx` atau JSON preview). Parameter wajib: `type` (`attendance`, `visits`, `overtime`, `leave`), `startDate` (`YYYY-MM-DD`), `endDate` (`YYYY-MM-DD`). Opsional: `mode=matrix`, `grouped=true`, `format=excel\|preview`, `status=active\|inactive\|all` (bawaan `active`), `divisionId` (mencocokkan `employee.divisionId` maupun fallback `departmentRel.divisionId`), `departmentId`, `employeeId`. Rentang waktu dihitung presisi menggunakan WIB offset (`+07:00`); sel tanggal matrix attendance mempertahankan jam masuk/pulang dan menambahkan catatan/alasan hari libur bila ada. |
 
 ### L. Task Meeting + Verifikasi (`/api/appointments/[id]/tasks`, `/api/employee/meeting-task*`, `/api/appointments/submissions`)
 | Rute | Metode | Akses | Deskripsi |

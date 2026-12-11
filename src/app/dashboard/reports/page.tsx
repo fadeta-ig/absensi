@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
     FileDown, FileSpreadsheet, Calendar,
     ClipboardList, MapPinned, Clock4, CalendarOff,
@@ -9,6 +9,29 @@ import {
 import { exportToPdfMatrix } from "@/lib/export";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+
+type EmployeeStatusFilter = "active" | "inactive" | "all";
+
+interface MasterDivision {
+    id: string;
+    name: string;
+    isActive?: boolean;
+}
+
+interface MasterDepartment {
+    id: string;
+    name: string;
+    divisionId: string;
+    isActive?: boolean;
+}
+
+interface MasterEmployee {
+    employeeId: string;
+    name: string;
+    departmentId: string;
+    divisionId?: string | null;
+    isActive?: boolean;
+}
 
 interface PreviewData {
     sheetName: string;
@@ -49,14 +72,15 @@ export default function ReportsPage() {
         const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
         return `${lastDay.getFullYear()}-${String(lastDay.getMonth() + 1).padStart(2, "0")}-${String(lastDay.getDate()).padStart(2, "0")}`;
     });
+    const [employeeStatus, setEmployeeStatus] = useState<EmployeeStatusFilter>("active");
     const [divisionId, setDivisionId] = useState("");
     const [departmentId, setDepartmentId] = useState("");
     const [employeeId, setEmployeeId] = useState("");
 
-    const [divisions, setDivisions] = useState<{ id: string, name: string }[]>([]);
-    const [departments, setDepartments] = useState<{ id: string, name: string, divisionId: string }[]>([]);
-    // NOTE: employees array from api/employees maps departmentRel to department and divisionRel to division. However, divisionId and departmentId are standard keys.
-    const [employees, setEmployees] = useState<{ employeeId: string, name: string, departmentId: string, divisionId: string }[]>([]);
+    const [divisions, setDivisions] = useState<MasterDivision[]>([]);
+    const [departments, setDepartments] = useState<MasterDepartment[]>([]);
+    // Integrasi penuh dengan master karyawan (aktif + nonaktif) agar HR dapat menarik laporan keduanya.
+    const [employees, setEmployees] = useState<MasterEmployee[]>([]);
 
     useEffect(() => {
         const loadFilters = async () => {
@@ -64,7 +88,7 @@ export default function ReportsPage() {
                 const [divisionsRes, departmentsRes, employeesRes] = await Promise.all([
                     fetch("/api/master/divisions"),
                     fetch("/api/master/departments"),
-                    fetch("/api/employees")
+                    fetch("/api/employees?status=all")
                 ]);
 
                 if (!divisionsRes.ok) throw new Error(await getResponseErrorMessage(divisionsRes, "Gagal memuat divisi untuk filter laporan."));
@@ -89,15 +113,47 @@ export default function ReportsPage() {
         void loadFilters();
     }, []);
 
-    const filteredDepartments = divisionId ? departments.filter(d => d.divisionId === divisionId) : departments;
-    const filteredEmployees = employees.filter(e => {
-         if (departmentId && e.departmentId !== departmentId) return false;
-         if (divisionId && e.divisionId !== divisionId) return false;
-         return true;
-    });
+    const sortedDivisions = useMemo(
+        () => [...divisions].sort((a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || a.name.localeCompare(b.name)),
+        [divisions]
+    );
+
+    const deptDivisionMap = useMemo(
+        () => new Map(departments.map((d) => [d.id, d.divisionId])),
+        [departments]
+    );
+
+    const filteredDepartments = useMemo(() => {
+        const list = divisionId ? departments.filter((d) => d.divisionId === divisionId) : departments;
+        return [...list].sort((a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || a.name.localeCompare(b.name));
+    }, [departments, divisionId]);
+
+    const employeeCounts = useMemo(() => {
+        let active = 0;
+        let inactive = 0;
+        for (const e of employees) {
+            if (e.isActive === false) inactive += 1;
+            else active += 1;
+        }
+        return { active, inactive, all: employees.length };
+    }, [employees]);
+
+    const filteredEmployees = useMemo(() => {
+        return employees.filter((e) => {
+            const isEmpActive = e.isActive !== false;
+            if (employeeStatus === "active" && !isEmpActive) return false;
+            if (employeeStatus === "inactive" && isEmpActive) return false;
+            if (departmentId && e.departmentId !== departmentId) return false;
+            if (divisionId) {
+                const effectiveDivisionId = e.divisionId || deptDivisionMap.get(e.departmentId) || "";
+                if (effectiveDivisionId !== divisionId) return false;
+            }
+            return true;
+        });
+    }, [employees, employeeStatus, departmentId, divisionId, deptDivisionMap]);
 
     useEffect(() => { setDepartmentId(""); setEmployeeId(""); }, [divisionId]);
-    useEffect(() => { setEmployeeId(""); }, [departmentId]);
+    useEffect(() => { setEmployeeId(""); }, [departmentId, employeeStatus]);
 
     const [loading, setLoading] = useState(false);
     const [preview, setPreview] = useState<PreviewData | null>(null);
@@ -109,6 +165,7 @@ export default function ReportsPage() {
         const useAttendanceModes = type === "attendance";
         const query: Record<string, string> = {
             type, startDate, endDate, format,
+            status: employeeStatus,
             grouped: String(useAttendanceModes && isGrouped && !isMatrix),
             mode: useAttendanceModes && isMatrix ? "matrix" : "",
         };
@@ -270,27 +327,68 @@ export default function ReportsPage() {
 
             {/* Filters & Actions */}
             <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] space-y-5">
-                {/* Parameter Organisasi */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Parameter Organisasi & Status Karyawan (Integrasi Master Data) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="flex flex-col gap-1.5">
-                        <label className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Divisi (Opsional)</label>
-                        <select className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors" value={divisionId} onChange={(e) => { setDivisionId(e.target.value); setPreview(null); }}>
+                        <label htmlFor="report-employee-status" className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Status Karyawan</label>
+                        <select
+                            id="report-employee-status"
+                            className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors"
+                            value={employeeStatus}
+                            onChange={(e) => { setEmployeeStatus(e.target.value as EmployeeStatusFilter); setPreview(null); setError(""); }}
+                        >
+                            <option value="active">Karyawan Aktif ({employeeCounts.active})</option>
+                            <option value="inactive">Karyawan Nonaktif ({employeeCounts.inactive})</option>
+                            <option value="all">Semua (Aktif &amp; Nonaktif) ({employeeCounts.all})</option>
+                        </select>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                        <label htmlFor="report-division" className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Divisi (Opsional)</label>
+                        <select
+                            id="report-division"
+                            className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors"
+                            value={divisionId}
+                            onChange={(e) => { setDivisionId(e.target.value); setPreview(null); setError(""); }}
+                        >
                             <option value="">-- Semua Divisi --</option>
-                            {divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                            {sortedDivisions.map(d => (
+                                <option key={d.id} value={d.id}>
+                                    {d.name}{d.isActive === false ? " (Nonaktif)" : ""}
+                                </option>
+                            ))}
                         </select>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <label className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Departemen (Opsional)</label>
-                        <select className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors disabled:opacity-50" value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setPreview(null); }} disabled={!!divisionId && filteredDepartments.length === 0}>
+                        <label htmlFor="report-department" className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Departemen (Opsional)</label>
+                        <select
+                            id="report-department"
+                            className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors disabled:opacity-50"
+                            value={departmentId}
+                            onChange={(e) => { setDepartmentId(e.target.value); setPreview(null); setError(""); }}
+                            disabled={!!divisionId && filteredDepartments.length === 0}
+                        >
                             <option value="">-- Semua Departemen --</option>
-                            {filteredDepartments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                            {filteredDepartments.map(d => (
+                                <option key={d.id} value={d.id}>
+                                    {d.name}{d.isActive === false ? " (Nonaktif)" : ""}
+                                </option>
+                            ))}
                         </select>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <label className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Karyawan (Opsional)</label>
-                        <select className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors" value={employeeId} onChange={(e) => { setEmployeeId(e.target.value); setPreview(null); }}>
+                        <label htmlFor="report-employee" className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Karyawan (Opsional)</label>
+                        <select
+                            id="report-employee"
+                            className="form-select h-10 w-full text-sm rounded-lg border-[var(--border)] bg-[var(--secondary)] focus:bg-[var(--card)] transition-colors"
+                            value={employeeId}
+                            onChange={(e) => { setEmployeeId(e.target.value); setPreview(null); setError(""); }}
+                        >
                             <option value="">-- Semua Karyawan --</option>
-                            {filteredEmployees.map(e => <option key={e.employeeId} value={e.employeeId}>{e.name}</option>)}
+                            {filteredEmployees.map(e => (
+                                <option key={e.employeeId} value={e.employeeId}>
+                                    {e.name}{e.isActive === false ? " (Nonaktif)" : ""}
+                                </option>
+                            ))}
                         </select>
                     </div>
                 </div>
