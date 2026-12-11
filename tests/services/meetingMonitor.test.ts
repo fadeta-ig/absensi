@@ -275,5 +275,168 @@ describe("getKinerjaPantau", () => {
         const out = await getKinerjaPantau(empSession(), { from: "salah", to: "salah" });
         expect(out.period.from).toMatch(/^\d{4}-\d{2}-01$/);
         expect(out.data).toEqual([]);
+        expect(out.summary.totalEmployees).toBe(0);
+        expect(out.focusCounts).toEqual({ all: 0, attention: 0, onProgress: 0, onTime: 0 });
+    });
+
+    it("menyusun timeline lengkap baca-saja, stepper, privasi lampiran, dan summary fokus server", async () => {
+        monitorIds(["ID-007"]);
+        const now = Date.now();
+        const opDone = taskRow({
+            id: "t-op-full",
+            title: "Audit stok gudang",
+            detail: "Cek seluruh rak utama dan foto berita acara.",
+            sourceType: "OPERASIONAL",
+            appointmentId: null,
+            appointment: null,
+            createdAt: new Date(now - 10 * DAY),
+            assignerEmployeeId: "ID-001",
+            assigner: { name: "Ir. Budi Santoso, M.T." },
+            assignees: [
+                {
+                    employeeId: "ID-007",
+                    status: "SELESAI",
+                    acceptanceRespondedAt: new Date(now - 9 * DAY),
+                    completedAt: new Date(now - 2 * DAY),
+                    employee: emp("Ani Wijaya, S.T."),
+                },
+            ],
+            deadlineHistory: [
+                { sequence: 1, deadlineDate: new Date(now + 1 * DAY), createdAt: new Date(now - 10 * DAY), createdBy: "ID-001", reason: null },
+                { sequence: 2, deadlineDate: new Date(now + 4 * DAY), createdAt: new Date(now - 7 * DAY), createdBy: "ID-001", reason: "Menunggu kiriman vendor" },
+            ],
+            submissions: [
+                {
+                    id: "sub-1",
+                    employeeId: "ID-007",
+                    attemptNo: 1,
+                    verdict: "DIREVISI",
+                    note: "Rekap awal rak A",
+                    createdAt: new Date(now - 6 * DAY),
+                    resubmitDueAt: new Date(now - 1 * DAY),
+                    verifiedBy: "ID-001",
+                    verifiedAt: new Date(now - 5 * DAY),
+                    verifyNote: "Tambahkan foto rak B",
+                    _count: { attachments: 2 },
+                },
+                {
+                    id: "sub-2",
+                    employeeId: "ID-007",
+                    attemptNo: 2,
+                    verdict: "DITERIMA",
+                    note: "Sudah lengkap rak A & B",
+                    createdAt: new Date(now - 3 * DAY),
+                    resubmitDueAt: null,
+                    verifiedBy: "ID-001",
+                    verifiedAt: new Date(now - 2 * DAY),
+                    verifyNote: "Lengkap, terima kasih",
+                    _count: { attachments: 1 },
+                },
+            ],
+        });
+
+        const awaitingVerifyTask = taskRow({
+            id: "t-await-verify",
+            title: "Laporan mingguan",
+            createdAt: new Date(now - 4 * DAY),
+            assignees: [
+                {
+                    employeeId: "ID-008",
+                    status: "ON_PROGRESS",
+                    employee: emp("Citra Dewi"),
+                },
+            ],
+            deadlineHistory: [{ sequence: 1, deadlineDate: new Date(now + 2 * DAY), createdAt: new Date(now - 4 * DAY) }],
+            submissions: [
+                {
+                    id: "sub-c1",
+                    employeeId: "ID-008",
+                    attemptNo: 1,
+                    verdict: "PENDING",
+                    note: "Sudah diunggah",
+                    createdAt: new Date(now - 1 * DAY),
+                    resubmitDueAt: null,
+                    _count: { attachments: 1 },
+                },
+            ],
+        });
+
+        const overdueTask = taskRow({
+            id: "t-late",
+            title: "Perbaikan SOP",
+            createdAt: new Date(now - 8 * DAY),
+            assignees: [
+                {
+                    employeeId: "ID-009",
+                    status: "OPEN",
+                    employee: emp("Dedi Pratama"),
+                },
+            ],
+            deadlineHistory: [{ sequence: 1, deadlineDate: new Date(now - 2 * DAY), createdAt: new Date(now - 8 * DAY) }],
+            submissions: [],
+        });
+
+        mocked.meetingTask.findMany
+            .mockResolvedValueOnce([opDone, awaitingVerifyTask, overdueTask] as never)
+            .mockResolvedValueOnce([] as never);
+
+        const out = await getKinerjaPantau(empSession(), {});
+        expect(out.summary).toMatchObject({
+            totalEmployees: 3,
+            totalTasks: 3,
+            tepat: 2,
+            overdue: 1,
+            tunggakan: 1,
+            awaitingVerification: 1,
+        });
+        expect(out.focusCounts).toEqual({
+            all: 3,
+            attention: 1,
+            onProgress: 0,
+            onTime: 2,
+        });
+
+        const aniRow = out.data.find((r) => r.employeeId === "ID-007")!;
+        const task = aniRow.tasks[0];
+        expect(task.workflowStage).toBe("COMPLETED");
+        expect(task.extensionsCount).toBe(1);
+        expect(task.revisionCount).toBe(1);
+        expect(task.submissionCount).toBe(2);
+        expect(task.detail).toBe("Cek seluruh rak utama dan foto berita acara.");
+        expect(task.progressSteps.map((s) => `${s.label}:${s.state}`)).toEqual([
+            "Disetujui:done",
+            "Dikerjakan:done",
+            "Verifikasi:done",
+            "Selesai:done",
+        ]);
+        expect(task.timeline.map((e) => e.kind)).toEqual([
+            "CREATED",
+            "ACCEPTED",
+            "DEADLINE_EXTENDED",
+            "SUBMITTED",
+            "REVISION_REQUESTED",
+            "SUBMITTED",
+            "VERIFIED_DONE",
+        ]);
+        const firstSubmitEvent = task.timeline.find((e) => e.kind === "SUBMITTED");
+        expect(firstSubmitEvent?.meta?.attachmentsCount).toBe(2);
+        // Privasi ketat: tidak ada filePath atau attachment ID yang bocor di payload JSON.
+        const serialized = JSON.stringify(task);
+        expect(serialized).not.toContain("att-1");
+        expect(serialized).not.toContain("filePath");
+
+        const citraRow = out.data.find((r) => r.employeeId === "ID-008")!;
+        expect(citraRow.awaitingVerification).toBe(1);
+        expect(citraRow.tasks[0].workflowStage).toBe("AWAITING_VERIFICATION");
+        expect(citraRow.tasks[0].progressSteps[2]).toEqual({ key: "verify", label: "Verifikasi", state: "active" });
+
+        // Filter fokus ATTENTION hanya menampilkan karyawan dengan overdue/tunggakan, namun focusCounts tetap utuh.
+        mocked.meetingTask.findMany
+            .mockResolvedValueOnce([opDone, awaitingVerifyTask, overdueTask] as never)
+            .mockResolvedValueOnce([] as never);
+        const attentionOnly = await getKinerjaPantau(empSession(), { focus: "ATTENTION" });
+        expect(attentionOnly.total).toBe(1);
+        expect(attentionOnly.data[0].employeeId).toBe("ID-009");
+        expect(attentionOnly.focusCounts).toEqual({ all: 3, attention: 1, onProgress: 0, onTime: 2 });
     });
 });

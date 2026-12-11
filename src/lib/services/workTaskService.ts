@@ -135,14 +135,34 @@ export async function getWorkTaskById(session: SessionPayload, taskId: string): 
     return withSource(task, viewer, assetTicketContext);
 }
 
-/** Pantau Tugas: agregasi monitoring per sumber (tahap ini Appointments). */
+/** Pantau Tugas: agregasi monitoring per sumber (E-Meeting & Operasional). */
 export async function getWorkTaskMonitoring(
     session: SessionPayload,
-    filters: { from?: string; to?: string; sourceType?: string; q?: string; division?: string; page?: number; limit?: number }
+    filters: { from?: string; to?: string; sourceType?: string; q?: string; division?: string; focus?: string; page?: number; limit?: number }
 ) {
     if (filters.sourceType && filters.sourceType !== WORK_TASK_SOURCE_APPOINTMENTS && filters.sourceType !== WORK_TASK_SOURCE_OPERATIONAL) {
         const limit = Math.min(Math.max(filters.limit ?? 10, 1), 50);
-        return { data: [], tunggakanLalu: [], period: { from: filters.from ?? "", to: filters.to ?? "" }, total: 0, page: 1, limit, totalPages: 1, divisions: [] as string[] };
+        return {
+            data: [],
+            tunggakanLalu: [],
+            period: { from: filters.from ?? "", to: filters.to ?? "" },
+            total: 0,
+            page: 1,
+            limit,
+            totalPages: 1,
+            divisions: [] as string[],
+            summary: {
+                totalEmployees: 0,
+                totalTasks: 0,
+                tepat: 0,
+                overdue: 0,
+                tunggakan: 0,
+                onProgress: 0,
+                awaitingVerification: 0,
+                avgKetepatan: null as number | null,
+            },
+            focusCounts: { all: 0, attention: 0, onProgress: 0, onTime: 0 },
+        };
     }
     return getKinerjaPantau(session, filters);
 }

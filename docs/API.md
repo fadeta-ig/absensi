@@ -350,7 +350,7 @@ Endpoint kanonik pengelolaan task lintas sumber (`APPOINTMENTS` E-Meeting dan `O
 | `/api/my-tasks/submissions/[submissionId]/verify` | `PATCH` | Pemberi/GA | `TERIMA`/`REVISI` sama seperti verifikasi task meeting. |
 | `/api/my-tasks/submissions/attachments/[attachmentId]` | `GET` | Pengumpul/pemberi/WIG002 | Unduh lampiran (monitor tidak termasuk). |
 | `/api/my-tasks/verifications` | `GET` | Pemberi | Antrean tugas menunggu verifikasi saya. |
-| `/api/my-tasks/monitoring` | `GET` | Pemantau/WIG002 | Pantau Tugas: ketepatan per karyawan ter-pagination (`from/to`, `source`, filter server `q`/`division`, `page`/`limit` maks 50 bawaan 10; respons `total/page/limit/totalPages/divisions`). |
+| `/api/my-tasks/monitoring` | `GET` | Pemantau/WIG002 | Pantau Tugas: ketepatan & timeline baca-saja per karyawan ter-pagination (`from/to`, `source`, filter server `q`/`division`/`focus=ATTENTION\|ON_PROGRESS\|ON_TIME`, `page`/`limit` maks 50 bawaan 10; respons `total/page/limit/totalPages/divisions/summary/focusCounts` + tiap task membawa `workflowStage`, `progressSteps`, `currentProgressHeadline`, `timeline` kronologis dengan jumlah lampiran saja tanpa path/ID berkas). |
 | `/api/my-tasks/capabilities` | `GET` | Karyawan | `{ canMonitor }` untuk gating menu Pantau Tugas. |
 
 ### N. Stressmeter & Ruang Sharing Anonim (`/api/employee/stressmeter/*`, `/api/stressmeter/*`)
