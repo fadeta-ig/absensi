@@ -957,7 +957,7 @@ export async function getKinerjaPantau(
                     verifiedBy: true,
                     verifiedAt: true,
                     verifyNote: true,
-                    attachments: { select: { id: true } },
+                    _count: { select: { attachments: true } },
                 },
             },
         },
@@ -967,17 +967,32 @@ export async function getKinerjaPantau(
     for (const t of taskRows) {
         const originalDue = t.deadlineHistory[0]?.deadlineDate ?? null;
         if (!originalDue) continue;
+        // Pre-indeks submission per penerima & normalisasi deadlineHistory sekali per task (O(S + A)).
+        const submissionsByEmp = new Map<string, (typeof t.submissions)[number][]>();
+        for (const s of t.submissions) {
+            const list = submissionsByEmp.get(s.employeeId);
+            if (list) list.push(s);
+            else submissionsByEmp.set(s.employeeId, [s]);
+        }
+        const normalizedDeadlines = t.deadlineHistory.map((d) => ({
+            sequence: d.sequence,
+            deadlineDate: d.deadlineDate,
+            reason: d.reason ?? null,
+            createdBy: d.createdBy ?? null,
+            createdAt: d.createdAt ?? null,
+        }));
+        const sourceType = t.sourceType ?? "APPOINTMENTS";
+        const meetingTitle = sourceType === "OPERASIONAL" ? "Operasional" : (t.appointment?.title ?? "Meeting");
+        const assignerName = t.assigner?.name ?? t.assignerEmployeeId ?? "Admin GA";
+
         for (const a of t.assignees) {
             if (a.status === "DIBATALKAN" || a.status === "DITOLAK") continue;
             const emp = a.employee;
             if (!emp || !emp.isActive) continue;
             if ((PANTAU_EXCLUDED_EMPLOYEE_IDS as readonly string[]).includes(a.employeeId)) continue;
-            const mine = t.submissions.filter((s) => s.employeeId === a.employeeId);
+            const mine = submissionsByEmp.get(a.employeeId) ?? [];
             const { status, firstSubmitAt, belumTuntas, masihBerjalan } = classifyPantauTask(mine, originalDue, now);
             const selisihHari = firstSubmitAt ? Math.round((originalDue.getTime() - firstSubmitAt.getTime()) / 86_400_000) : null;
-            const sourceType = t.sourceType ?? "APPOINTMENTS";
-            const meetingTitle = sourceType === "OPERASIONAL" ? "Operasional" : (t.appointment?.title ?? "Meeting");
-            const assignerName = t.assigner?.name ?? t.assignerEmployeeId ?? "Admin GA";
             const empName = emp.name ?? a.employeeId;
             const timelineResult = buildMonitorTaskTimeline({
                 taskId: t.id,
@@ -993,13 +1008,7 @@ export async function getKinerjaPantau(
                     acceptanceRespondedAt: a.acceptanceRespondedAt ?? null,
                     completedAt: a.completedAt ?? null,
                 },
-                deadlineHistory: t.deadlineHistory.map((d) => ({
-                    sequence: d.sequence,
-                    deadlineDate: d.deadlineDate,
-                    reason: d.reason ?? null,
-                    createdBy: d.createdBy ?? null,
-                    createdAt: d.createdAt ?? null,
-                })),
+                deadlineHistory: normalizedDeadlines,
                 submissions: mine.map((s) => ({
                     id: s.id,
                     attemptNo: s.attemptNo,
@@ -1010,8 +1019,8 @@ export async function getKinerjaPantau(
                     verifiedBy: s.verifiedBy ?? null,
                     verifiedAt: s.verifiedAt ?? null,
                     verifyNote: s.verifyNote ?? null,
-                    // Privasi pemantau: hanya hitung jumlah, tanpa path/ID file.
-                    attachmentsCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
+                    // Privasi pemantau: SQL COUNT murni, tidak pernah mengambil baris/path/ID lampiran.
+                    attachmentsCount: s._count?.attachments ?? 0,
                 })),
                 assessment: { status, selisihHari, masihBerjalan, belumTuntas },
                 now,

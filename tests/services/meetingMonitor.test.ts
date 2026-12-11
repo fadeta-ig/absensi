@@ -317,7 +317,7 @@ describe("getKinerjaPantau", () => {
                     verifiedBy: "ID-001",
                     verifiedAt: new Date(now - 5 * DAY),
                     verifyNote: "Tambahkan foto rak B",
-                    attachments: [{ id: "att-1" }, { id: "att-2" }],
+                    _count: { attachments: 2 },
                 },
                 {
                     id: "sub-2",
@@ -330,7 +330,7 @@ describe("getKinerjaPantau", () => {
                     verifiedBy: "ID-001",
                     verifiedAt: new Date(now - 2 * DAY),
                     verifyNote: "Lengkap, terima kasih",
-                    attachments: [{ id: "att-3" }],
+                    _count: { attachments: 1 },
                 },
             ],
         });
@@ -356,7 +356,7 @@ describe("getKinerjaPantau", () => {
                     note: "Sudah diunggah",
                     createdAt: new Date(now - 1 * DAY),
                     resubmitDueAt: null,
-                    attachments: [{ id: "att-c1" }],
+                    _count: { attachments: 1 },
                 },
             ],
         });

@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { ChevronDown, ClipboardCheck, Clock, History } from "lucide-react";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { stripGelar } from "@/lib/utils/formatters";
@@ -27,7 +28,7 @@ interface MonitorEmployeeCardProps {
  * Ketika dibuka, setiap tugas tampil dengan stepper progres 4 tahap, strip progres
  * terkini 1 baris, dan tombol utama "Detail & Timeline (N)" seperti /employee/assets.
  */
-export default function MonitorEmployeeCard({
+function MonitorEmployeeCard({
     row,
     expanded,
     onToggleExpand,
@@ -227,3 +228,5 @@ export default function MonitorEmployeeCard({
         </article>
     );
 }
+
+export default memo(MonitorEmployeeCard);
