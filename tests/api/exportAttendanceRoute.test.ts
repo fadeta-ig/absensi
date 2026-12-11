@@ -28,7 +28,7 @@ import { GET } from "@/app/api/export/route";
 describe("attendance matrix export", () => {
     beforeEach(() => {
         vi.resetAllMocks();
-        mocks.requireAuth.mockResolvedValue({ role: "hr" });
+        mocks.requireAuth.mockResolvedValue({ role: "hr", permissions: ["hr.manage"] });
         mocks.employeeFindMany.mockResolvedValue([{
             employeeId: "EMP001",
             name: "Budi",
@@ -59,5 +59,51 @@ describe("attendance matrix export", () => {
         expect(payload.data[0]["09-28"]).toBe(
             "23:00\n07:00\nCatatan: Tugas inventaris\nAlasan libur: Piket akhir pekan"
         );
+        // Default status filter adalah karyawan aktif
+        expect(mocks.employeeFindMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({ isActive: true }),
+            })
+        );
+    });
+
+    it("supports status=inactive and status=all as well as master division fallback via department", async () => {
+        const inactiveRes = await GET(new NextRequest(
+            "http://localhost/api/export?type=attendance&startDate=2026-09-28&endDate=2026-09-28&mode=matrix&format=preview&status=inactive&divisionId=div-1"
+        ));
+        expect(inactiveRes.status).toBe(200);
+        expect(mocks.employeeFindMany).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                where: {
+                    isActive: false,
+                    OR: [
+                        { divisionId: "div-1" },
+                        { divisionId: null, departmentRel: { divisionId: "div-1" } },
+                    ],
+                },
+            })
+        );
+
+        const allRes = await GET(new NextRequest(
+            "http://localhost/api/export?type=attendance&startDate=2026-09-28&endDate=2026-09-28&mode=matrix&format=preview&status=all"
+        ));
+        expect(allRes.status).toBe(200);
+        const allWhere = mocks.employeeFindMany.mock.calls.at(-1)?.[0]?.where as Record<string, unknown>;
+        expect(allWhere).not.toHaveProperty("isActive");
+    });
+
+    it("rejects invalid status with 400 and returns 404 early when no employees match filter", async () => {
+        const invalidRes = await GET(new NextRequest(
+            "http://localhost/api/export?type=attendance&startDate=2026-09-28&endDate=2026-09-28&status=invalid&format=preview"
+        ));
+        expect(invalidRes.status).toBe(400);
+        expect(mocks.employeeFindMany).not.toHaveBeenCalled();
+
+        mocks.employeeFindMany.mockResolvedValueOnce([]);
+        const emptyRes = await GET(new NextRequest(
+            "http://localhost/api/export?type=attendance&startDate=2026-09-28&endDate=2026-09-28&status=inactive&format=preview"
+        ));
+        expect(emptyRes.status).toBe(404);
+        expect(mocks.attendanceFindMany).not.toHaveBeenCalled();
     });
 });

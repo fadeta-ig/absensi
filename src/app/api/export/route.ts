@@ -10,6 +10,10 @@ interface ExportRow {
     [key: string]: string | number | null | undefined;
 }
 
+type EmployeeStatusFilter = "active" | "inactive" | "all";
+const VALID_EMPLOYEE_STATUSES = new Set<EmployeeStatusFilter>(["active", "inactive", "all"]);
+const VALID_REPORT_TYPES = new Set(["attendance", "visits", "overtime", "leave"]);
+
 // Date/time helpers now imported from @/lib/utils (toDateDisplay, toTimeString)
 // Alias for backward compatibility within this file
 const toDateStr = toDateDisplay;
@@ -29,6 +33,7 @@ export async function GET(request: NextRequest) {
         const divisionId = searchParams.get("divisionId") || undefined;
         const departmentId = searchParams.get("departmentId") || undefined;
         const employeeId = searchParams.get("employeeId") || undefined;
+        const statusParam = searchParams.get("status") || "active";
         const isGrouped = searchParams.get("grouped") === "true";
         const mode = searchParams.get("mode"); // matrix
         const format = searchParams.get("format") || "excel";
@@ -36,6 +41,15 @@ export async function GET(request: NextRequest) {
         if (!type || !startDateStr || !endDateStr) {
             return NextResponse.json({ error: "Parameter tipe data, tanggal mulai, dan selesai harus diisi." }, { status: 400 });
         }
+
+        if (!VALID_REPORT_TYPES.has(type)) {
+            return NextResponse.json({ error: "Tipe laporan tidak valid. Gunakan: attendance, visits, overtime, atau leave." }, { status: 400 });
+        }
+
+        if (!VALID_EMPLOYEE_STATUSES.has(statusParam as EmployeeStatusFilter)) {
+            return NextResponse.json({ error: "Filter status karyawan tidak valid. Gunakan: active, inactive, atau all." }, { status: 400 });
+        }
+        const employeeStatus = statusParam as EmployeeStatusFilter;
 
         // Explicit WIB offset (+07:00) ensures consistent boundaries regardless of server timezone
         const startDate = new Date(`${startDateStr}T00:00:00+07:00`);
@@ -60,7 +74,15 @@ export async function GET(request: NextRequest) {
 
         const employees = await prisma.employee.findMany({
             where: {
-                ...(divisionId ? { divisionId } : {}),
+                ...(employeeStatus === "all" ? {} : { isActive: employeeStatus === "active" }),
+                ...(divisionId
+                    ? {
+                        OR: [
+                            { divisionId },
+                            { divisionId: null, departmentRel: { divisionId } },
+                        ],
+                    }
+                    : {}),
                 ...(departmentId ? { departmentId } : {}),
                 ...(employeeId ? { employeeId } : {})
             },
@@ -69,6 +91,10 @@ export async function GET(request: NextRequest) {
         });
         const empMap = new Map(employees.map((e) => [e.employeeId, e]));
         const validEmpIds = employees.map(e => e.employeeId);
+
+        if (validEmpIds.length === 0) {
+            return NextResponse.json({ error: "Tidak ditemukan data untuk periode ini." }, { status: 404 });
+        }
 
         let rows: ExportRow[] = [];
         let sheetName = "";
