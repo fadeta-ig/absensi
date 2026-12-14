@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta rute API, struktur endpoint, dan kontrak payload HTTP.  
 > **Source of Truth**: Route Handlers di `src/app/api/**/route.ts` dan middleware `src/lib/middleware/apiGuard.ts`.  
-> **Last Verified**: 2026-12-04
+> **Last Verified**: 2026-12-14
 
 Dokumen ini mendokumentasikan konvensi antarmuka API RESTful, pola guard otorisasi, struktur envelope data, dan direktori endpoint backend platform **WITS (Wijaya Integrated Talent System)**.
 
@@ -10,7 +10,7 @@ Dokumen ini mendokumentasikan konvensi antarmuka API RESTful, pola guard otorisa
 
 ## 1. Konvensi & Protokol Envelope API
 
-Seluruh endpoint backend mengimplementasikan format envelope standar JSON untuk menjamin konsistensi integrasi antara frontend dan backend:
+Endpoint backend memakai pola respons yang terstandarisasi pada helper `src/lib/middleware/apiGuard.ts`. Endpoint baru mengadopsi envelope `{ "success": true, "data": ... }`, sedangkan sejumlah endpoint domain/legacy mengembalikan payload JSON domain secara langsung — pertahankan bentuk respons masing-masing endpoint saat memodifikasi.
 
 ### A. Respons Sukses
 ```json
@@ -23,49 +23,73 @@ Seluruh endpoint backend mengimplementasikan format envelope standar JSON untuk 
 }
 ```
 
-### B. Respons Error
+### B. Respons Error Standar (`apiGuard.ts`)
+- **Validasi Input (`400 Bad Request` dari `validateBody`)**:
 ```json
 {
-  "success": false,
-  "error": {
-    "code": "BAD_REQUEST",
-    "message": "Deskripsi kegagalan permintaan yang dapat dibaca manusia"
-  }
+  "error": "Data tidak valid",
+  "details": ["Pesan validasi Zod 1", "Pesan validasi Zod 2"]
 }
 ```
+- **Error Umum (`400`/`401`/`403`/`404`/`409`/`422`/`500`)**:
+```json
+{
+  "error": "Deskripsi kegagalan permintaan yang dapat dibaca manusia"
+}
+```
+*(Catatan: beberapa endpoint domain seperti roster shift, koreksi presensi, dan cuti juga menyertakan field `code` opsional, dan `429` dari `rateLimit.ts` menyertakan `retryAfter`.)*
 
 ### C. Kode Status HTTP Standar
 - `200 OK`: Permintaan berhasil diproses.
 - `201 Created`: Entitas baru berhasil dibuat (misal pendaftaran aset atau pembuatan user baru).
 - `400 Bad Request`: Format payload tidak valid atau parameter wajib tidak ada.
-- `401 Unauthorized`: Cookie sesi tidak ditemukan atau tanda tangan JWT tidak valid.
-- `403 Forbidden`: Pengguna terautentikasi tetapi tidak memiliki *atomic permission* yang diperlukan.
+- `401 Unauthorized`: Cookie sesi tidak ditemukan, tidak aktif, atau tanda tangan JWT tidak valid (helper `unauthorizedResponse()` turut menghapus cookie `session`).
+- `403 Forbidden`: Pengguna terautentikasi tetapi tidak memiliki permission yang diperlukan.
 - `404 Not Found`: Sumber daya yang diminta tidak ditemukan di database.
-- `429 Too Many Requests`: Melampaui batas frekuensi percobaan login (*rate limiting*).
-- `500 Internal Server Error`: Kesalahan yang tidak tertangani pada layer server atau database.
+- `409 Conflict`: Konflik status/duplikasi data (misal clock-in ganda, overlap roster, atau konflik pengajuan cuti).
+- `413 Payload Too Large`: Ukuran body/berkas melebihi batas setting upload.
+- `422 Unprocessable Entity`: Prasyarat bisnis/aktor tidak terpenuhi.
+- `429 Too Many Requests`: Melampaui batas frekuensi percobaan (`rateLimit.ts`).
+- `500 Internal Server Error`: Kesalahan yang tidak tertangani pada layer server atau database (`serverErrorResponse()`).
 
 ---
 
 ## 2. Mekanisme Proteksi Endpoint (`apiGuard.ts`)
 
-Rute API dilindungi secara deklaratif menggunakan pembungkus (*wrapper*) `apiGuard` yang diekspor dari `src/lib/middleware/apiGuard.ts`:
+Rute API tidak menggunakan wrapper HOF, melainkan memanggil helper prosedural yang diekspor dari `src/lib/middleware/apiGuard.ts` dan predikat izin dari `src/lib/permissions.ts`:
 
 ```typescript
-import { apiGuard } from "@/lib/middleware/apiGuard";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  requireAuth,
+  unauthorizedResponse,
+  forbiddenResponse,
+  validateBody,
+  serverErrorResponse,
+} from "@/lib/middleware/apiGuard";
+import { canManageHr } from "@/lib/permissions";
 
-export const POST = apiGuard(
-  async (request, context, user) => {
-    // Handler hanya dieksekusi jika pengguna memiliki sesi valid dan izin yang sesuai
+export async function POST(request: NextRequest) {
+  const session = await requireAuth();
+  if (!session) return unauthorizedResponse();
+  if (!canManageHr(session)) return forbiddenResponse();
+
+  const parsed = await validateBody(request, mySchema);
+  if ("error" in parsed) return parsed.error;
+
+  try {
+    const result = await myDomainService(parsed.data, session);
     return NextResponse.json({ success: true, data: result });
-  },
-  {
-    requiredPermissions: ["attendance:create"], // Hak akses atomik yang diwajibkan
+  } catch (err) {
+    return serverErrorResponse("MyModulePOST", err, { userId: session.userId });
   }
-);
+}
 ```
 
-- Parameter `user` bertipe `UserPrincipal` menyuntikkan konteks pengguna aktif (`userId`, `username`, `roles`, `permissions`, `employeeId`).
-- Endpoint publik (seperti login) memanggil handler langsung tanpa wrapper `apiGuard`.
+- `requireAuth()` memanggil `getActiveSession()` dan mengembalikan `SessionPayload | null` (memuat `userId`, `username`, `employeeId`, `roles`, `permissions`, `sessionVersion`, dll.).
+- Untuk request `multipart/form-data`, gunakan `parseFormData(request, context)` sebelum validasi file/field; untuk JSON manual, gunakan `parseJsonBody(request, context)` atau `validateBody(request, schema)`.
+- Untuk modul Equipment, guard terkhusus tersedia di `src/lib/middleware/equipmentGuard.ts` (`requireGaEquipmentAdminAuth`, `requireEquipmentSettingsAuth`, `requireEmployeeEquipmentAuth`, `requireEquipmentPortalAuth`).
+- Endpoint publik (seperti login atau ringkasan QR aset) tidak memanggil `requireAuth()`, tetapi tetap dapat memanggil `checkLoginRateLimit` / `checkRateLimit` dan `validateBody`.
 
 ---
 
@@ -79,7 +103,7 @@ export const POST = apiGuard(
 | `/api/auth/me` | `GET` | Autentikasi | Mengambil identitas sesi, daftar role, dan daftar permissions aktif. |
 | `/api/auth/profile` | `GET`, `PUT` | Autentikasi | Membaca profil pribadi (`Cache-Control: private, no-store`) dilengkapi `leaveBalance` otoritatif paralel dari `leaveBalanceService`; `PUT` hanya `phone` (foto avatar dikelola HR, kirim field lain → `400`). |
 | `/api/auth/change-password` | `POST` | Autentikasi | Mengganti kata sandi dan menaikkan nilai `session_version`. |
-| `/api/auth/send-password` | `POST` | `users:manage` | Mengirimkan kredensial akun baru via email SMTP ke pegawai terkait. |
+| `/api/auth/send-password` | `POST` | `hr.manage` (`canManageHr`) | Mengirimkan kredensial akun baru via email SMTP ke pegawai terkait. |
 | `/api/auth/passkeys/register-options` | `POST` | Autentikasi | Menerbitkan tantangan pendaftaran perangkat passkey. |
 | `/api/auth/passkeys/register-verify` | `POST` | Autentikasi | Verifikasi + simpan kredensial passkey (`CREATE_PASSKEY`). |
 | `/api/auth/passkeys` | `GET` | Autentikasi | Daftar perangkat passkey milik sendiri (metadata saja). |
@@ -108,13 +132,13 @@ export const POST = apiGuard(
 ### C. Manajemen Karyawan (`/api/employees`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/employees` | `GET`, `POST`, `PUT` | `employees:read`, `create`, `manage` | Katalog master karyawan, penambahan pegawai baru (mencatat `OPENING_BALANCE` ke `leave_balance_ledgers`), dan pembaruan profil (`PUT` tidak menerima mutasi `usedLeave` agar tidak menimpa saldo cuti dengan nilai basi; perubahan `totalLeave` mencatat `ENTITLEMENT_UPDATE`). |
-| `/api/employees/[id]` | `GET`, `PUT`, `DELETE`| `employees:manage` | Detail data lengkap (termasuk ringkasan saldo cuti otoritatif `leaveBalance` dari `getEmployeeLeaveSummary`), pembaruan biodata, dan arsip data karyawan. |
-| `/api/employees/[id]/documents`| `GET`, `POST` | `employees:documents` | Pengelolaan dokumen arsip kepegawaian (KTP, Ijazah, CV). |
-| `/api/employees/[id]/status` | `PUT` | `employees:status` | Mengubah status kerja pegawai (Permanen, Probation, Resign) & riwayat. |
+| `/api/employees` | `GET`, `POST`, `PUT` | `GET`: Autentikasi (`status !== "active"` wajib `hr.manage`); `POST`, `PUT`: `hr.manage` (`canManageHr`) | Katalog master karyawan, penambahan pegawai baru (mencatat `OPENING_BALANCE` ke `leave_balance_ledgers`), dan pembaruan profil (`PUT` tidak menerima mutasi `usedLeave` agar tidak menimpa saldo cuti dengan nilai basi; perubahan `totalLeave` mencatat `ENTITLEMENT_UPDATE`). |
+| `/api/employees/[id]` | `GET` | `hr.manage` (`canManageHr`) | Detail data lengkap 1 karyawan (termasuk ringkasan saldo cuti otoritatif `leaveBalance` dari `getEmployeeLeaveSummary`, aset dipegang, dokumen, dan data privat). |
+| `/api/employees/[id]/documents` | `GET`, `POST` | `hr.manage` (`canManageHr`) | Pengelolaan dokumen arsip kepegawaian (KTP, Ijazah, CV); hapus per item melalui `DELETE /api/employees/[id]/documents/[documentId]`. |
+| `/api/employees/[id]/status` | `GET`, `PATCH` | `hr.manage` (`canManageHr`) | Membaca riwayat (`GET`) dan mengubah status kerja pegawai (`PATCH`: Permanen, Probation, Resign, dll.) & riwayat. |
 | `/api/employees/[id]/avatar` | `PUT` | WIG001 + `hr.manage` | Unggah/hapus PAS foto karyawan (`{avatarUrl: data-URL JPG/PNG/WebP \| null}`); berkas lama tidak dihapus; audit `UPDATE_AVATAR`. |
-| `/api/employees/import` | `POST` | `employees:import` | Batch import data pegawai dari file lembar kerja Excel. |
-| `/api/employees/import/template`| `GET` | `employees:import` | Mengunduh template spreadsheet resmi untuk import data massal. |
+| `/api/employees/import` | `POST` | `hr.manage` (`canManageHr`) | Batch import data pegawai dari file lembar kerja Excel. |
+| `/api/employees/import/template`| `GET` | `hr.manage` (`canManageHr`) | Mengunduh template spreadsheet resmi untuk import data massal. |
 
 ### D. General Affairs & Manajemen Aset (`/api/assets`, `/api/ga`)
 Seluruh endpoint aset, tiket GA, dan kartu SIM memeriksa izin lewat `@/lib/permissions` dan helper `src/lib/services/assets/access.ts` (`isGaOperator` = `ga.manage` tanpa `hr.manage` untuk mutasi GA & visibilitas `COMPANY_OWNED`; `canReadGaAssets` = `asset.read || ga.manage || hr.manage` untuk akses baca) serta memetakan pelanggaran aturan domain (`AssetDomainError`) ke `400`/`404`/`409` dengan pesan Bahasa Indonesia.
@@ -197,25 +221,25 @@ Endpoint Inspeksi Harian memakai boundary yang lebih sempit: administrasi GA mem
 | `/api/ga/equipment/evidence/[id]` | `GET` | WIG002 / atasan | Serve berkas foto bukti. |
 | `/api/ga/equipment/qc-evidence` | `GET` | WIG002 / atasan | List foto QC per inspeksi (`?inspectionId=`, drill-down rekap). |
 | `/api/ga/equipment/qc-evidence/[id]` | `GET` | WIG002 / atasan | Serve berkas foto QC. |
-| `/api/employee/equipment/products` | `GET` | `employee.self` | Daftar produk aktif sesuai cakupan perusahaan sesi (`?company=WIG\|MKI`). |
-| `/api/employee/equipment/products/[id]/tools` | `GET` | `employee.self` | Daftar alat aktif pada produk dengan flag `assigned` (eksekusi vs read-only). |
-| `/api/employee/equipment/units` | `GET` | `employee.self` + ditugaskan | Unit yang ditugaskan + info terakhir dicek (`?productId=`). |
-| `/api/employee/equipment/units/[unitId]/history` | `GET` | `employee.self` + ditugaskan/QC/approver/atasan | Riwayat inspeksi satu unit lintas pelaksana (read-only, 20 terakhir). |
+| `/api/employee/equipment/products` | `GET` | `requireEquipmentPortalAuth` (`employee.self` / `outsource.portal` + modul) | Daftar produk aktif sesuai cakupan perusahaan sesi (`?company=WIG\|MKI`). |
+| `/api/employee/equipment/products/[id]/tools` | `GET` | `requireEquipmentPortalAuth` (`employee.self` / `outsource.portal` + modul) | Daftar alat aktif pada produk dengan flag `assigned` (eksekusi vs read-only). |
+| `/api/employee/equipment/units` | `GET` | `requireEquipmentPortalAuth` + ditugaskan (`equipment.execute` untuk OS) | Unit yang ditugaskan + info terakhir dicek (`?productId=`). |
+| `/api/employee/equipment/units/[unitId]/history` | `GET` | `requireEquipmentPortalAuth` + ditugaskan/QC/approver/atasan | Riwayat inspeksi satu unit lintas pelaksana (read-only, 20 terakhir). |
 | `/api/employee/equipment/capabilities` | `GET` | `employee.self` | Kapabilitas ringan untuk gating menu (`canExecute/canReview/canTopView/canApprove` + cakupan perusahaan). |
-| `/api/employee/equipment/overview` | `GET` | WIG002 / atasan (Top Viewer) | Rekap pantauan lintas unit + ringkasan (filter unit/status/tanggal). |
-| `/api/employee/equipment/inspections` | `GET`, `POST` | Employee yang ditugaskan | Mulai checklist unit yang ditugaskan (`POST {unitId}`) + riwayat milik sendiri (filter `?status=OPEN/SUBMITTED/DONE/APPROVED`). |
-| `/api/employee/equipment/inspections/[id]` | `GET` | Terlibat | Detail inspeksi + item + foto + info QC. |
-| `/api/employee/equipment/inspections/[id]/submit` | `POST` | Pelaksana | Kirim hasil (gate: semua dinilai + foto wajib lengkap). |
-| `/api/employee/equipment/inspections/[id]/cancel` | `POST` | Pemulai | Batalkan checklist Berjalan (`OPEN → CANCELLED`, riwayat dipertahankan). |
-| `/api/employee/equipment/items/[itemId]` | `PATCH` | Pelaksana | Nilai Lulus/Gagal + catatan. |
-| `/api/employee/equipment/evidence` | `GET`, `POST` | Terlibat | List + upload foto dokumentasi per inspeksi (`?inspectionId=`, maks 5). |
-| `/api/employee/equipment/evidence/[id]` | `GET` | Terlibat | Serve berkas foto. |
-| `/api/employee/equipment/approvals` | `GET` | Anggota QC | Antrean QC: semua SUBMITTED, terbaru di atas. |
-| `/api/employee/equipment/approvals/done` | `POST` | Anggota QC | DONE + catatan opsional; riwayat mencatat checked-by QC. |
-| `/api/employee/equipment/approvals/approve` | `POST` | Approver terdaftar (`equipment.approvers`, kuorum 1) | `DONE → APPROVED` final; satu arah tanpa reject. |
-| `/api/employee/equipment/approvals/pending-approval` | `GET` | Approver terdaftar | Antrean + riwayat: `?status=DONE/APPROVED/ALL&from=&to=` (tanggal WIB inklusif; DONE=checkedAt, APPROVED=approvedAt; tanpa tanggal = semua backlog). |
-| `/api/employee/equipment/qc-evidence` | `GET`, `POST` | Terlibat | List + upload foto QC (opsional, maks 5 per inspeksi). |
-| `/api/employee/equipment/qc-evidence/[id]` | `GET` | Terlibat | Serve berkas foto QC. |
+| `/api/employee/equipment/overview` | `GET` | WIG002 / atasan (`equipment.topViewers` atau OS `equipment.overview`) | Rekap pantauan lintas unit + ringkasan (filter unit/status/tanggal). |
+| `/api/employee/equipment/inspections` | `GET`, `POST` | Ditugaskan (`employee.self` / OS `equipment.execute`) | Mulai checklist unit yang ditugaskan (`POST {unitId}`) + riwayat milik sendiri (filter `?status=OPEN/SUBMITTED/DONE/APPROVED`). |
+| `/api/employee/equipment/inspections/[id]` | `GET` | Terlibat (`requireEquipmentPortalAuth`) | Detail inspeksi + item + foto + info QC. |
+| `/api/employee/equipment/inspections/[id]/submit` | `POST` | Pelaksana (`employee.self` / OS `equipment.execute`) | Kirim hasil (gate: semua dinilai + foto wajib lengkap). |
+| `/api/employee/equipment/inspections/[id]/cancel` | `POST` | Pemulai (`employee.self` / OS `equipment.execute`) | Batalkan checklist Berjalan (`OPEN → CANCELLED`, riwayat dipertahankan). |
+| `/api/employee/equipment/items/[itemId]` | `PATCH` | Pelaksana (`employee.self` / OS `equipment.execute`) | Nilai Lulus/Gagal + catatan. |
+| `/api/employee/equipment/evidence` | `GET`, `POST` | Terlibat (`requireEquipmentPortalAuth`) | List + upload foto dokumentasi per inspeksi (`?inspectionId=`, maks 5). |
+| `/api/employee/equipment/evidence/[id]` | `GET` | Terlibat (`requireEquipmentPortalAuth`) | Serve berkas foto. |
+| `/api/employee/equipment/approvals` | `GET` | Anggota QC (`employee.self` / OS `equipment.qc`) | Antrean QC: semua SUBMITTED, terbaru di atas. |
+| `/api/employee/equipment/approvals/done` | `POST` | Anggota QC (`employee.self` / OS `equipment.qc`) | DONE + catatan opsional; riwayat mencatat checked-by QC. |
+| `/api/employee/equipment/approvals/approve` | `POST` | Approver terdaftar (`equipment.approvers`, kuorum 1; internal / OS `equipment.approve`) | `DONE → APPROVED` final; satu arah tanpa reject. |
+| `/api/employee/equipment/approvals/pending-approval` | `GET` | Approver terdaftar (internal / OS `equipment.approve`) | Antrean + riwayat: `?status=DONE/APPROVED/ALL&from=&to=` (tanggal WIB inklusif; DONE=checkedAt, APPROVED=approvedAt; tanpa tanggal = semua backlog). |
+| `/api/employee/equipment/qc-evidence` | `GET`, `POST` | Terlibat (`requireEquipmentPortalAuth`) | List + upload foto QC (opsional, maks 5 per inspeksi). |
+| `/api/employee/equipment/qc-evidence/[id]` | `GET` | Terlibat (`requireEquipmentPortalAuth`) | Serve berkas foto QC. |
 | `/api/ga/greeting-settings` | `GET`, `POST` | WIG001 (`hr.manage`), WIG002 (`ga.manage`), atau karyawan editor terpilih | Daftar dan tambah aturan sapaan beranda employee. Setiap aturan: `name`, `greeting`, `subGreeting`, `authorName?` (opsional, maks 120), `startTime`/`endTime` (`HH:MM`, lintas hari bila selesai < mulai), `repeatWeekly` + `daysOfWeek` atau `specificDate`, `priority`, `isActive`. Cache baca 60 detik. |
 | `/api/ga/greeting-settings/[id]` | `PUT`, `DELETE` | WIG001, WIG002, atau karyawan editor terpilih | Ubah atau hapus satu aturan sapaan. `404` bila aturan tidak ditemukan. |
 | `/api/ga/greeting-settings/quotes` | `GET` | WIG001, WIG002, atau karyawan editor terpilih | Daftar quotes kiriman karyawan dari Stressmeter untuk kurasi & penjadwalan (`status`, `schedule=ACTIVE|SCHEDULED|EXPIRED`, `slot` termasuk `CUSTOM`, `search`, `page`, `limit`, `includePreview=1`), disertai `counts` per status & jadwal live (`ALL/PENDING/APPROVED/REJECTED/ACTIVE/SCHEDULED/EXPIRED`), `todayWib`, peta tayang 7 hari `upcomingPreview`, indikator `overlapCount`, dan identitas pengirim (`submitterName`, `employeeId`, `departmentName`) tanpa skor bintang Stressmeter (`Cache-Control: private, no-store`). |
@@ -262,61 +286,61 @@ Kontrak notulen penting:
 ### F. Penggajian & Pajak (`/api/payslips`, `/api/overtime`, `/api/bpjs`, `/api/pph21`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/payslips` | `GET`, `POST` | `payroll:read`, `create` | Daftar slip gaji bulanan dan pembuatan slip gaji tunggal. |
-| `/api/payslips/bulk` | `POST` | `payroll:bulk` | Pemrosesan massal penggajian seluruh pegawai aktif dalam satu periode. |
+| `/api/payslips` | `GET`, `POST`, `DELETE` | `GET`: `session.role === "hr"` atau `employeeId` sendiri; `POST`, `DELETE`: `session.role === "hr"` (legacy) | Daftar slip gaji bulanan, pembuatan slip gaji tunggal, dan penghapusan slip gaji. |
+| `/api/payslips/bulk` | `POST` | `session.role === "hr"` (legacy) | Pemrosesan massal penggajian seluruh pegawai aktif dalam satu periode. |
 | `/api/overtime` | `GET`, `POST`, `PUT`, `DELETE` | `employee.self` + `employeeId`, `hr.manage` (`PUT` HR / `DELETE` HR) | Pengajuan lembur mandiri, keputusan fallback HR (tanpa atasan langsung), dan aksi **HR Mengetahui** (`Cache-Control: private, no-store`). `GET ?withContext=1` mengembalikan `{ overtimes, directManager }` khusus milik sendiri (termasuk bagi akun HR yang terhubung `employeeId`); `GET` tanpa `withContext` mengembalikan seluruh data bagi `hr.manage` atau milik sendiri bagi karyawan. `POST` membuat pengajuan mandiri (`source: "employee_request"`), menetapkan `assignedManagerId` dari atasan langsung aktif (atau `null` fallback HR), dan mengirim Web Push (`overtimeNotify.ts`). `PUT` mendukung: (1) `action: "acknowledge"` (`id`/`ids[]`, khusus HR) untuk menandai `hrAcknowledgedAt`, (2) keputusan satuan/massal `approved`/`rejected` HR khusus baris tanpa atasan (`assignedManagerId == null`; menolak `403` bila ber-atasan langsung) dengan CAS `updateMany` dan auto-ack, serta (3) edit field pengajuan mandiri `pending` oleh pemilik. `DELETE` mengizinkan HR menghapus baris status apa pun dan pemilik membatalkan pengajuan mandiri `pending` miliknya. |
-| `/api/bpjs/calculate` | `POST` | `payroll:calculate` | Mesin simulasi penghitungan iuran BPJS Kesehatan dan Ketenagakerjaan. |
-| `/api/pph21/calculate` | `POST` | `payroll:calculate` | Mesin penghitungan pajak PPh 21 skema TER 2024 (Kategori A, B, C). |
+| `/api/bpjs/calculate` | `POST` | Autentikasi (`requireAuth()`) | Mesin simulasi penghitungan iuran BPJS Kesehatan dan Ketenagakerjaan. |
+| `/api/pph21/calculate` | `POST` | Autentikasi (`requireAuth()`) | Mesin penghitungan pajak PPh 21 skema TER 2024 (Kategori A, B, C). |
 
 ### G. Pelaporan Kunjungan Lapangan (`/api/visits`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/visits` | `GET`, `POST` | `visits:read`, `create` | Daftar riwayat kunjungan dan pelaporan kunjungan baru (Clock-In/Out). |
-| `/api/visits/photos/[photoId]`| `GET` | `visits:read` | Mengambil berkas foto kunjungan dinas yang telah distempel watermark. |
+| `/api/visits` | `GET`, `POST`, `PUT`, `DELETE` | Employee pemilik (`employeeId`) atau `session.role === "hr"` (`PUT` verifikasi khusus `hr`) | Daftar riwayat kunjungan, draft, clock-in/out kunjungan baru, pembaruan/verifikasi kunjungan, dan penghapusan kunjungan beserta fotonya. |
+| `/api/visits/photos/[photoId]`| `GET` | `hr.manage` (`canManageHr`) atau pemilik visit | Mengambil berkas foto kunjungan dinas yang telah distempel watermark. |
 
 ### H. Layanan Mandiri Karyawan (`/api/leave`, `/api/letter-requests`, `/api/todos`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/leave` | `GET`, `POST`, `PUT`, `DELETE` | `leave:read`, `create`, `hr.manage` (`PUT`/`DELETE`) | Pengajuan cuti (`annual`, `sick`, `personal`, `maternity`, `paternity`), persetujuan langsung HR (untuk karyawan tanpa atasan langsung), dan aksi **HR Mengetahui**. `GET` (`Cache-Control: private, no-store`) dengan `?withBalance=1` menyertakan saldo otoritatif (`leaveBalance`), batas unggah `maxAttachmentMb`, `directManager` aktif karyawan, serta status kehadiran hari ini (`hasAttendanceToday`, `todayWib`); daftar pengajuan juga diperkaya `leaveBalance` SSoT dan metadata peninjau (`assignedManager`, `decidedBy*`, `decisionNote`, `hrAcknowledged*`). `POST` menetapkan snapshot `assignedManagerId` dari atasan langsung aktif, menyimpan snapshot `workingDays`, mendukung batch `dates[]` maupun rentang `startDate`/`endDate`, menegakkan minimal `H+1` untuk `annual` dan mulai `H+0` (bebas jam, tolak masa lalu & `409 LEAVE_DATE_CONFLICT` bila sudah Clock-In hari ini) untuk `sick`/`personal`, memblokir hari libur nasional (`annual`/`sick`/`personal`), dan mengirim WebPush ke atasan langsung (atau HR bila tanpa atasan). `PUT` mendukung: (1) `action: "acknowledge"` (`id` atau `ids[]`) agar HR menandai pengajuan yang telah diputuskan atasan sebagai diketahui (`hrAcknowledgedAt`, audit `ACKNOWLEDGE_LEAVE_HR`), serta (2) keputusan satuan/massal `approved`/`rejected` khusus pengajuan tanpa atasan langsung (`assignedManagerId == null`, menolak `403 LEAVE_FORBIDDEN` bila pengajuan ber-atasan langsung) dengan CAS `updateMany` dan mutasi `leave_balance_ledgers`. `DELETE` (`?id=` atau `{ id }`, khusus `hr.manage`) melakukan hard delete atomik beserta pengembalian kuota + entri ledger `LEAVE_DELETED`. |
+| `/api/leave` | `GET`, `POST`, `PUT`, `DELETE` | `GET`/`POST`: Employee terkait atau `hr.manage`; `PUT`/`DELETE`: `hr.manage` | Pengajuan cuti (`annual`, `sick`, `personal`, `maternity`, `paternity`), persetujuan langsung HR (untuk karyawan tanpa atasan langsung), dan aksi **HR Mengetahui**. `GET` (`Cache-Control: private, no-store`) dengan `?withBalance=1` menyertakan saldo otoritatif (`leaveBalance`), batas unggah `maxAttachmentMb`, `directManager` aktif karyawan, serta status kehadiran hari ini (`hasAttendanceToday`, `todayWib`); daftar pengajuan juga diperkaya `leaveBalance` SSoT dan metadata peninjau (`assignedManager`, `decidedBy*`, `decisionNote`, `hrAcknowledged*`). `POST` menetapkan snapshot `assignedManagerId` dari atasan langsung aktif, menyimpan snapshot `workingDays`, mendukung batch `dates[]` maupun rentang `startDate`/`endDate`, menegakkan minimal `H+1` untuk `annual` dan mulai `H+0` (bebas jam, tolak masa lalu & `409 LEAVE_DATE_CONFLICT` bila sudah Clock-In hari ini) untuk `sick`/`personal`, memblokir hari libur nasional (`annual`/`sick`/`personal`), dan mengirim WebPush ke atasan langsung (atau HR bila tanpa atasan). `PUT` mendukung: (1) `action: "acknowledge"` (`id` atau `ids[]`) agar HR menandai pengajuan yang telah diputuskan atasan sebagai diketahui (`hrAcknowledgedAt`, audit `ACKNOWLEDGE_LEAVE_HR`), serta (2) keputusan satuan/massal `approved`/`rejected` khusus pengajuan tanpa atasan langsung (`assignedManagerId == null`, menolak `403 LEAVE_FORBIDDEN` bila pengajuan ber-atasan langsung) dengan CAS `updateMany` dan mutasi `leave_balance_ledgers`. `DELETE` (`?id=` atau `{ id }`, khusus `hr.manage`) melakukan hard delete atomik beserta pengembalian kuota + entri ledger `LEAVE_DELETED`. |
 | `/api/employee/leave-approvals` | `GET`, `PUT` | `employee.self` (Atasan Langsung) | Antrean dan eksekusi persetujuan cuti anggota tim langsung (`assignedManagerId = session.employeeId`, anti self-approval). `GET ?countOnly=1` mengembalikan `{ hasAccess, hasSubordinates, pendingCount, pendingByEmployeeId, totalAssigned }` untuk badge Monitoring Tim & kartu anggota; `GET` penuh mendukung filter opsional `?employeeId=` untuk tab Cuti di Profil 360 (`/employee/monitoring/[id]`) maupun daftar lengkap (`/employee/monitoring/cuti`), diperkaya `leaveBalance` SSoT. `PUT` memproses keputusan satuan (termasuk *partial approval* ubah tanggal & `decisionNote`) atau massal (`ids[]`), memotong kuota tahunan + menulis `leave_balance_ledgers` dalam transaksi CAS, mencatat audit `MANAGER_LEAVE_APPROVED`/`MANAGER_LEAVE_REJECTED`, dan mengirim WebPush ke pemohon serta HR (untuk diketahui). Menolak `403` bila bukan atasan langsung yang ditugaskan atau mencoba self-approval. |
 | `/api/employee/overtime-approvals` | `GET`, `POST`, `PUT` | `employee.self` + `employeeId` (Atasan Langsung) | Manajemen **Lembur Tim** untuk atasan langsung (`/employee/monitoring/lembur`, `Cache-Control: private, no-store`). `GET ?countOnly=1` mengembalikan `{ hasAccess, hasSubordinates, pendingCount, pendingByEmployeeId, totalAssigned }`; `GET` penuh mengembalikan `{ overtimes, subordinates, hasAccess, hasSubordinates, pendingCount }`. `POST` (**Flow Default Perintah Lembur**) membuat lembur batch (1–50 bawahan langsung aktif, non-self) berstatus langsung `approved` (`source: "manager_assigned"`, `hrAcknowledgedAt: null`), menghitung `overtimePay` PP 35/2021, mencatat audit `MANAGER_ASSIGN_OVERTIME`, serta mengirim Web Push ke setiap bawahan dan HR. `PUT` memproses keputusan satuan (mendukung `approvedHours`, `isHoliday`, `decisionNote`) atau massal (`ids[]`) pada pengajuan mandiri `pending` bawahan langsung, lalu mengirim Web Push ke pemohon dan HR (untuk diketahui). Menolak `action: "acknowledge"` dan self-approval dengan `403`. |
 | `/api/calendar/events?year=&month=&scope=&sources=` | `GET` | `employee.self` (`scope=employee`) atau `hr.manage` (`scope=hr`) | Endpoint terpadu **Kalender Global** berbasis provider registry (`companyCalendarService.ts`, `Cache-Control: private, no-store`). Menggabungkan sumber berbasis DB secara paralel (`Promise.allSettled`, fault-isolated) dalam format seragam `CalendarEvent[]` (`{ year, month, scope, serverWibDate, sources, failedSources, events }`). Otorisasi ditegakkan di server: `scope=employee` hanya mengembalikan cuti `approved` (nama tanpa gelar + `(CUTI)`) dan agenda WITS News yang lolos `isNewsVisibleToEmployee` (tautan `/employee/news?id=...`); `scope=hr` mengembalikan seluruh agenda WITS News, cuti `approved`/`pending` lengkap dengan jenisnya, dan ulang tahun karyawan aktif. |
 | `/api/employee/leave-calendar?year=&month=` | `GET` | `employee.self` | Endpoint kompatibilitas khusus cuti disetujui untuk klien PWA lama (`Cache-Control: private, no-store`); UI baru menggunakan `/api/calendar/events?scope=employee`. Mengembalikan hanya cuti/izin berstatus `approved` yang beririsan dengan bulan diminta (`year` 1995–2100, `month` 1–12; default bulan WIB saat ini) dalam bentuk ringkas `{ year, month, serverWibDate, items: [{ id, name, startDate, endDate }] }`. |
 | `/api/employee/quick-actions` | `GET`, `PUT` | `employee.self` | Preferensi **Menu Cepat** beranda `/employee` per akun (`UserAccount.homeQuickActions`, `Cache-Control: private, no-store`). `GET` mengembalikan `{ items, isCustom }` (fallback 7 bawaan sistem: `leave`, `payslip`, `overtime`, `visits`, `documents`, `appointments`, `my-tasks`). `PUT` menerima `{ items: string[] }` (1–7 ID kanonis tervalidasi katalog SSOT `employeeQuickActions.ts`, dedup, otomatis `null` bila sama dengan bawaan) atau `{ reset: true }`. |
 | `/api/leave/attachments/[filename]` | `GET` | Pemilik, Atasan Langsung (`assignedManagerId`), atau `hr.manage` | Serve berkas lampiran cuti privat dari disk (`private, no-store`, nosniff) bagi karyawan pemilik, atasan langsung yang ditugaskan pada pengajuan tersebut, atau HR. |
-| `/api/letter-requests` | `GET`, `POST`, `PUT` | `letters:read`, `create`| Permohonan surat keterangan resmi perusahaan (SK Kerja, Penghasilan). |
-| `/api/todos` | `GET`, `POST`, `PUT` | Autentikasi | Manajemen papan tugas personal karyawan (*personal todo list*). |
+| `/api/letter-requests` | `GET`, `POST`, `PATCH` | `GET`/`POST`: `employee.self` + `employeeId` atau `hr.manage`; `PATCH`: `hr.manage` | Permohonan surat keterangan resmi perusahaan (SK Kerja, Penghasilan, Masih Bekerja, BPJS) serta persetujuan/penolakan oleh HR. |
+| `/api/todos` | `GET`, `POST`, `PUT`, `DELETE` | Autentikasi + `employeeId` | Manajemen papan tugas personal karyawan (*personal todo list*). |
 | `/api/calendar/holidays?year=&month=` | `GET` | Autentikasi | Kalender libur global: nasional + cuti bersama (logic kalenderbali.com; hari daerah Bali dibuang). Primer data vendored `data/holidays/`, fallback upstream bila tahun belum ada. Envelope `{success, data: [{date, name, type}], year, month, source}`; tahun 1995–2100, bulan 1–12. |
 
 ### I. Master Data & Pengumuman (`/api/master`, `/api/news`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/master/divisions` | `GET`, `POST` | `master:manage` | Pengelolaan data divisi organisasi perusahaan. |
-| `/api/master/departments`| `GET`, `POST` | `master:manage` | Pengelolaan data departemen di bawah divisi. |
-| `/api/master/positions` | `GET`, `POST` | `master:manage` | Pengelolaan jabatan struktural dan fungsional. |
-| `/api/master/locations` | `GET`, `POST` | `master:manage` | Pengelolaan lokasi titik kantor dan radius geofence presensi. |
-| `/api/master/payroll-components`| `GET`, `POST`| `master:manage`| Komponen tunjangan dan potongan master gaji. |
+| `/api/master/divisions` | `GET`, `POST`, `PUT`, `DELETE` | `session.role === "hr"` (legacy) | Pengelolaan data divisi organisasi perusahaan. |
+| `/api/master/departments`| `GET`, `POST`, `PUT`, `DELETE` | `session.role === "hr"` (legacy) | Pengelolaan data departemen di bawah divisi. |
+| `/api/master/positions` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: Autentikasi; tulis (`POST`/`PUT`/`DELETE`): `session.role === "hr"` (legacy) | Pengelolaan jabatan struktural dan fungsional. |
+| `/api/master/locations` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: Autentikasi; tulis (`POST`/`PUT`/`DELETE`): `session.role === "hr"` (legacy) | Pengelolaan lokasi titik kantor dan radius geofence presensi. |
+| `/api/master/payroll-components`| `GET`, `POST`, `PUT`, `DELETE` | `session.role === "hr"` (legacy) | Komponen tunjangan dan potongan master gaji. |
 | `/api/news` | `GET`, `POST`, `PUT`, `DELETE` | Baca: autentikasi; tulis: HR (`canManageHr`) | Papan pengumuman dan berita internal perusahaan. `POST`/`PUT` menerima `audience: "ALL" \| "SELECTED"` + `targetEmployeeIds[]` (wajib ≥1 karyawan aktif bila `SELECTED`) serta tanggal agenda opsional `eventStartDate` dan `eventEndDate` (`YYYY-MM-DD`, `eventEndDate >= eventStartDate`) agar berita otomatis muncul di Kalender Global sesuai target penerima. `GET` untuk HR mengembalikan semua berita beserta `targetEmployees`; untuk karyawan hanya berita `ALL` atau yang memuat `employeeId` sesi (daftar penerima tidak diekspos). |
 | `/api/news/[id]` | `GET` | Autentikasi | Mengambil detail 1 berita WITS News berdasarkan primary key (`findUnique`, `Cache-Control: private, no-store`) untuk pembacaan in-place di `NewsDetailSheet` (dari Kalender, Lonceng Notifikasi, atau tautan langsung). Mengembalikan `404` bila berita tidak ada atau bersifat `SELECTED` bukan untuk viewer, dan tetap meredaksi `targetEmployeeIds` untuk non-HR. |
-| `/api/news/upload` | `POST` | `news:create` | Unggah gambar sampul untuk artikel pengumuman internal. |
+| `/api/news/upload` | `POST` | `session.role === "hr"` (legacy) | Unggah gambar sampul untuk artikel pengumuman internal. |
 
 ### J. Endpoint Terjadwal Otomatis (`/api/cron`)
-Seluruh endpoint cron wajib menyertakan header otorisasi rahasia: `Authorization: Bearer <CRON_SECRET>`.
-| Rute | Jadwal Rekomendasi | Deskripsi Tugas |
-|---|---|---|
-| `/api/cron/daily-greeting` | Harian 07:00 WIB | Sapaan pagi + push kedua agenda meeting hari ini (judul, jam, penyelenggara, ruangan) hanya ke yang terlibat. |
-| `/api/cron/cleanup-photos` | Mingguan | Pembersihan cache foto selfie sementara yang sudah diverifikasi dan kadaluarsa. |
-| `/api/cron/generate-payroll` | Bulanan | Otomasi kalkulasi draf rekapitulasi penggajian bulanan periode berjalan. |
-| `/api/cron/reset-leave` | Tahunan | Reset `usedLeave` karyawan aktif menjadi `0` secara transaksional disertai pencatatan entri `ANNUAL_RESET` pada `leave_balance_ledgers` untuk tiap karyawan yang memiliki pemakaian. |
-| `/api/cron/appointment-reminder` | Tiap 15 menit | Pengingat appointment SCHEDULED per offset dinamis bawaan (diatur WIG002); exactly-once via `AppointmentReminderLog`. |
-| `/api/cron/meeting-task-reminder` | Harian 07:00 WIB | Satu push per hari per penerima untuk task `OPEN` (termasuk overdue/sticky); `ON_PROGRESS` tidak diingatkan (menunggu verifikator); nudge `VERIFY-YYYY-MM-DD` ke pemberi bila submission `PENDING` >24 jam; task selesai/dibatalkan tidak dikirimi; exactly-once via `MeetingTaskReminderLog`. |
-| `/api/cron/daily-recap` | Harian 23:59 WIB | Rekap gabungan alat+kebersihan (tanpa foto) via email ke Top Reviewer SAJA; exactly-once via `daily_recap_email_logs`. |
-| `/api/ga/recap/test-email` | Manual (WIG002) | Pratinjau rekap harian, SELALU ke email IT (`it.wijayainovasigemilang@gmail.com`), tidak pernah ke employee. |
+Seluruh 7 endpoint cron hanya menerima header otorisasi rahasia: `Authorization: Bearer <CRON_SECRET>` (tanpa bypass sesi HR).
+| Rute | Metode | Jadwal Rekomendasi | Deskripsi Tugas |
+|---|---|---|---|
+| `/api/cron/daily-greeting` | `POST` | Harian 07:00 WIB | Sapaan pagi + push kedua agenda meeting hari ini (judul, jam, penyelenggara, ruangan) hanya ke yang terlibat. |
+| `/api/cron/cleanup-photos` | `GET` | Mingguan | Pembersihan cache foto selfie sementara yang sudah diverifikasi dan kadaluarsa. |
+| `/api/cron/generate-payroll` | `GET` | Bulanan | Otomasi kalkulasi draf rekapitulasi penggajian bulanan periode berjalan. |
+| `/api/cron/reset-leave` | `GET` | Tahunan | Reset `usedLeave` karyawan aktif menjadi `0` secara transaksional disertai pencatatan entri `ANNUAL_RESET` pada `leave_balance_ledgers` untuk tiap karyawan yang memiliki pemakaian. |
+| `/api/cron/appointment-reminder` | `POST` | Tiap 15 menit | Pengingat appointment SCHEDULED per offset dinamis bawaan (diatur WIG002); exactly-once via `AppointmentReminderLog`. |
+| `/api/cron/meeting-task-reminder` | `POST` | Harian 07:00 WIB | Satu push per hari per penerima untuk task `OPEN` (termasuk overdue/sticky); `ON_PROGRESS` tidak diingatkan (menunggu verifikator); nudge `VERIFY-YYYY-MM-DD` ke pemberi bila submission `PENDING` >24 jam; task selesai/dibatalkan tidak dikirimi; exactly-once via `MeetingTaskReminderLog`. |
+| `/api/cron/daily-recap` | `POST` | Harian 23:59 WIB | Rekap gabungan alat+kebersihan (tanpa foto) via email ke Top Reviewer SAJA; exactly-once via `daily_recap_email_logs`. |
+| `/api/ga/recap/test-email` | `POST` | Manual (WIG002) | Pratinjau rekap harian, SELALU ke email IT (`it.wijayainovasigemilang@gmail.com`), tidak pernah ke employee. |
 
 ### K. Ekspor & Penarikan Laporan (`/api/export`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/export` | `GET` | Role `hr` | Penarikan data dan ekspor file laporan (Excel `.xlsx` atau JSON preview). Parameter wajib: `type` (`attendance`, `visits`, `overtime`, `leave`), `startDate` (`YYYY-MM-DD`), `endDate` (`YYYY-MM-DD`). Opsional: `mode=matrix`, `grouped=true`, `format=excel\|preview`, `status=active\|inactive\|all` (bawaan `active`), `divisionId` (mencocokkan `employee.divisionId` maupun fallback `departmentRel.divisionId`), `departmentId`, `employeeId`. Rentang waktu dihitung presisi menggunakan WIB offset (`+07:00`); sel tanggal matrix attendance mempertahankan jam masuk/pulang dan menambahkan catatan/alasan hari libur bila ada. |
+| `/api/export` | `GET` | `hr.manage` (`canManageHr`) | Penarikan data dan ekspor file laporan (Excel `.xlsx` atau JSON preview). Parameter wajib: `type` (`attendance`, `visits`, `overtime`, `leave`), `startDate` (`YYYY-MM-DD`), `endDate` (`YYYY-MM-DD`). Opsional: `mode=matrix`, `grouped=true`, `format=excel\|preview`, `status=active\|inactive\|all` (bawaan `active`), `divisionId` (mencocokkan `employee.divisionId` maupun fallback `departmentRel.divisionId`), `departmentId`, `employeeId`. Rentang waktu dihitung presisi menggunakan WIB offset (`+07:00`); sel tanggal matrix attendance mempertahankan jam masuk/pulang dan menambahkan catatan/alasan hari libur bila ada. |
 
 ### L. Task Meeting + Verifikasi (`/api/appointments/[id]/tasks`, `/api/employee/meeting-task*`, `/api/appointments/submissions`)
 | Rute | Metode | Akses | Deskripsi |

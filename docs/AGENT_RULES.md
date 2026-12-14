@@ -2,7 +2,7 @@
 
 > **Purpose**: Cara AI agent harus menggunakan Project Brain dan batasan operasional.  
 > **Source of Truth**: Panduan operasional repositori dan protokol Project Brain.  
-> **Last Verified**: 2026-09-10  
+> **Last Verified**: 2026-12-14  
 
 Dokumen ini adalah kontrak operasional wajib bagi setiap AI coding agent (Codex, Antigravity, Claude Code, Cursor, dll.) yang bekerja pada codebase ini. Setiap agent terikat pada aturan di bawah ini tanpa pengecualian.
 
@@ -59,15 +59,18 @@ Selama mengimplementasikan kode:
 
 ## 4. Mandatory Project Brain Assessment (Before Finishing)
 
+> [!IMPORTANT]
+> **Hard Gate (Definition of Done untuk Semua AI Agent & Semua Model)**: Pembaruan Project Brain (`docs/*.md`) dan file konteks `**/AGENTS.md` yang terdampak adalah bagian wajib dalam **sesi/perubahan yang sama**. Tugas membuat atau mengubah fitur **belum dianggap selesai** sebelum `.md` terkait ikut diselaraskan dengan codebase aktual (dilarang menunda dengan alasan dokumentasi menyusul).
+
 Sebelum menyatakan suatu tugas selesai, agent **WAJIB** mengevaluasi pertanyaan penentu berikut:
 
 > *"Apakah tugas ini membuat, menghapus, atau mengubah pengetahuan proyek yang tahan lama (durable project knowledge)?"*
 
-### Jika JAWABANNYA TIDAK:
+### Jika JAWABANNYA TIDAK (hanya typo, rename variabel lokal, formatting, atau inspeksi read-only):
 - **JANGAN** memodifikasi file di `/docs/`.
 
 ### Jika JAWABANNYA YA:
-- Perbarui dokumen `/docs/` terkait sebelum tugas dianggap selesai:
+- Perbarui dokumen `/docs/` terkait (termasuk tanggal `Last Verified` di tiap file yang diubah) dan `**/AGENTS.md` yang terdampak sebelum tugas dianggap selesai:
   - Fitur baru / berubah → [FEATURES.md](./FEATURES.md)
   - Aturan bisnis baru / berubah → [DOMAIN.md](./DOMAIN.md)
   - Alur sistem baru / berubah → [FLOWS.md](./FLOWS.md)
@@ -82,6 +85,8 @@ Sebelum menyatakan suatu tugas selesai, agent **WAJIB** mengevaluasi pertanyaan 
   - Perilaku mengejutkan / gotcha baru → [GOTCHAS.md](./GOTCHAS.md)
   - Alur pengujian berubah → [TESTING.md](./TESTING.md)
   - Prosedur deployment / build berubah → [WORKFLOWS.md](./WORKFLOWS.md)
+  - Kapabilitas / aktor utama sistem berubah → [PROJECT.md](./PROJECT.md)
+  - Konvensi area folder / portal / API / Prisma / test berubah → file `AGENTS.md` di direktori terkait (`src/app/AGENTS.md`, `src/app/api/AGENTS.md`, `src/lib/AGENTS.md`, `src/components/AGENTS.md`, `prisma/AGENTS.md`, `tests/AGENTS.md`)
 
 ---
 

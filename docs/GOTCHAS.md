@@ -2,7 +2,7 @@
 
 > **Purpose**: Things that are easy to get wrong or surprising.  
 > **Source of Truth**: Verified technical gotchas, Edge runtime peculiarities, and historical migration artifacts.  
-> **Last Verified**: 2026-10-27
+> **Last Verified**: 2026-12-14
 
 Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragile areas*), dan hal-hal yang wajib dihindari oleh developer maupun AI agent saat memodifikasi codebase ini.
 
@@ -39,9 +39,9 @@ Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragi
 
 ## 4. Prasyarat Pengujian API (`tests/api/`)
 
-- **Gotcha**: Menjalankan `npm test` saat server lokal offline akan menyebabkan 5 suite test di `tests/api/*.test.ts` gagal dengan error `ECONNREFUSED ::1:3000`.
-- **Alasan**: File `tests/utils/apiTestHelper.ts` melakukan panggilan `fetch()` ke `http://localhost:3000/api`.
-- **Solusi**: Jika ingin menjalankan seluruh test suite termasuk API, pastikan server dev `npm run dev` sudah aktif di port 3000 terlebih dahulu. Untuk unit test backend tanpa server, jalankan `npx vitest run tests/services/`.
+- **Gotcha**: Menjalankan `npm test` atau `npx vitest run tests/api/` saat server lokal offline akan menyebabkan **7 suite live-HTTP** di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) gagal dengan error `ECONNREFUSED ::1:3000`.
+- **Alasan**: Ke-7 suite tersebut menggunakan `tests/utils/apiTestHelper.ts` yang melakukan panggilan `fetch()` nyata ke `http://localhost:3000/api`, sedangkan 33 suite lainnya di `tests/api/` menggunakan mock in-process (`vi.mock`).
+- **Solusi**: Jika ingin menjalankan seluruh test suite termasuk live-HTTP API tests, pastikan server dev `npm run dev` sudah aktif di port 3000 terlebih dahulu. Untuk unit/mock test backend tanpa server, jalankan `npx vitest run tests/services/` atau `npx vitest run tests/utils/`.
 
 ---
 
@@ -90,7 +90,7 @@ Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragi
 - **Pitfall**: Hapus item template tidak menghapus riwayat (relasi `SetNull`, snapshot `itemNameSnapshot` dipertahankan), tetapi nonaktifkan template/unit diblokir (409) selama masih dipakai unit aktif atau inspeksi berjalan (`OPEN`/`SUBMITTED`).
 - **Gotcha**: Validasi foto bukan sekadar MIME — `saveEquipmentEvidence()`/`saveQcEvidence()` memeriksa magic-byte JPEG (`FF D8 ... FF D9`), sehingga berkas non-kamera (mis. PNG rename `.jpg`) ditolak dengan 400.
 - **Gotcha**: Antrean QC adalah pool tanpa klaim/lock — anggota QC mana pun dapat menekan DONE pada `SUBMITTED` mana pun; QC kedua mendapat 409 karena status sudah `DONE`.
-- **Gotcha**: Keanggotaan QC/topViewer mensyaratkan karyawan internal aktif berhukum akun aktif (outsource selalu ditolak dengan 422), dan daftar QC di-cache 60 detik (`qcMembersCache`) — perubahan via WIG002 butuh hingga 1 menit untuk terlihat.
+- **Gotcha**: Keanggotaan `topViewer` dan PIC delegasi pengaturan alat mensyaratkan karyawan internal aktif berakun aktif, sedangkan pelaksana (`equipment.execute`), QC (`equipment.qcMembers.{WIG|MKI}` + `equipment.qc`), dan approver (`equipment.approvers.{WIG|MKI}` + `equipment.approve`) mendukung karyawan internal aktif maupun akun OS aktif yang sudah diberi izin modul terkait (akun OS tanpa izin modul ditolak `422`). Daftar QC di-cache 60 detik (`qcMembersCache`) — perubahan via WIG002 butuh hingga 1 menit untuk terlihat.
 - **Gotcha**: Atasan murni (`canTopView === true`, `canReview !== true`) disembunyikan dari menu pekerja dan diarahkan ke `/employee/equipment/overview`; jangan "memperbaiki" ini sebagai bug.
 
 ---

@@ -2,7 +2,7 @@
 
 > **Purpose**: Why important architectural decisions were made.  
 > **Source of Truth**: Architectural Decision Records verified via commit history and codebase.  
-> **Last Verified**: 2026-10-11  
+> **Last Verified**: 2026-12-14  
 
 Dokumen ini mencatat keputusan arsitektural penting (Architectural Decision Records / ADR) yang dapat dibuktikan dari evidence kode sumber dan riwayat git repository ini.
 
@@ -140,6 +140,7 @@ Dokumen ini mencatat keputusan arsitektural penting (Architectural Decision Reco
 - **Consequences**:
   - Positif: Tanpa permission/role baru — otorisasi memakai `employee.self` + identitas WIG002 + daftar AppSetting yang sudah ada.
   - Negatif: Cakupan pantau bersifat global (semua unit), bukan per tim/bawahan; perubahan daftar topViewer/QC bergantung pada cache 60 detik (`qcMembersCache`).
+  - Catatan pembaruan (ADR-023): izin RBAC khusus akun Outsource (`outsource.portal`, `equipment.*`, `cleaning.overview`) telah ditambahkan pada `src/lib/permissions.ts` untuk portal terisolasi `/outsource/*`; karyawan internal tetap memakai `employee.self` + `AppSetting`.
 
 ---
 
@@ -177,6 +178,7 @@ Dokumen ini mencatat keputusan arsitektural penting (Architectural Decision Reco
   - Positif: Akuntabilitas 3 lapis tanpa mengubah peran existing; approver bisa diganti tanpa deploy.
   - Negatif: Tanpa approver yang ditetapkan, final terkunci di DONE (UI settings memberi peringatan eksplisit).
   - Status: live lokal 2026-10-16 (bukti live: approve 1 inspeksi DONE via service → APPROVED + snapshot + audit, dikembalikan).
+  - Catatan pembaruan: daftar approver kini dipartisi per perusahaan (`equipment.approvers.{WIG|MKI}`, maks 5/perusahaan) dan mendukung akun OS ber-izin `equipment.approve` (ADR-023).
 
 ---
 
@@ -279,6 +281,9 @@ Dokumen ini mencatat keputusan arsitektural penting (Architectural Decision Reco
 - **Consequences**:
   - Positif: Satu definisi "pengelola meeting" untuk ketiga peran; tidak ada lagi 403 untuk PIC yang sah; verifikasi tetap terkunci pada pemberi (model verifikator tidak melemah).
   - Negatif: Peran non-assigner kini bisa mengubah task orang lain dalam meetingnya — disengaja per permintaan pemilik; audit `revision` mencatat aktornya.
+
+---
+
 ## ADR-022: Kalender Libur Global Vendored (kalenderbali.com) + Blocker Cuti Nasional
 
 - **Decision**: (1) Satu sumber kalender libur global: file JSON kalenderbali.com di-vendor ke `data/holidays/` (primer) + fallback best-effort ke upstream bila tahun belum ada; normalisasi di service (`normalizeKalenderBaliPayload`: zero-pad, buang hari Bali `is_national_holiday: false`, `joint-leave` via `/cuti bersama/i`); endpoint `GET /api/calendar/holidays` (auth apa pun, tanpa gate HR) + hook `useGlobalHolidays` dipakai ulang semua grid kalender. (2) Libur nasional/cuti bersama menjadi blocker pengajuan `annual`/`sick`/`personal` (server tolak + UX disable); `maternity`/`paternity` dikecualikan (hitungan hari kalender regulasi); meeting/presensi tidak diblokir.

@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta repository dan lokasi implementation penting.  
 > **Source of Truth**: Struktur file dan direktori aktual repository.  
-> **Last Verified**: 2026-10-11
+> **Last Verified**: 2026-12-14
 
 Dokumen ini menyediakan peta mental komprehensif mengenai struktur repository, batas-batas modul, tanggung jawab layer, dan lokasi file implementasi penting bagi AI agent dan pengembang.
 
@@ -17,39 +17,55 @@ hriswig/
 ├── scripts/                   # Script otomasi dan utilitas deployment
 ├── src/                       # Kode sumber aplikasi utama
 │   ├── app/                   # Next.js 16 App Router (halaman, layout, & API routes)
-│   │   ├── (auth)/            # Alur autentikasi dan login
-│   │   ├── api/               # Endpoint backend API RESTful
-│   │   ├── cleaning/          # Portal operasional petugas inspeksi
+│   │   ├── api/               # Endpoint backend API RESTful (37 submodul, 246 route.ts)
+│   │   ├── cleaning/          # Portal operasional petugas inspeksi kebersihan
 │   │   ├── dashboard/         # Portal manajemen HR & Super Admin
 │   │   ├── employee/          # Portal mandiri karyawan (Employee Self-Service)
 │   │   ├── ga/                # Portal operasional General Affairs & Aset
-│   │   ├── scan/              # Scanner kamera QR/Barcode aset
+│   │   ├── outsource/         # Portal terisolasi akun Outsource (E-Checklist Cleaning & Equipment)
+│   │   ├── scan/              # Halaman publik info aset hasil pindai QR (`/scan/[id]`)
+│   │   ├── uploads/           # Route penyajian berkas unggahan lokal
 │   │   ├── layout.tsx         # Root layout aplikasi (HTML shell, ThemeProvider, Toast)
-│   │   └── page.tsx           # Entry point halaman depan / redirection
+│   │   └── page.tsx           # Entry point halaman login & redirect portal sesuai role
 │   ├── components/            # Komponen antarmuka React
-│   │   ├── dashboard/         # Komponen spesifik portal HR & GA
-│   │   ├── employee/          # Context & helper khusus portal employee (`EmployeeDraftContext`)
+│   │   ├── appointments/      # Komponen E-Meeting, ruang rapat, dan picker peserta
+│   │   ├── calendar/          # Kalender Global (Compact, Full, NationalHolidayBadge)
+│   │   ├── cleaning/          # Komponen inspeksi kebersihan bersama (evidence panel)
+│   │   ├── dashboard/         # Komponen spesifik portal HR
+│   │   ├── employee/          # Context & komponen portal employee (`EmployeeDraftContext`, Stressmeter)
 │   │   ├── employee-form/     # Form multi-step profil dan data karyawan
-│   │   ├── equipment/         # Komponen inspeksi alat produksi (badge, evidence, picker)
-│   │   ├── layout/            # Komponen shell (Sidebar, Navbar, MobileNav)
-│   │   └── ui/                # UI primitives (Radix UI / Tailwind styled)
-│   ├── features/              # Modul fitur khusus yang diisolasi (fitur GA, dsb.)
-│   ├── hooks/                 # Custom React hooks (auth, geolocation, network, dsb.)
+│   │   ├── equipment/         # Komponen inspeksi alat produksi (badge, evidence, settings)
+│   │   ├── ga/                # Komponen manajemen GA (termasuk `OutsourceUsersPanel`)
+│   │   ├── green-meeting/     # Badges & rekap Green Meeting
+│   │   ├── greeting/          # Panel pengaturan sapaan & kurasi quotes karyawan
+│   │   ├── layout/            # Komponen shell (`AppShell`, `EmployeeNotificationPanel`)
+│   │   ├── monitoring/        # Panel pemantauan cuti & lembur tim atasan
+│   │   ├── news/              # Sheet & context pembaca berita WITS News
+│   │   ├── stressmeter/       # Tab analitik & kotak curhat Stressmeter HR
+│   │   └── ui/                # UI primitives (Radix UI / Tailwind styled, Table, Modal, Sheet)
+│   ├── features/              # Modul fitur terisolasi (`features/employee`, `features/ga`)
+│   ├── hooks/                 # Custom React hooks (calendar, draft, pagination, debounced search, dll.)
 │   ├── lib/                   # Utilitas backend, middleware guard, keamanan, & services
+│   │   ├── calendar/          # Engine kalender murni TS (`types.ts`, `monthGrid.ts`, `providers/`)
 │   │   ├── constants/         # Nilai konstan aplikasi & sistem
-│   │   ├── middleware/        # Helper otentikasi dan handler API guard (`apiGuard.ts`)
-│   │   ├── security/          # Enkripsi PII, hashing, timing safe comparison
-│   │   ├── services/          # Layer logika bisnis dan domain database
+│   │   ├── middleware/        # Helper otentikasi & guard (`apiGuard.ts`, `equipmentGuard.ts`, `rateLimit.ts`, `sanitize.ts`)
+│   │   ├── security/          # Enkripsi PII & blind index (`pii.ts`)
+│   │   ├── services/          # Layer logika bisnis dan domain database (70 file + 3 submodul)
+│   │   ├── types/             # Definisi tipe domain (`asset.ts`)
+│   │   ├── utils/             # Utilitas formatters & generator template Excel
+│   │   ├── validations/       # Skema validasi Zod (`validationSchemas.ts`)
 │   │   ├── auth.ts            # Logika JWT session Node runtime & pencabutan sesi
+│   │   ├── clientErrors.ts    # Helper parse & pelaporan error HTTP di sisi klien
+│   │   ├── fileMagic.ts       # Validasi magic-byte berkas unggahan
+│   │   ├── formPersistence.ts # Engine draf form portal employee (owner-scoped, TTL, baseline)
+│   │   ├── gpsValidator.ts    # Validasi koordinat dan geofencing Haversine
+│   │   ├── networkValidator.ts# Validasi IP Citranet dan subnet Wi-Fi kantor
 │   │   ├── permissions.ts     # Definisi permission atomik dan role RBAC
 │   │   ├── prisma.ts          # Singleton PrismaClient database client
-│   │   ├── networkValidator.ts# Validasi IP Citranet dan subnet Wi-Fi kantor
-│   │   ├── gpsValidator.ts    # Validasi koordinat dan geofencing Haversine
-│   │   ├── formPersistence.ts # Engine draf form portal employee (owner-scoped, TTL, baseline)
 │   │   └── timezone.ts        # Utilitas normalisasi tanggal & zona waktu WIB
 │   ├── proxy.ts               # Next.js 16 Edge Runtime Route Guard
 │   └── types/                 # Definisi TypeScript global & deklarasi modul
-├── storage/                   # Penyimpanan file lokal (foto kunjungan, BAST)
+├── storage/                   # Penyimpanan file lokal (`visit-photos`, `bast-documents`, `cleaning-evidence`, `equipment-evidence`, `equipment-qc-evidence`, `task-submissions`, `attendance-photos`, `avatars`, `leave-attachments`, `signatures`)
 └── tests/                     # Suite pengujian otomatis Vitest
     ├── api/                   # Integration tests endpoint API
     ├── services/              # Unit tests service logika bisnis
@@ -90,9 +106,13 @@ hriswig/
 - **Important Files**:
   - `src/app/employee/attendance/page.tsx`: Halaman clock-in / clock-out terpadu dengan kamera selfie.
   - `src/app/employee/visits/page.tsx`: Formulir pelaporan kunjungan klien dan unggah foto bukti.
-  - `src/app/employee/leaves/page.tsx`: Pengajuan dan riwayat saldo cuti tahunan.
-  - `src/app/employee/payslips/page.tsx`: Daftar dan unduh slip gaji terenkripsi.
+  - `src/app/employee/leave/page.tsx`: Pengajuan dan riwayat saldo cuti tahunan.
+  - `src/app/employee/payslip/page.tsx`: Daftar dan unduh slip gaji terenkripsi.
   - `src/app/employee/news/page.tsx`: Papan pengumuman dan berita internal perusahaan dengan detail modal.
+  - `src/app/employee/schedule/page.tsx`: Jadwal shift kerja karyawan 14 hari ke depan.
+  - `src/app/employee/my-tasks/` (`page.tsx`, `create/page.tsx`, `[id]/page.tsx`, `monitoring/page.tsx`): Daftar tugas lintas sumber (`APPOINTMENTS`/`OPERASIONAL`/`ASSET_TICKET`), pembuatan task Operasional, ruang kerja detail, dan Pantau Tugas.
+  - `src/app/employee/asset-tasks/page.tsx`: Penanganan delegasi tiket aset/SIM oleh karyawan penerima delegasi.
+  - `src/app/employee/anonymous-sharing/page.tsx`: Ruang berbagi/curhat anonim Stressmeter ke HR.
   - `src/app/employee/green-meeting/page.tsx`: Pemantauan notulensi rapat, tindak lanjut tugas pribadi/departemen, dan transparansi presensi unit dengan antarmuka mobile-first responsif (zero-leak).
   - `src/app/employee/equipment/page.tsx`: Daftar unit alat produksi (drilldown perusahaan → produk → alat) dan entry inspeksi harian karyawan.
   - `src/app/employee/equipment/overview/`: Ringkasan status inspeksi per unit (`page.tsx` + `overview/[id]/page.tsx` sekaligus detail aksi final approval).
@@ -120,6 +140,8 @@ hriswig/
   - `src/app/ga/greeting-settings/page.tsx`: CRUD aturan sapaan beranda, sub-menu kurasi quotes karyawan (`?tab=quotes`), dan penunjukan satu karyawan editor (khusus WIG002); halaman paralel `src/app/dashboard/greeting-settings/page.tsx` melayani `WIG001` (tanpa penunjukan editor), berbagi `src/components/greeting/GreetingSettingsPanel.tsx` & `GreetingQuotesTab.tsx`.
   - `src/app/ga/cleaning/recap/page.tsx`: Rekap matriks bulanan inspeksi per ruangan.
   - `src/app/ga/cleaning/approvals/page.tsx`: Penetapan reviewer, pemantauan tanda tangan, reopen, detail, dan ekspor persetujuan bulanan.
+  - `src/app/ga/inspections/page.tsx`: Pusat ringkasan terpadu inspeksi ruangan, peralatan, dan cakupan akun outsource.
+  - `src/app/ga/outsource-users/page.tsx`: Manajemen CRUD + matriks RBAC E-Checklist akun Outsource oleh `WIG002`.
   - `src/app/ga/equipment/settings/page.tsx`: Server Component guard WIG002 yang merender shared `EquipmentSettingsPanel` (Template, Unit, Produk, Penugasan, Atasan, dan Delegasi PIC).
   - `src/app/ga/equipment/recap/page.tsx`: Rekap inspeksi alat produksi.
   - `src/components/equipment/`: Komponen bersama inspeksi alat (`EquipmentStatusBadge`, `EquipmentEvidencePanel`) serta modul shared pengaturan di `src/components/equipment/settings/` (`EquipmentSettingsPanel`, `DelegatesTab`, dll.). Pencarian bersama (`EquipmentSearchField`, `EmployeeSearchPicker`) berada di `src/components/ui/`.
@@ -132,6 +154,14 @@ hriswig/
   - `src/app/cleaning/layout.tsx`: Layout portal inspeksi dengan AppShell dan auth check.
   - `src/app/cleaning/page.tsx`: Halaman checklist harian petugas.
 
+### E. Portal Outsource (`src/app/outsource/`)
+- **Purpose**: Portal terisolasi untuk akun Outsource (`OUTSOURCE_USER` / `outsource.portal`) tanpa akses ke `/employee/*` maupun data HR.
+- **Responsibility**: Menampilkan beranda, inspeksi & rekap kebersihan, serta inspeksi/QC/approval/pantau alat produksi secara dinamis sesuai permission modul yang diberikan `WIG002`.
+- **Important Files**:
+  - `src/app/outsource/layout.tsx` & `src/app/outsource/page.tsx`: Shell & beranda dinamis portal outsource berbasis `/api/outsource/capabilities`.
+  - `src/app/outsource/cleaning/`: Checklist harian (`page.tsx`) & rekap pemantauan kebersihan (`overview/page.tsx`).
+  - `src/app/outsource/equipment/`: Eksekusi inspeksi alat (`page.tsx`), antrean QC (`approvals/`), antrean approval final (`approval-queue/`), dan rekap pemantauan (`overview/`).
+
 ---
 
 ## 4. API Layer (`src/app/api/`)
@@ -143,11 +173,11 @@ hriswig/
   - `src/app/api/attendance/route.ts`: Handler presensi harian (clock-in & clock-out).
   - `src/app/api/visits/route.ts`: Pelaporan dan verifikasi foto kunjungan lapangan.
   - `src/app/api/payslips/route.ts`: Handler penerbitan slip gaji bulanan.
-  - `src/app/api/cron/[...]/route.ts`: 5 endpoint terjadwal yang diamankan dengan header `Bearer CRON_SECRET`.
-  - `src/app/api/green-meeting/`: 12 route handler untuk _guard, config, units, sessions, attendance (+quick), excuses, notes (+revisions), deadlines, holidays, employees, dan recap.
-  - `src/app/api/cleaning/`: Tiga route handler untuk petugas inspeksi: rooms (GET), checklists (GET/POST), dan checklist-items/[id] (PATCH).
-  - `src/app/api/ga/cleaning/`: Dua belas route handler untuk WIG002: master ruangan/template, assignment dan kandidat user, akun outsource, checklist/recap, serta persetujuan bulanan, reopen, reviewer, dan ekspor PDF.
-  - `src/app/api/employee/cleaning/`: Dua route handler bagi reviewer employee untuk membaca dan menandatangani persetujuan bulanan.
+  - `src/app/api/cron/[...]/route.ts`: 7 endpoint terjadwal (`appointment-reminder`, `cleanup-photos`, `daily-greeting`, `daily-recap`, `generate-payroll`, `meeting-task-reminder`, `reset-leave`) yang diamankan dengan header `Authorization: Bearer <CRON_SECRET>`.
+  - `src/app/api/green-meeting/`: 13 route handler untuk config, units, sessions, attendance (+quick), excuses, notes (+revisions), deadlines, holidays, employees, dan recap.
+  - `src/app/api/cleaning/`: 7 route handler untuk petugas inspeksi: `rooms`, `checklists`, `checklist-items/[id]`, `evidence`, `evidence/[id]`, `paraf`, dan `holidays`.
+  - `src/app/api/ga/cleaning/`: 19 route handler untuk WIG002: master ruangan/template/item, assignment (+bulk) dan kandidat user, akun outsource, checklist/recap/overview, unavailable-candidates, default-reviewers/top-viewers, serta persetujuan bulanan, open-all, reopen, reviewer, dan ekspor PDF.
+  - `src/app/api/employee/cleaning/`: 3 route handler bagi reviewer employee (`approvals`, `approvals/sign`, `capabilities`).
   - `src/app/api/employee/equipment/`: 19 route handler inspeksi alat sisi operasional (dilindungi `requireEquipmentPortalAuth`, melayani karyawan `/employee` & OS `/outsource`): capabilities, products (+[id]/tools), units (+[unitId]/history), inspections (+[id], +submit, +cancel), items/[itemId], evidence (+[id]), qc-evidence (+[id]), overview, dan approvals (+done, +pending-approval, +approve).
   - `src/app/api/ga/equipment/`: 18 route handler inspeksi alat sisi GA (`requireGaEquipmentAdminAuth` untuk delegasi; `requireEquipmentSettingsAuth` untuk settings & `eligible-outsource`; `requireWig002OrTopViewer` untuk rekap/drill-down): templates, template-items, units, products (+[id], +[id]/tools), assignments, eligible-outsource, inspections/[id], evidence (+[id]), qc-members, qc-evidence (+[id]), recap, settings/approver, settings/delegates, dan settings/top-viewers.
   - `src/app/api/ga/outsource-users/` & `src/app/api/outsource/capabilities/`: Manajemen CRUD + RBAC akun OS oleh WIG002 (`GET/POST`, `PATCH/DELETE` per `[id]`, `POST` reset-password) dan kapabilitas portal terisolasi `/outsource/*`.
@@ -173,7 +203,7 @@ hriswig/
   - `greenMeetingService.ts`: Otorisasi pengelola, lifecycle sesi, kalender, presensi per-orang + izin dept + arsip legacy, notulen DARI → KEPADA, multi-deadline, pencarian target, dan rekap ringan Green Meeting.
   - `cleaningService.ts`: Domain service inspeksi harian: CRUD ruangan/template/item, akun outsource, penetapan petugas, sinkronisasi role CLEANING_WORKER, snapshot checklist harian, perubahan item, dan rekap bulanan.
   - `cleaningApprovalService.ts`: Lifecycle reviewer, tanda tangan berversi, reopen, idempotensi, dan data ekspor persetujuan inspeksi bulanan.
-  - `equipmentAuth.ts` & `src/lib/middleware/equipmentGuard.ts`: Single source of truth predikat otorisasi Equipment (`isEquipmentMasterAdmin`, `hasEmployeePortalAccess`, `normalizeEquipmentName`) dan wrapper guard HTTP (`requireGaEquipmentAdminAuth`, `requireEmployeeEquipmentAuth`).
+  - `equipmentAuth.ts` & `src/lib/middleware/equipmentGuard.ts`: Single source of truth predikat otorisasi Equipment (`isEquipmentMasterAdmin`, `hasEmployeePortalAccess`, `hasEquipmentPortalAccess`, `EQUIPMENT_SETTINGS_SCOPES`, `normalizeEquipmentName`) dan wrapper guard HTTP (`requireGaEquipmentAdminAuth`, `requireEquipmentSettingsAuth`, `requireEmployeeEquipmentAuth`, `requireEquipmentPortalAuth`).
   - `equipmentService.ts` & `equipmentProductService.ts`: Domain service inspeksi alat produksi (template/unit/produk/penugasan, lifecycle inspeksi dengan optimistic lock transisi status, evidence foto operator & QC, pool QC/approver per perusahaan, top viewers, capabilities, approvals, dan rekap).
   - `greetingSettingsService.ts`: CRUD `GreetingRule` (termasuk `authorName`), CRUD & kurasi `EmployeeGreetingQuote`, `AppSetting` `greeting.editorEmployeeId`, cache 60 detik (aturan, quotes disetujui, editor), dan guard 3 peran WIG001/WIG002/editor aktif.
   - `stressmeterService.ts`: Check-in perasaan pasca Clock In (1×/shift, idempoten), penyimpanan curhat anonim struktural tanpa identitas, analitik HR, deteksi dini 14 hari, tindak lanjut curhat, dan toggle `stressmeter.enabled`.
@@ -184,11 +214,11 @@ hriswig/
 ## 6. Data Layer (`prisma/`)
 
 - **Purpose**: Definisi skema basis data relasional dan koneksi ORM.
-- **Responsibility**: Menentukan 66 model entitas aktual (termasuk 2 enum baru), indeks unik, foreign keys, serta penyediaan singleton client database.
+- **Responsibility**: Menentukan 105 model entitas dan 33 enum aktual, indeks unik, foreign keys, serta penyediaan singleton client database.
 - **Important Files**:
   - `prisma/schema.prisma`: Skema canonical untuk MariaDB 10.11 / MySQL.
   - `src/lib/prisma.ts`: Inisialisasi singleton `PrismaClient` dengan manajemen pool koneksi.
-  - `prisma/seed.ts` & `prisma/seed-dev.ts`: Script pengisian data master awal (roles, permissions, divisi, departemen, admin).
+  - `prisma/seed.ts` & `prisma/seedDev.ts`: Script pengisian data master awal (roles, permissions, divisi, departemen, admin) dan dataset dev deterministik.
   - `prisma/seedEquipment.ts`: Seed non-destruktif template "Inspeksi Alat Produksi" dan unit alat awal (upsert saja, aman dijalankan ulang).
 
 ---
@@ -197,9 +227,10 @@ hriswig/
 
 - **Purpose**: Utilitas transversal yang digunakan di seluruh aplikasi.
 - **Important Files**:
-  - `src/lib/middleware/apiGuard.ts`: Wrapper sentral pengamanan endpoint API dengan penegakan permission atomik.
+  - `src/lib/middleware/apiGuard.ts`: Helper otentikasi, parsing body, sanitasi XSS, dan error envelope di endpoint API (`requireAuth`, `validateBody`).
+  - `src/lib/middleware/rateLimit.ts`: Pembatas frekuensi request in-memory (`checkRateLimit`, `checkLoginRateLimit`, `getClientIp`).
   - `src/lib/security/pii.ts`: Enkripsi data sensitif (NIK, Rekening) menggunakan AES-256-GCM dan Blind Index HMAC-SHA256.
-  - `src/lib/security/timingSafe.ts`: Perbandingan hash tahan timing attack.
+  - `src/lib/fileMagic.ts`: Validasi magic-byte isi file unggahan sebelum disimpan.
   - `src/lib/networkValidator.ts`: Helper pengecekan IP subnet lokal dan IP publik Citranet.
   - `src/lib/gpsValidator.ts`: Formula Haversine penghitung deviasi meter lokasi fisik.
   - `src/lib/timezone.ts`: Utilitas normalisasi tanggal dan waktu ke zona WIB (UTC+7).

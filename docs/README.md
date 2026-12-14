@@ -2,7 +2,7 @@
 
 > **Purpose**: Entry point dan navigation map untuk AI coding agents.  
 > **Source of Truth**: Struktur repository dan spesifikasi Project Brain.  
-> **Last Verified**: 2026-09-10  
+> **Last Verified**: 2026-12-14  
 
 Direktori `/docs/` adalah **Project Brain** resmi untuk repository ini: lapisan pengetahuan tahan lama (*durable knowledge layer*) berbasis Markdown yang dirancang agar AI coding agent (Codex, Antigravity, Claude Code, Cursor, dll.) dapat langsung memahami konteks, arsitektur, domain, aturan bisnis, dan relasi teknis sistem tanpa harus merekonstruksi model mental dari nol pada setiap sesi.
 
@@ -64,10 +64,10 @@ Setiap file di `/docs/` memiliki kepemilikan dan batas cakupan yang jelas:
 | [CODEBASE_MAP.md](./CODEBASE_MAP.md) | Peta repository dan lokasi implementasi penting (entry points, layer, services). |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | Bagaimana sistem disusun (App Router, Edge Proxy, boundaries, data flows). |
 | [DOMAIN.md](./DOMAIN.md) | Pengetahuan domain bisnis (Presensi 3-faktor, PPh 21 TER, BPJS, GA). |
-| [DATA_MODEL.md](./DATA_MODEL.md) | Data model dan hubungan antar entitas (47 model Prisma, 50 tabel MariaDB). |
+| [DATA_MODEL.md](./DATA_MODEL.md) | Data model dan hubungan antar entitas (105 model Prisma, 33 enum, 105 tabel MariaDB). |
 | [FEATURES.md](./FEATURES.md) | Pengetahuan kapabilitas sistem dan batas-batas fungsional fitur. |
 | [FLOWS.md](./FLOWS.md) | Alur sistem end-to-end (Auth flow, Attendance 3-factor, Payroll, Visits, BAST). |
-| [API.md](./API.md) | Peta API, kontrak JSON envelope, dan mekanisme otorisasi `apiGuard`. |
+| [API.md](./API.md) | Peta API, kontrak JSON envelope, dan helper autentikasi & validasi `apiGuard.ts` (`requireAuth`, `validateBody`). |
 | [INTEGRATIONS.md](./INTEGRATIONS.md) | Integrasi eksternal & internal (Citranet/MikroTik, SMTP, Web Push, Cron). |
 | [CONVENTIONS.md](./CONVENTIONS.md) | Konvensi koding (struktur folder, apiGuard wrapper, penamaan, error handling). |
 | [DECISIONS.md](./DECISIONS.md) | Keputusan arsitektural teknis dan alasan faktual (*Architectural Decision Records*). |

@@ -2,7 +2,7 @@
 
 > **Purpose**: How the system is structured.  
 > **Source of Truth**: Repository implementation, `src/`, `next.config.ts`, and runtime components.  
-> **Last Verified**: 2026-11-14  
+> **Last Verified**: 2026-12-14  
 
 ## 1. High-Level Architecture Overview
 
@@ -19,6 +19,8 @@ graph TD
         EdgeProxy -->|/dashboard/*| HRPortal[HR Admin Dashboard]
         EdgeProxy -->|/ga/*| GAPortal[General Affairs Portal]
         EdgeProxy -->|/employee/*| EmployeePortal[Mobile-First Employee PWA]
+        EdgeProxy -->|/outsource/*| OutsourcePortal[Outsource E-Checklist Portal]
+        EdgeProxy -->|/cleaning/*| CleaningPortal[Cleaning Worker Portal]
         EdgeProxy -->|/| LoginPage[Login Page]
     end
 
@@ -38,7 +40,7 @@ graph TD
     subgraph Data Access Layer
         Services --> PrismaClient[Prisma ORM Client (src/lib/prisma.ts)]
         PrismaClient --> Database[(MariaDB 10.11 / MySQL)]
-        PhotoEngine --> LocalStorage[(Local Disk Storage: /storage/visit-photos)]
+        PhotoEngine --> LocalStorage[(Local Disk Storage: /storage/*\nvisit-photos, bast-documents,\nevidence, task-submissions)]
     end
 ```
 
@@ -51,7 +53,7 @@ graph TD
 - **Tanggung Jawab**:
   - Berjalan sebelum halaman atau route handler dieksekusi.
   - Memverifikasi cookie `session` menggunakan library `jose` (HS256).
-  - Melakukan isolasi portal: pengguna non-HR dilarang membuka `/dashboard`, non-GA dilarang membuka `/ga`, dan pengguna tanpa akun karyawan terhubung dilarang membuka `/employee`.
+  - Melakukan isolasi 5 portal terproteksi: `/dashboard/*` hanya untuk `hr.manage` (`/dashboard/users` juga mensyaratkan `user.manage`), `/ga/*` hanya untuk `ga.manage`, `/outsource/*` untuk `outsource.portal`, `/cleaning/*` untuk `CLEANING_WORKER` + `cleaning.execute`, dan `/employee/*` hanya untuk akun dengan `employeeId` + `employee.self`.
   - Mengarahkan request root `/` ke portal yang sesuai jika sesi pengguna masih aktif.
 
 ### B. API Middleware & Guard Layer (`src/lib/middleware/apiGuard.ts`)

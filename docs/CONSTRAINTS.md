@@ -2,7 +2,7 @@
 
 > **Purpose**: What must or must not be done.  
 > **Source of Truth**: Framework constraints, Edge runtime, security policies, and business rules.  
-> **Last Verified**: 2026-11-14  
+> **Last Verified**: 2026-12-14  
 
 Dokumen ini mendefinisikan batasan teknis, aturan bisnis, batas kompatibilitas, keamanan, dan deployment yang terbukti aktif dalam codebase ini.
 
@@ -65,20 +65,20 @@ Dokumen ini mendefinisikan batasan teknis, aturan bisnis, batas kompatibilitas, 
 - **Sanitasi Tag HTML (Anti-XSS)**:
   - Seluruh payload request yang dikirim melalui `validateBody()` wajib dibersihkan dari tag HTML menggunakan `sanitizeObject()`.
 - **Proteksi Cron Endpoint**:
-  - Endpoint di `/api/cron/*` tidak boleh dapat diakses publik tanpa header `Authorization: Bearer <CRON_SECRET>` atau sesi aktif dengan izin `hr.manage`.
-- **Otorisasi Inspeksi Alat Tanpa Permission Baru**:
-  - Modul equipment tidak menambah permission code (`src/lib/permissions.ts` tidak berisi entri equipment). Otorisasi memakai primitif yang sudah ada: `employee.self` untuk karyawan, identitas WIG002 untuk master, dan daftar `appSetting` (`equipment.qcMembers` maks 20, `equipment.topViewers` maks 5) untuk peran QC/pantau.
-  - Jangan menambah permission/role baru untuk equipment tanpa ADR; ikuti pola AppSetting + guard service yang ada.
+  - Endpoint di `/api/cron/*` tidak boleh dapat diakses publik tanpa header `Authorization: Bearer <CRON_SECRET>`. Tidak ada bypass sesi pengguna pada seluruh route cron.
+- **Otorisasi Inspeksi Alat & Portal Outsource (ADR-023)**:
+  - Karyawan internal tidak memakai permission equipment baru: akses tetap memakai `employee.self`, identitas `WIG002` + `ga.manage` untuk master, dan daftar `AppSetting` (`equipment.qcMembers.{WIG|MKI}` maks 20/perusahaan, `equipment.approvers.{WIG|MKI}` maks 5/perusahaan, `equipment.topViewers` maks 5 global, `equipment.settingsDelegates` maks 10 internal).
+  - Khusus akun Outsource (`OUTSOURCE_USER`), `src/lib/permissions.ts` menyediakan permission modular (`outsource.portal`, `cleaning.overview`, `equipment.execute`, `equipment.qc`, `equipment.approve`, `equipment.overview`) untuk mengisolasi akses di portal `/outsource/*` dan mengatur hak penugasan oleh `WIG002` di `/ga/outsource-users`. Jangan mencampur akun OS ke `/employee/*`.
 
 ---
 
 ## 5. Deployment Constraints
 
 - **Proses Tunggal Node.js**:
-  - Aplikasi dirancang untuk dijalankan melalui Node process (`npm run start` atau `npm run start:host -p 3000`).
+  - Aplikasi dirancang untuk dijalankan melalui Node process (`npm run start`, `npm run start:host -p 3000`, atau `npm run prod:start` via PM2 di port `3002`).
   - Tidak ada konfigurasi containerisasi Docker (`Dockerfile` / `docker-compose.yml`) di dalam repositori.
 - **Sinkronisasi Skema Basis Data**:
-  - Skema saat ini disinkronkan melalui `prisma db push`. Jika di-deploy ke production dengan migrasi formal, harus diperhatikan bahwa tabel `_prisma_migrations` belum terinisialisasi pada database lokal saat ini.
+  - Skema operasional disinkronkan melalui `prisma db push` (di production VPS hanya perubahan aditif, tanpa `--force-reset`). Jangan menjalankan `prisma migrate deploy` langsung di atas database `db push` / snapshot lama tanpa memeriksa dan menyelaraskan baseline `_prisma_migrations` terlebih dahulu (lihat `docs/GOTCHAS.md` §3).
 - **Zona Produksi On-Premise WIB (terverifikasi 2026-10-22)**:
   - Server utama hris berjalan on-premise di kantor (Ubuntu 22.04.5 LTS). `timedatectl`: `Local time: Kam 2026-10-22 14:49:19 WIB`, `Universal time: 07:49:19 UTC`, `Time zone: Asia/Jakarta (WIB, +0700)`, `System clock synchronized: yes`, `NTP service: active`.
   - Jangan ubah zona sistem dari `Asia/Jakarta`. Cron VPS (`crontab root`) berjalan di zona ini. Kode tetap wajib memakai WIB eksplisit, bukan mengandalkan zona host.

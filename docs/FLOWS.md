@@ -2,7 +2,7 @@
 
 > **Purpose**: Alur sistem end-to-end utama (Data & Request Flows).  
 > **Source of Truth**: Alur navigasi UI, route handler API, dan service bisnis terpadu.  
-> **Last Verified**: 2026-10-11
+> **Last Verified**: 2026-12-14
 
 Dokumen ini memetakan alur kerja utama (*end-to-end user & data flows*) yang melintasi berbagai lapisan arsitektur platform dari interaksi pengguna, transport API, logika bisnis, hingga persistensi database.
 
@@ -180,25 +180,24 @@ Alur pelaporan aktivitas dinas luar kantor dengan jaminan keaslian data:
 
 ## 6. Flow: Penyerahan & BAST Aset General Affairs
 
-Alur serah terima aset korporat dari GA ke karyawan:
+Alur serah terima aset korporat dari GA ke karyawan beserta unggah dokumen BAST:
 
 ```text
-[ Admin GA ]                                 [ API: /api/assets/assign ]                 [ assetService.ts ]
-       │                                                │                                        │
-       │── 1. Pilih aset (Status: AVAILABLE)            │                                        │
-       │── 2. Pilih karyawan penerima                   │                                        │
-       │── 3. Unggah pindaian dokumen BAST fisik ──────>│                                        │
-       │                                                │── 4. Validasi ketersediaan aset ──────>│
-       │                                                │                                        │── 5. Simpan file BAST ke MediumBlob
-       │                                                │                                        │── 6. Update status aset: IN_USE
-       │                                                │                                        │── 7. Catat entri ke asset_histories
-       │<── 8. Response: Aset berhasil diserahkan ──────│<── Status aset terupdate ──────────────│
+[ Admin GA ]                       [ API: /api/assets/assign & /bast ]          [ Service / DB & Storage ]
+       │                                          │                                        │
+       │── 1. Pilih aset (AVAILABLE) & penerima   │                                        │
+       │── 2. POST /api/assets/assign (JSON) ────>│── validasi assignSchema ──────────────>│── Tx: status IN_USE + AssetHistory
+       │<── 3. Response: historyId mutasi ────────│<───────────────────────────────────────│
+       │                                          │                                        │
+       │── 4. POST /api/assets/bast (multipart) ─>│── validasi magic-byte & maxMb ────────>│── Simpan ke storage/bast-documents/
+       │      (file PDF/JPG/PNG/WEBP + historyId) │                                        │── Catat AssetBastDocument (file_path)
+       │<── 5. Response: BAST tersimpan ──────────│<───────────────────────────────────────│
 ```
 
-1. **Pemilihan Aset**: Tim GA memilih aset yang berada di pool inventaris (berstatus `AVAILABLE`).
-2. **Pengunggahan Dokumen Serah Terima**: Pindaian berkas Berita Acara Serah Terima (BAST) bertanda tangan diunggah ke sistem.
-3. **Persistensi Biner**: Dokumen BAST disimpan langsung ke dalam tabel `asset_bast_documents` sebagai data biner (`MediumBlob`) untuk kemudahan backup terpadu basis data.
-4. **Pembaruan Kepemilikan**: Status aset berubah menjadi `IN_USE` dengan `holderType: EMPLOYEE`, dan riwayat mutasi dicatat pada tabel audit `asset_histories`. Aset seketika muncul di daftar inventaris mandiri karyawan terkait.
+1. **Pemilihan Aset & Serah Terima**: Tim GA memilih aset yang berada di pool inventaris (`AVAILABLE`), lalu `POST /api/assets/assign` memvalidasi payload JSON (`assignSchema`) dan memperbarui status aset menjadi `IN_USE` (`holderType: EMPLOYEE`, dll.) sekaligus mencatat `AssetHistory` secara atomik dalam transaksi.
+2. **Pengunggahan Dokumen BAST Terpisah**: Berkas pindaian Berita Acara Serah Terima (BAST) bertanda tangan diunggah ke `POST /api/assets/bast` (`multipart/form-data` berisi `file` dan `historyId`).
+3. **Validasi & Persistensi Disk**: Server memvalidasi format file (PDF/JPG/PNG/WEBP) via `assertAllowedFile()` dan batas ukuran dinamis `upload.bast.maxMb` (default 5MB), lalu menyimpan file ke direktori disk lokal `storage/bast-documents/` dan mencatat `file_path` di `asset_bast_documents` (unduhan `GET /api/assets/bast/[id]` tetap mendukung fallback baca kolom `file_data` `MediumBlob` untuk arsip lama).
+4. **Visibilitas Mandiri**: Aset yang diserahkan langsung muncul di daftar inventaris mandiri karyawan terkait pada `/employee/assets`.
 
 ---
 
@@ -229,28 +228,29 @@ Alur serah terima aset korporat dari GA ke karyawan:
 ## 8. Flow: Inspeksi Alat (Checklist → Submit → QC DONE → Approval → Pantau Atasan)
 
 ```text
-[ Pelaksana (karyawan internal) ]     [ API /api/equipment/* ]              [ equipmentService.ts ]
+[ Pelaksana (Internal / OS) ]        [ API /api/employee/equipment/* ]        [ equipmentService.ts ]
            │                                       │                                   │
-           │── Mulai inspeksi unit aktif ─────────>│── assertAssignee               ──>│── snapshot item template aktif (OPEN)
+           │── Mulai inspeksi unit aktif ─────────>│── requireEquipmentPortalAuth ────>│── assertAssignee → snapshot item (OPEN)
            │── Nilai tiap item (isPass) ──────────>│── tolak bila bukan OPEN (409) ───>│── updateEquipmentInspectionItem
            │── Upload foto (maks 5, ≥1 wajib) ────>│── JPEG kamera + batas ukuran ────>│── saveEquipmentEvidence (OPEN saja)
            │── Submit ───────────────────────────>│── semua item dinilai + foto OK ──>│── OPEN → SUBMITTED + audit log
 
-[ Anggota QC ] ── antrean SUBMITTED ──>│── requireQcMember ────────────────>│── getPendingEquipmentApprovals (terbaru di atas)
+[ Anggota QC ({WIG|MKI}) ] ── antrean ───>│── requireQcMember ────────────────>│── getPendingEquipmentApprovals (terbaru di atas)
            │── DONE + catatan opsional ──────────>│── hanya dari SUBMITTED (409) ───>│── SUBMITTED → DONE + snapshot nama QC + audit log
 
-[ Approver ] ── DONE ──>│── requireApprover (daftar equipment.approvers, kuorum 1) ──>│── DONE → APPROVED + snapshot nama + audit log; antrean berfilter status/tanggal (DONE=checkedAt, APPROVED=approvedAt)
+[ Approver ({WIG|MKI}) ] ── DONE ────────>│── requireApprover (kuorum 1) ────>│── DONE → APPROVED + snapshot nama + audit log
 
-[ WIG002 / topViewer ] ── rekap ──────>│── requireWig002OrTopViewer ───────>│── getEquipmentRecap (ringkasan open/submitted/done/approved)
+[ WIG002 / topViewer / OS ] ── rekap ────>│── /api/ga/equipment/recap &       │
+                                           │   /api/employee/equipment/overview─>│── getEquipmentRecap (open/submitted/done/approved)
 ```
 
-1. **Mulai checklist (wajib penugasan)**: Karyawan internal aktif yang ditugaskan pada unit itu (atau global `unitId` null) memilih unit aktif dan memulai inspeksi; sistem membuat snapshot item dari template aktif saat itu (perubahan template berikutnya tidak mengubah inspeksi berjalan). Tanpa penugasan efektif pada hari WIB ini = 403. Unit nonaktif, template nonaktif, atau template tanpa item aktif ditolak.
+1. **Mulai checklist (wajib penugasan)**: Karyawan internal aktif atau akun OS aktif ber-izin `equipment.execute` yang ditugaskan pada unit tersebut (atau global `unitId` null) memilih perusahaan & produk lalu memulai inspeksi unit aktif; sistem membuat snapshot item dari template aktif saat itu (perubahan template berikutnya tidak mengubah inspeksi berjalan). Tanpa penugasan efektif pada hari WIB ini = 403. Unit nonaktif, template nonaktif, atau template tanpa item aktif ditolak.
 2. **Penilaian + foto**: Pelaksana menilai tiap item (`isPass` + catatan opsional) dan mengunggah foto dokumentasi ke satu tempat per inspeksi (mewakili semua item, maks 5). Perubahan item/foto ditolak setelah inspeksi dikirim.
 3. **Submit**: Lolos bila semua item aktif sudah dinilai dan (bila ada item `requirePhoto`) minimal 1 foto ada. Status menjadi `SUBMITTED`; tidak ada jalan kembali ke `OPEN`. Pemulai dapat membatalkan yang masih `OPEN` (`CANCELLED`, via konfirmasi).
-4. **Antrean QC pool**: Semua anggota QC melihat antrean `SUBMITTED` yang sama, terbaru di atas. QC boleh menambah foto QC opsional (maks 5) selama menunggu.
+4. **Antrean QC pool per perusahaan**: Anggota QC (`equipment.qcMembers.{WIG|MKI}`, internal aktif maupun OS `equipment.qc`) melihat antrean `SUBMITTED` perusahaannya, terbaru di atas. QC boleh menambah foto QC opsional (maks 5) selama menunggu.
 5. **QC DONE**: Anggota QC menyelesaikan dengan klik DONE + catatan opsional (tanpa paraf/tanda tangan); nama pemeriksa disimpan sebagai snapshot. Hanya dari `SUBMITTED`; tidak ada reject.
-5b. **Approval final**: Siapa pun dalam daftar approver (setting `equipment.approvers` oleh WIG002, maks 5, kuorum 1) menyetujui dari `DONE` → `APPROVED` + snapshot nama + audit; satu arah tanpa reject. DONE lama di-grandfather final.
-6. **Pantau atasan**: WIG002 dan topViewer (read-only) memantau via rekap berfilter (unit/status/rentang tanggal) dengan ringkasan `open/submitted/done/approved/total`. Menu pelaksana/QC/atasan/tombol approval digerbang via `getEmployeeEquipmentCapabilities` (`canExecute`/`canReview`/`canTopView`/`canApprove`).
+5b. **Approval final per perusahaan**: Siapa pun dalam daftar approver perusahaan terkait (`equipment.approvers.{WIG|MKI}`, maks 5/perusahaan, kuorum 1, internal aktif maupun OS `equipment.approve`) menyetujui `DONE → APPROVED` + snapshot nama + audit; satu arah tanpa reject. DONE lama di-grandfather final.
+6. **Pantau & Master**: `WIG002`, `topViewer` (`equipment.topViewers`), dan OS `equipment.overview` memantau read-only via rekap berfilter (`/ga/equipment/recap` atau `/employee|/outsource/equipment/overview`). Pengaturan master dikelola `WIG002` (`/ga/equipment/settings`) atau PIC delegasi (`/employee/equipment/settings`). Menu pelaksana/QC/atasan/approval digerbang via `getEmployeeEquipmentCapabilities` (employee) dan `/api/outsource/capabilities` (OS).
 
 Rujukan: `src/lib/services/equipmentService.ts`, `tests/services/equipmentService.test.ts`.
 

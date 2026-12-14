@@ -2,7 +2,7 @@
 
 > **Purpose**: External and internal integrations.  
 > **Source of Truth**: Integration implementations (`nodemailer`, `web-push`, network validator, and cron endpoints).  
-> **Last Verified**: 2026-09-10  
+> **Last Verified**: 2026-12-14  
 
 Dokumen ini mendokumentasikan integrasi layanan eksternal, layanan internal, mekanisme otentikasi, batasan integrasi, dan mitigasi kegagalan.
 
@@ -45,7 +45,7 @@ Dokumen ini mendokumentasikan integrasi layanan eksternal, layanan internal, mek
   - Jika reverse proxy Nginx di depan aplikasi salah mengonfigurasi header `x-forwarded-for`, IP klien dapat terbaca sebagai `127.0.0.1` atau IP internal docker, sehingga menyebabkan presensi ditolak.
 
 ### D. Sumber Data Libur Nasional (kalenderbali.com via api-harilibur, vendored)
-- **Tujuan**: Satu sumber kalender libur global (nasional + cuti bersama) yang di-reuse seluruh kalender WITS (`LeaveCalendar`, grid cuti employee, grid meeting, blocker pengajuan cuti).
+- **Tujuan**: Satu sumber kalender libur global (nasional + cuti bersama) yang di-reuse seluruh kalender WITS (`CompanyCalendarCompact`/`CompanyCalendarFull`, grid cuti employee, grid meeting, blocker pengajuan cuti).
 - **Logika asal** (repo komunitas `tmp/api-harilibur`, tidak ikut di-commit — `tmp/` ter-ignore): scrape `https://kalenderbali.com?bl={1..12}&th={tahun}`, parse `div.waralist[1]`, item merah (`color:#FF0000`) = libur nasional, item biasa ber-keyword Galungan/Kuningan/Siwa Ratri/Saraswati = hari Bali (`is_national_holiday: false`).
 - **Bentuk di WITS**: file mentah disalin byte-identik ke `data/holidays/{tahun}.json` (1995, 2015–2028); normalisasi + filter berjalan di service saat load (`normalizeKalenderBaliPayload`: zero-pad tanggal, buang `is_national_holiday: false`/Bali, klasifikasi `joint-leave` via `/cuti bersama/i`, dedupe, sort ascending).
 - **Runtime**: `getGlobalHolidays(tahun, bulan?)` — primer vendored (cache memori 6 jam), fallback best-effort ke `https://api-hari-libur.vercel.app/api?year=` bila file lokal absen (timeout 8 detik; gagal → `[]`, bukan error). Diekspos via `GET /api/calendar/holidays` (auth apa pun, tanpa gate HR) dan hook `useGlobalHolidays`.
@@ -58,7 +58,7 @@ Dokumen ini mendokumentasikan integrasi layanan eksternal, layanan internal, mek
 ## 2. Internal Services & API Boundaries
 
 ### A. REST API Layer (`/api/*`)
-- Terdapat 29 submodul API terisolasi di bawah `src/app/api/`.
+- Terdapat 37 submodul API terisolasi (246 route handler) di bawah `src/app/api/`.
 - Seluruh komunikasi data antar UI dan backend menggunakan format JSON murni (`application/json`) atau `multipart/form-data` untuk unggahan berkas.
 
 ### B. Cron & Background Schedulers (`/api/cron/*`)

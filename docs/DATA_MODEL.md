@@ -2,7 +2,7 @@
 
 > **Purpose**: Persistent data and schema knowledge.  
 > **Source of Truth**: `prisma/schema.prisma` and live database tables.  
-> **Last Verified**: 2026-12-04
+> **Last Verified**: 2026-12-14
 
 Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **105 model Prisma** dan **33 enum**; setiap model dipetakan ke tabel fisik.
 
@@ -14,8 +14,8 @@ Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Pr
 - **Database Engine**: MariaDB 10.11+ / MySQL 8.0+
 - **ORM / Schema Tool**: Prisma ORM 6.19.2 (`provider = "mysql"`)
 - **Connection URI**: Dikonfigurasi via environment variable `DATABASE_URL` (`mysql://USER:PASSWORD@HOST:3306/DATABASE`).
-- **Penyimpanan Berkas Biner (MediumBlob)**: Dokumen BAST aset disimpan langsung di kolom `file_data` tabel `asset_bast_documents` sebagai biner `MediumBlob` (maksimal 16MB).
-- **Penyimpanan Berkas Disk Fisik**: Foto kunjungan dinas disimpan di direktori filesystem lokal `/storage/visit-photos/`, dan berkas unggahan umum di `/public/uploads/`.
+- **Penyimpanan Berkas BAST (Disk + Fallback MediumBlob)**: Upload BAST baru disimpan ke disk lokal `/storage/bast-documents/` melalui kolom `file_path` (batas default 5MB via `AppSetting` `upload.bast.maxMb`), sementara data historis pada kolom `file_data` (`MediumBlob`, maksimal 16MB) di tabel `asset_bast_documents` tetap didukung sebagai fallback baca.
+- **Penyimpanan Berkas Disk Fisik**: Seluruh unggahan file modern disimpan di direktori filesystem lokal `/storage/` (`visit-photos/`, `bast-documents/`, `cleaning-evidence/`, `equipment-evidence/`, `equipment-qc-evidence/`, `task-submissions/`, `attendance-photos/`, `avatars/`, `leave-attachments/`, `signatures/`) dan berkas unggahan umum di `/public/uploads/`.
 
 ---
 
@@ -25,8 +25,8 @@ Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melal
 
 ### A. Autentikasi & RBAC (7 Model)
 1. `UserAccount` (`user_accounts`): Akun pengguna aplikasi. Kolom penting: `id`, `username`, `email`, `password_hash`, `session_version`, `is_active`, `employee_id`, `home_quick_actions` (JSON array ID modul kustom 1–7 item untuk Menu Cepat `/employee`; `NULL` = bawaan sistem).
-2. `Role` (`roles`): Peran sistem. Kolom penting: `id`, `code` (`SUPER_ADMIN`, `HR_ADMIN`, `GA_ADMIN`, `EMPLOYEE_USER`), `name`, `is_system`.
-3. `Permission` (`permissions`): Hak akses atomik. Kolom penting: `code` (`user.manage`, `hr.manage`, `ga.manage`, `employee.self`, `asset.read`).
+2. `Role` (`roles`): 11 peran sistem — `SUPER_ADMIN`, `HR_ADMIN`, `GA_ADMIN`, `EMPLOYEE_USER`, `CLEANING_WORKER`, `OUTSOURCE_USER`, `CLEANING_VIEWER`, `EQUIPMENT_OPERATOR`, `EQUIPMENT_QC`, `EQUIPMENT_APPROVER`, `EQUIPMENT_VIEWER` (`code`, `name`, `is_system`).
+3. `Permission` (`permissions`): 12 hak akses atomik — `user.manage`, `hr.manage`, `ga.manage`, `employee.self`, `asset.read`, `cleaning.execute`, `cleaning.overview`, `outsource.portal`, `equipment.execute`, `equipment.qc`, `equipment.approve`, `equipment.overview`.
 4. `UserRoleAssignment` (`user_role_assignments`): Pemetaan akun ke peran dengan audit pembuat (`assigned_by_user_id`).
 5. `RolePermission` (`role_permissions`): Pemetaan peran ke izin.
 6. `PasskeyCredential` (`passkey_credentials`): Kredensial WebAuthn per akun (login sidik jari/Face ID). Kolom penting: `credential_id` unik, `public_key`, `counter` anti-replay, `label`, `last_used_at`. Cascade dari `UserAccount`.
@@ -65,7 +65,7 @@ Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melal
 28. `AssetCategory` (`asset_categories`): Kategori aset dan awalan kode inventaris (`prefix`).
 29. `Asset` (`assets`): Master aset fisik (`asset_code`, `serial_number`, `imei`, `kondisi`, `status`, `holder_type`, `assigned_to_id`). Dilengkapi indeks `FULLTEXT` pada `(name, assetCode, serialNumber)`.
 30. `AssetHistory` (`asset_histories`): Mutasi pemegang dan kondisi aset.
-31. `AssetBastDocument` (`asset_bast_documents`): Berkas Berita Acara Serah Terima (`file_data` MediumBlob).
+31. `AssetBastDocument` (`asset_bast_documents`): Berkas Berita Acara Serah Terima dengan path file disk (`file_path`, unggahan baru di `storage/bast-documents/`) dan kolom biner `file_data` (`MediumBlob`, fallback baca historis).
 32. `AssetInspection` (`asset_inspections`): Sesi inspeksi periodik tim GA.
 33. `InspectionChecklistItem` (`inspection_checklist_items`): Butir checklist inspeksi (`is_pass`, `notes`).
 34. `AssetMaintenance` (`asset_maintenances`): Log perbaikan aset, vendor servis, biaya, dan nota invoice.
@@ -78,7 +78,7 @@ Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melal
 39. `PayslipRecord` (`payslip_records`): Master slip gaji bulanan per karyawan.
 40. `PayslipItem` (`payslip_items`): Rincian baris slip gaji (`type`, `name`, `amount`).
 41. `LeaveRequest` (`leave_requests`): Permohonan cuti karyawan (`updatedAt` untuk sortir keputusan terbaru; kolom `workingDays` menyimpan snapshot hari kerja efektif saat pengajuan/persetujuan agar perubahan shift di kemudian hari tidak mengubah histori perhitungan kuota; kolom alur persetujuan atasan langsung: `assignedManagerId` FK opsional ke `employees.employee_id` (`onDelete: SetNull`), `decidedByEmployeeId`, `decidedByUserId`, `decidedByNameSnapshot`, `decidedAt`, `decisionNote`, serta kolom status HR mengetahui: `hrAcknowledgedAt`, `hrAcknowledgedByUserId`, `hrAcknowledgedByName`; indeks komposit `idx_leave_requests_emp_status_type` pada `[employeeId, status, type]` dan `idx_leave_requests_manager_status` pada `[assignedManagerId, status]`).
-41b. `LeaveBalanceLedger` (`leave_balance_ledgers`): Buku besar mutasi saldo cuti tahunan (*append-only* audit ledger) dengan enum `LeaveLedgerEntryType` (`OPENING_BALANCE`, `ENTITLEMENT_UPDATE`, `LEAVE_APPROVED`, `LEAVE_REJECTED`, `LEAVE_DELETED`, `LEAVE_ADJUSTED`, `ANNUAL_RESET`, `MANUAL_ADJUSTMENT`). Mencatat `periodYear`, `deltaTotal`, `deltaUsed`, `balanceTotalAfter`, `balanceUsedAfter`, `remainingAfter`, relasi `employee` (`onDelete: Restrict`), relasi opsional `leaveRequest` (`onDelete: SetNull`), alasan, dan identitas aktor. Backfill awal idempoten melalui `prisma/backfillLeaveBalanceLedger.ts`.
+41b. `LeaveBalanceLedger` (`leave_balance_ledgers`): Buku besar mutasi saldo cuti tahunan (*append-only* audit ledger) dengan enum `LeaveLedgerEntryType` (`OPENING_BALANCE`, `ENTITLEMENT_UPDATE`, `LEAVE_APPROVED`, `LEAVE_REJECTED`, `LEAVE_DELETED`, `LEAVE_ADJUSTED`, `ANNUAL_RESET`, `MANUAL_ADJUSTMENT`). Mencatat `periodYear`, `entitlementBefore`, `entitlementAfter`, `usedBefore`, `usedAfter`, `deltaDays`, relasi `employee` (`onDelete: Restrict`), relasi opsional `leaveRequest` (`onDelete: SetNull`), `note`, `actorUserId`, dan `actorIdentifier`. Backfill awal idempoten melalui `prisma/backfillLeaveBalanceLedger.ts`.
 42. `OvertimeRequest` (`overtime_requests`): Pengajuan & perintah lembur karyawan (`source`: `"manager_assigned"` untuk perintah lembur atasan atau `"employee_request"` untuk pengajuan mandiri; `assignedManagerId` FK opsional ke `employees.employee_id` (`onDelete: SetNull`); metadata pembuat & keputusan `createdByEmployeeId`, `createdByUserId`, `createdByNameSnapshot`, `decidedByEmployeeId`, `decidedByUserId`, `decidedByNameSnapshot`, `decidedAt`, `decisionNote`; status HR Mengetahui `hrAcknowledgedAt`, `hrAcknowledgedByUserId`, `hrAcknowledgedByName`; `approvedHours`, `isHoliday`, `overtimePay`, `updatedAt`; indeks komposit `idx_overtime_requests_manager_status` pada `[assignedManagerId, status]` dan `idx_overtime_requests_status_hr_ack` pada `[status, hrAcknowledgedAt]`).
 43. `LetterRequest` (`letter_requests`): Permohonan surat keterangan resmi.
 44. `NewsItem` (`news_items`): Pengumuman dan berita internal perusahaan. Kolom `audience` (`"ALL"` default = seluruh karyawan, `"SELECTED"` = khusus/private) + `targetEmployeeIds` (JSON array `employeeId` penerima, `NULL` bila `ALL`); berita lama otomatis `ALL`. Mendukung sematan agenda ke Kalender Global melalui kolom opsional `eventStartDate` (`event_start_date`, `@db.Date`) dan `eventEndDate` (`event_end_date`, `@db.Date`) dengan indeks komposit `news_items_event_dates_idx`.
@@ -86,18 +86,19 @@ Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melal
 46. `AuditLog` (`audit_logs`): Catatan audit sistem terpusat (`action`, `entity`, `details` JSON, metadata aktor).
 47. `PushSubscription` (`push_subscriptions`): Langganan Web Push VAPID browser.
 48. `NotificationRead` (`notification_reads`): Status baca notifikasi in-app per user per item (`userId` FK Cascade, `key` VarChar 191, unik `[userId, key]`). Bell = belum dibaca; riwayat = semua + flag.
-48. `BirthdayReminderSetting` (`birthday_reminder_settings`): Konfigurasi pengingat email ulang tahun.
-49. `BirthdayPreparationStatus` (`birthday_preparation_statuses`): Status alur persiapan ulang tahun.
-50. `EmployeeBirthdayPreparation` (`employee_birthday_preparations`): Rekap persiapan per karyawan per tahun.
+49. `BirthdayReminderSetting` (`birthday_reminder_settings`): Konfigurasi pengingat email ulang tahun.
+50. `BirthdayPreparationStatus` (`birthday_preparation_statuses`): Status alur persiapan ulang tahun.
+51. `EmployeeBirthdayPreparation` (`employee_birthday_preparations`): Rekap persiapan per karyawan per tahun.
 
 > Penomoran katalog lama di atas bersifat indeks domain historis dan memasukkan tabel pivot sebagai item tersendiri. Jumlah canonical skema tetap mengikuti deklarasi `model` aktual di `prisma/schema.prisma`.
 
-### G. Green Meeting (9 Model)
+### G. Green Meeting (10 Model)
 - `GreenMeetingConfig` (`green_meeting_configs`): Konfigurasi tunggal modul (`id = "default"`) yang mengunci `picRole = "GA"`, ruangan dan jam default, daftar hari libur mingguan, serta kuota maksimum perpanjangan deadline.
 - `GreenMeetingUnit` (`green_meeting_units`): Pemetaan satu-ke-satu ke `Department`; menentukan apakah departemen aktif sebagai peserta rapat dan apakah kehadirannya diwajibkan secara default.
 - `GreenMeetingHoliday` (`green_meeting_holidays`): Tanggal libur khusus beserta deskripsi dan flag pengulangan.
 - `GreenMeetingSession` (`green_meeting_sessions`): Satu sesi per `meetingDate`, menyimpan ruangan, jam mulai, status, notulis, serta relasi presensi dan notulen.
 - `GreenMeetingAttendance` (`green_meeting_attendances`): Presensi unik per kombinasi sesi dan karyawan (`[sessionId, employeeId]`, warisan `[sessionId, unitId]` untuk arsip), berstatus `HADIR` atau `ALPA`; nilai awal adalah `ALPA`. Nilai enum `IZIN` serta kolom `representativeName`/`permitReason` adalah LEGACY arsip lama (izin kini dicatat di level dept via `GreenMeetingDeptIzin`, dept-only).
+- `GreenMeetingDeptIzin` (`green_meeting_dept_izin`): Catatan izin resmi level departemen per sesi rapat (`[sessionId, departmentId]` unik) beserta alasan wajib `reason` dan pencatat `createdBy`.
 - `GreenMeetingNote` (`green_meeting_notes`): Butir tugas (writer baru khusus `TUGAS` + arsip `INFORMASI` read-only). `originType` mendukung `DIREKSI`, `DEPARTMENT`, `DIVISION`, `EMPLOYEE`, dan `LAINNYA`; `originName` menyimpan label sumber yang human-readable, sedangkan `lastEditedAt` dan `lastEditedBy` menandai koreksi terakhir. Indeks `(type, createdAt)` mempercepat filter tracker. Default `type` = `TUGAS`; enum `INFORMASI` dipertahankan untuk arsip (tanpa migrasi hapus).
 - `GreenMeetingNoteRevision` (`green_meeting_note_revisions`): Riwayat revisi append-only berisi nomor revisi, alasan wajib, aktor, timestamp, dan snapshot JSON notulensi sebelum perubahan.
 - `GreenMeetingNoteTarget` (`green_meeting_note_targets`): Sasaran many-to-one untuk notulen. Setiap baris bertipe enum `GreenMeetingTargetType` (`DEPARTMENT`, `DIVISION`, atau `EMPLOYEE`) dan menyimpan foreign key terkait serta label tampilan. Sasaran seluruh perusahaan direpresentasikan oleh `GreenMeetingNote.isAllTarget = true` tanpa baris target.
@@ -112,7 +113,7 @@ Relasi inti Green Meeting:
 5. `GreenMeetingNote` 1 ── * `GreenMeetingDeadlineHistory`.
 6. `Division`, `Department`, dan `Employee` menjadi sumber master HR bagi target notulen; data organisasi tidak diduplikasi ke master baru Green Meeting.
 
-### H. Inspeksi Harian / Core Cleaning Loop (9 Model)
+### H. Inspeksi Harian / Core Cleaning Loop (12 Model)
 - `CleaningRoom` (`cleaning_rooms`): Ruangan yang dikelola inspeksi hariannya. Kolom penting: `id`, `name`, `normalizedName` (unik), `templateId` (FK ke `CleaningTemplate`), `isActive`, timestamps.
 - `CleaningTemplate` (`cleaning_templates`): Template item checklist yang dapat dipakai ulang oleh banyak ruangan. Kolom penting: `id`, `name`, `normalizedName` (unik), `isActive`, timestamps. Tidak dapat dinonaktifkan selama masih dipakai ruangan aktif.
 - `CleaningTemplateItem` (`cleaning_template_items`): Item checklist di dalam template. Kolom penting: `id`, `templateId`, `name`, `normalizedName` (unik per template), `sortOrder`, `isActive`, timestamps.
@@ -123,6 +124,9 @@ Relasi inti Green Meeting:
 - `CleaningMonthlyApprovalSignature` (`cleaning_monthly_approval_signatures`): Tanda tangan berversi per approval/role. Menyimpan snapshot penanda tangan, payload tanda tangan, waktu, status `SIGNED`/`REOPENED`, alasan reopen, pelaku reopen, dan hubungan versi pengganti.
 - Pengaturan non-tabel (`app_settings`): `cleaning.topViewers` = JSON array max 5 `employeeId` atasan tertinggi (pemantau read-only; key tunggal `cleaning.topViewer.employeeId` sebagai fallback baca LEGACY), `cleaning.defaultReviewers` = JSON pasangan reviewer.
 - `CleaningApprovalIdempotency` (`cleaning_approval_idempotency`): Penyimpanan respons idempotent bertenggat waktu berdasarkan aktor, scope endpoint, dan idempotency key.
+- `CleaningDailyParaf` (`cleaning_daily_parafs`): Paraf harian inspeksi ruangan per `(roomId, wibDate, signerRole)` dengan `signerEmployeeId`, `signerNameSnapshot`, `signedAt`, dan status `CleaningDailyParafStatus`.
+- `CleaningEvidencePhoto` (`cleaning_evidence_photos`): Bukti foto inspeksi kebersihan per item checklist harian (`checklistItemId`, `roomId`, `wibDate`, `filePath` unik, `mimeType`, `size`, `sha256`, `capturedAt`, `uploadedByUserId`, `note`).
+- `CleaningHoliday` (`cleaning_holidays`): Daftar tanggal libur khusus modul kebersihan (`wibDate` unik, `description`, `createdByUserId`).
 
 Relasi inti Cleaning:
 
@@ -137,7 +141,7 @@ Relasi inti Cleaning:
 9. `Employee` 1 ── * `CleaningMonthlyApproval` untuk masing-masing peran reviewer dan 1 ── * `CleaningMonthlyApprovalSignature` sebagai penanda tangan.
 10. Enum: `CleaningWorkerType` (`INTERNAL`, `OUTSOURCE`), `CleaningApprovalRole` (`INSPECTED_BY`, `KNOWN_BY`), dan `CleaningApprovalSignatureStatus` (`SIGNED`, `REOPENED`).
 
-RBAC: Permission `cleaning.execute`, Role `CLEANING_WORKER` di `seedRbac.ts`. Akun outsource memakai `UserAccount.employeeId = null` dan `createdByUserId` untuk membatasi kepemilikan administratif akun; tidak ada model outsource terpisah.
+RBAC: Role `CLEANING_WORKER` (`cleaning.execute`), `CLEANING_VIEWER` (`cleaning.overview`), serta `OUTSOURCE_USER` (`outsource.portal`) di `prisma/seedRbac.ts` (lihat ADR-023). Akun outsource memakai `UserAccount.employeeId = null` dan `createdByUserId` untuk membatasi kepemilikan administratif akun; tidak ada model outsource terpisah.
 
 ### I. Sapaan Beranda Employee (`GreetingRule` + `EmployeeGreetingQuote` + `AppSetting`)
 - `GreetingRule` (`greeting_rules`) menyimpan aturan sapaan CRUD: `name`, `greeting`, `subGreeting`, `authorName` (`VarChar(120)` nullable — nama pengirim/penulis opsional), `startTime`/`endTime` (`HH:MM`, `endTime < startTime` berarti lintas hari), `repeatWeekly` + `daysOfWeek` (JSON array 0–6) atau `specificDate` (`YYYY-MM-DD`), `priority` (0–9999), `isActive`, dan aktor `createdByUserId`/`updatedByUserId`. Index `[isActive, priority]`.
@@ -152,8 +156,9 @@ RBAC: Permission `cleaning.execute`, Role `CLEANING_WORKER` di `seedRbac.ts`. Ak
 3. `MeetingAppointment` 1 ── * `MeetingAppointmentRevision` (unik `[appointmentId, revisionNumber]`, snapshot `previousData` + `changeReason` wajib).
 4. `MeetingAppointment` 1 ── * `AppointmentReminderLog` (unik `[appointmentId, offsetMin]`, exactly-once cron).
 5. `Employee` 1 ── * `MeetingAppointment` sebagai pemohon (`requesterEmployeeId`, Restrict) dan 1 ── * `MeetingAppointmentParticipant` (Restrict).
-6. Enum: `MeetingAppointmentStatus` (`SCHEDULED`, `COMPLETED`, `CANCELLED` — tanpa approval; lifecycle tampil `IN_PROGRESS` dihitung dari jam: mulai ≤ kini < selesai), `MeetingAttendanceMark` (`BELUM`, `HADIR`, `TIDAK_HADIR`), `MeetingInviteResponse` (`PENDING`, `ACCEPTED`, `DECLINED`; `TENTATIVE` legacy di DB, API/UI hanya ACCEPT/DECLINE + alasan tolak wajib min 5 dan dibaca penyelenggara via select/bell).
-7. Config: `AppSetting` `appointment.reminder.offsets` (JSON menit, default `[1440]`, pengaturan bawaan yang diatur WIG002), `meeting.topViewers` (JSON array max 5 employeeId pemantau), `meeting.receptionists` (JSON array max 5 employeeId resepsionis = penyelenggara semua meeting via modul employee, tanpa force/master).
+6. `EmployeeUnavailability` (`employee_unavailabilities`): Penanda ketidaktersediaan mandiri karyawan (`employeeId`, `startAt`, `endAt`, `reason?`) untuk deteksi bentrok jadwal rapat.
+7. Enum: `MeetingAppointmentStatus` (`SCHEDULED`, `COMPLETED`, `CANCELLED` — tanpa approval; lifecycle tampil `IN_PROGRESS` dihitung dari jam: mulai ≤ kini < selesai), `MeetingAttendanceMark` (`BELUM`, `HADIR`, `TIDAK_HADIR`), `MeetingInviteResponse` (`PENDING`, `ACCEPTED`, `DECLINED`; `TENTATIVE` legacy di DB, API/UI hanya ACCEPT/DECLINE + alasan tolak wajib min 5 dan dibaca penyelenggara via select/bell).
+8. Config: `AppSetting` `appointment.reminder.offsets` (JSON menit, default `[1440]`, pengaturan bawaan yang diatur WIG002), `meeting.topViewers` (JSON array max 5 employeeId pemantau), `meeting.receptionists` (JSON array max 5 employeeId resepsionis = penyelenggara semua meeting via modul employee, tanpa force/master).
 
 RBAC: tanpa permission baru. Master memakai `ga.manage` + `username WIG002`; employee memakai `employee.self`; resepsionis/pemantau via daftar `AppSetting` + guard service.
 
@@ -172,16 +177,18 @@ Aturan: pembuat task = peserta meeting mana pun (opsional, dinamis antar-peserta
 
 RBAC: tanpa permission baru. Akses meeting = peserta/requester atau WIG002 (`ga.manage`).
 
-## 6. Inspeksi Alat Produksi (2026-10-10)
+## 6. Inspeksi Alat Produksi (10 Model + `DailyRecapEmailLog`)
 
 1. `EquipmentTemplate` 1 ── * `EquipmentTemplateItem` (unik `[templateId, nameNormalized]`; flag `requirePhoto` per item).
 2. `EquipmentTemplate` 1 ── * `EquipmentUnit` (nama unik global; `brand`, `location`; cakupan perusahaan mendukung 1 atau 2 perusahaan sekaligus via `company` + `isSharedBoth` / `companies: ["WIG"] | ["MKI"] | ["WIG", "MKI"]`, sehingga satu alat seperti Spatula Silicon dapat dipakai bersama oleh WIG & MKI dan dipetakan ke banyak produk di kedua perusahaan via `EquipmentProductTool`).
-3. `EquipmentUnit` 1 ── * `EquipmentAssignment` (`userId` + interval WIB; `unitId` null = global semua unit; mendukung karyawan internal aktif maupun akun OS aktif ber-izin `equipment.execute`).
-4. `EquipmentUnit` 1 ── * `EquipmentInspection` (`OPEN/SUBMITTED/DONE/APPROVED/CANCELLED`; snapshot nama unit; tanpa jadwal — dibuat saat dipakai; kolom pemulai `startedByEmployeeId?`/`startedByUserId?`/`startedByNameSnapshot?`; kolom QC `checkedByEmployeeId?`/`checkedByUserId?`/`checkedByNameSnapshot?`/`checkedAt`/`qcNote`; kolom approval `approvedByEmployeeId?`/`approvedByUserId?`/`approvedByNameSnapshot?`/`approvedAt`).
-5. `EquipmentInspection` 1 ── * `EquipmentInspectionItem` (snapshot nama + `requirePhoto`; hasil `isPass` null = belum dinilai).
-6. `EquipmentInspection` 1 ── * `EquipmentInspectionEvidence` (`equipment_inspection_evidence`; FK `inspectionId` per inspeksi, bukan per item; maks 5 JPEG, mewakili semua item; gate submit ≥1 bila ada item `requirePhoto`).
-7. `EquipmentInspection` 1 ── * `EquipmentQcEvidence` (`equipment_qc_evidence`; foto QC opsional per inspeksi via `inspectionId`, maks 5; hanya saat `SUBMITTED`).
-8. Config: `AppSetting` `equipment.qcMembers.{WIG|MKI}` (pool QC per perusahaan, maks 20/perusahaan, cache 60 detik; mendukung `employeeId` internal maupun token `"user:<userId>"` untuk OS ber-izin `equipment.qc`), `equipment.approvers.{WIG|MKI}` (daftar approver final per perusahaan, maks 5/perusahaan, kuorum 1, mendukung internal & token `"user:<userId>"` untuk OS ber-izin `equipment.approve`), `equipment.topViewers` (maks 5 global, baca rekap/monitor), `equipment.settingsDelegates` (daftar PIC delegasi pengaturan alat, maks 10 karyawan internal aktif, per-tab scope `templates|units|products|assignments|atasan` + opsional `expiresOnWibDate`, tanpa cache agar pencabutan instan, dikelola eksklusif WIG002); limit `upload.equipmentEvidence.maxMb` (default 10 MB, clamp 0.5–50 MB via `/api/settings/uploads` oleh WIG001 + `hr.manage`, dipakai foto dokumentasi + QC).
+3. `EquipmentProduct` (`equipment_products`) & `EquipmentProductTool` (`equipment_product_tools`): Master produk per perusahaan (`company`, `name`, `nameNormalized`, unik `[company, nameNormalized]`, `isActive`) dan tabel pemetaan many-to-many ke unit alat produksi (`[productId, equipmentUnitId]`).
+4. `EquipmentUnit` 1 ── * `EquipmentAssignment` (`userId` + interval WIB; `unitId` null = global semua unit; mendukung karyawan internal aktif maupun akun OS aktif ber-izin `equipment.execute`).
+5. `EquipmentUnit` 1 ── * `EquipmentInspection` (`OPEN/SUBMITTED/DONE/APPROVED/CANCELLED`; snapshot nama unit; tanpa jadwal — dibuat saat dipakai; kolom pemulai `startedByEmployeeId?`/`startedByUserId?`/`startedByNameSnapshot?`; kolom QC `checkedByEmployeeId?`/`checkedByUserId?`/`checkedByNameSnapshot?`/`checkedAt`/`qcNote`; kolom approval `approvedByEmployeeId?`/`approvedByUserId?`/`approvedByNameSnapshot?`/`approvedAt`).
+6. `EquipmentInspection` 1 ── * `EquipmentInspectionItem` (snapshot nama + `requirePhoto`; hasil `isPass` null = belum dinilai).
+7. `EquipmentInspection` 1 ── * `EquipmentInspectionEvidence` (`equipment_inspection_evidence`; FK `inspectionId` per inspeksi, bukan per item; maks 5 JPEG, mewakili semua item; gate submit ≥1 bila ada item `requirePhoto`).
+8. `EquipmentInspection` 1 ── * `EquipmentQcEvidence` (`equipment_qc_evidence`; foto QC opsional per inspeksi via `inspectionId`, maks 5; hanya saat `SUBMITTED`).
+9. `DailyRecapEmailLog` (`daily_recap_email_logs`): Pencatatan idempotensi pengiriman email rekap harian gabungan peralatan + kebersihan per tanggal WIB (`wibDate` unik, `status`, `detail`).
+10. Config: `AppSetting` `equipment.qcMembers.{WIG|MKI}` (pool QC per perusahaan, maks 20/perusahaan, cache 60 detik; mendukung `employeeId` internal maupun token `"user:<userId>"` untuk OS ber-izin `equipment.qc`), `equipment.approvers.{WIG|MKI}` (daftar approver final per perusahaan, maks 5/perusahaan, kuorum 1, mendukung internal & token `"user:<userId>"` untuk OS ber-izin `equipment.approve`), `equipment.topViewers` (maks 5 global, baca rekap/monitor), `equipment.settingsDelegates` (daftar PIC delegasi pengaturan alat, maks 10 karyawan internal aktif, per-tab scope `templates|units|products|assignments|atasan` + opsional `expiresOnWibDate`, tanpa cache agar pencabutan instan, dikelola eksklusif WIG002); limit `upload.equipmentEvidence.maxMb` (default 10 MB, clamp 0.5–50 MB via `/api/settings/uploads` oleh WIG001 + `hr.manage`, dipakai foto dokumentasi + QC).
 
 Aturan: master + penugasan = WIG002 / PIC delegasi (hanya pelaksana yang ditugaskan yang melihat modul dan boleh checklist); QC = anggota pool per perusahaan (DONE + catatan/foto opsional, tanpa paraf/tanda tangan); Approver = daftar approver final per perusahaan (`DONE → APPROVED`, kuorum 1); foto wajib ditegakkan di server sebelum submit; menu QC/approval/pantau sesuai peran.
 

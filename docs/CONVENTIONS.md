@@ -2,7 +2,7 @@
 
 > **Purpose**: How code is normally written.  
 > **Source of Truth**: Established patterns in `src/` and project styling.  
-> **Last Verified**: 2026-10-11  
+> **Last Verified**: 2026-12-14  
 
 Dokumen ini memuat standar konvensi koding, struktur file, pola error handling, dan pola implementasi yang sudah mapan dalam codebase ini.
 
@@ -15,7 +15,7 @@ Dokumen ini memuat standar konvensi koding, struktur file, pola error handling, 
 - **API Routes**: Mengikuti standar Next.js App Router: `src/app/api/[module]/route.ts` atau `src/app/api/[module]/[id]/route.ts`.
 - **Halaman & Layout**: `page.tsx`, `layout.tsx`, `loading.tsx`.
 - **Domain Services**: CamelCase dengan akhiran `Service.ts` (contoh: `attendanceService.ts`, `birthdayService.ts`, `bpjsService.ts`).
-- **Komponen React**: PascalCase (contoh: `Employee360View.tsx`, `ConfirmModal.tsx`, `LeaveCalendar.tsx`).
+- **Komponen React**: PascalCase (contoh: `Employee360View.tsx`, `ConfirmModal.tsx`, `CompanyCalendarFull.tsx`).
 - **Hooks Kustom**: CamelCase diawali `use` (contoh: `useAuth.ts`, `useToast.ts`).
 - **Modul Utilitas**: CamelCase (contoh: `timezone.ts`, `networkValidator.ts`, `datePresets.ts`).
 
@@ -39,24 +39,26 @@ Kode sumber diorganisasikan dalam folder `src/` dengan pembagian peran yang tega
 ```
 src/
 ├── app/                  # Next.js App Router (Halaman, Layout, dan API Endpoints)
-│   ├── (auth)/login      # Halaman utama login
+│   ├── page.tsx          # Halaman utama login & redirect sesuai portal
 │   ├── dashboard/        # HR Admin Portal UI (/dashboard/*)
 │   ├── ga/               # General Affairs Portal UI (/ga/*)
 │   ├── employee/         # Employee Mobile PWA Portal UI (/employee/*)
-│   └── api/              # 29 modul REST API backend
+│   ├── outsource/        # Portal terisolasi akun Outsource (/outsource/*)
+│   ├── cleaning/         # Portal operasional petugas inspeksi kebersihan (/cleaning/*)
+│   └── api/              # 37 modul REST API backend (246 route handler)
 ├── components/           # Komponen UI bersama (React)
 │   ├── dashboard/        # Komponen khusus dashboard HR
 │   ├── ui/               # Primitif shadcn / Radix UI
 │   └── ...               # Komponen modal, form, dan kartu
-├── features/             # Fitur mandiri dengan scoped components & styles (contoh: features/ga)
+├── features/             # Fitur mandiri dengan scoped components & styles (`features/employee`, `features/ga`)
 ├── hooks/                # Kumpulan kustom React hooks
 ├── lib/                  # Backend utilities, security, service layer, dan client helpers
 │   ├── constants/        # Nilai konstan aplikasi
-│   ├── middleware/       # API guard, sanitasi, dan otorisasi
-│   ├── security/         # Enkripsi AES-256-GCM dan hashing PII
-│   ├── services/         # 25 Domain Services (business logic murni)
-│   ├── validations/      # Skema validasi Zod
-│   ├── auth.ts           # Manajemen sesi dan enkripsi JWT (jose)
+│   ├── middleware/       # API guard, sanitasi, rate limit, dan guard equipment
+│   ├── security/         # Enkripsi AES-256-GCM dan hashing PII (`pii.ts`)
+│   ├── services/         # 70+ Domain Services (termasuk `assets/`, `assetTickets/`, `bulk-import/`)
+│   ├── validations/      # Skema validasi Zod (`validationSchemas.ts`)
+│   ├── auth.ts           # Logika sesi dan enkripsi JWT (jose)
 │   ├── logger.ts         # Logger Winston terpusat
 │   └── prisma.ts         # Singleton client Prisma
 ├── proxy.ts              # Route guard Edge Runtime (Next.js 16)
@@ -168,15 +170,15 @@ export async function POST(request: NextRequest) {
    - Seluruh varian UI (`CompanyCalendarCompact` untuk mobile/widget dan `CompanyCalendarFull` untuk desktop) otomatis menampilkan sumber baru melalui renderer standar + fallback generik, dengan isolasi error `Promise.allSettled` dan otorisasi ketat di server.
    - **CSS Variables Mapping**: Seluruh komponen antarmuka wajib mengacu pada token variabel CSS di `src/app/globals.css` (`:root` untuk mode terang dan `.dark` untuk mode gelap) dengan konfigurasi Tailwind `darkMode: "class"`.
 
-9. **Standarisasi Komponen Scoped per Domain Dipakai Lintas Portal (contoh: `src/components/equipment/`)**:
-    - Komponen domain (`EquipmentEvidencePanel`, `EmployeeSearchPicker`, `EquipmentStatusBadge`, `EquipmentSearchField`) ditulis sekali dan dipakai ulang oleh portal GA dan employee; dilarang menduplikasi panel/badge per portal.
+10. **Standarisasi Komponen Scoped per Domain Dipakai Lintas Portal (contoh: `src/components/equipment/`)**:
+    - Komponen domain (`EquipmentEvidencePanel`, `EquipmentStatusBadge`) dan primitif pencarian bersama di `src/components/ui/` (`EmployeeSearchPicker`, `EquipmentSearchField`) ditulis sekali dan dipakai ulang lintas portal (`/ga`, `/employee`, `/outsource`); dilarang menduplikasi panel/badge per portal.
     - Styling memakai token CSS (`var(--border)`, `var(--secondary)`, `var(--text-muted)`, atau utilitas `text-muted-foreground`); notifikasi memakai `useToast` dari `@/components/Toast`.
 
-10. **Standarisasi Upload Multipart Bukti Foto (contoh: equipment evidence)**:
+11. **Standarisasi Upload Multipart Bukti Foto (contoh: equipment evidence)**:
     - Route memakai `parseFormData()` dari `apiGuard.ts`; sebelum body dibaca, `Content-Length` dibandingkan dengan batas dari setting (`upload.equipmentEvidence.maxMb`, toleransi overhead multipart) dan ditolak `413` bila melebihi.
     - Klaim MIME klien tidak dipercaya: service memvalidasi magic-byte JPEG (SOI `FFD8` … EOI `FFD9`) dan batas ukuran, menyimpan dengan nama acak `randomUUID().jpg` memakai flag `wx`, dan mencatat hash SHA-256.
 
-11. **Standarisasi Primitif Visual Portal Employee (`src/components/ui/`)**:
+12. **Standarisasi Primitif Visual Portal Employee (`src/components/ui/`)**:
     - Halaman `/employee/**` wajib memakai `PageHeader` untuk judul halaman, `StatusBadge` untuk badge status, `EmptyState` untuk keadaan kosong, `StateCard` untuk loading/error satu blok, `ListSkeleton` untuk placeholder daftar, dan `SectionCard` untuk section berkartu. Jangan menulis ulang header, badge, skeleton, atau empty state per halaman. Pengecualian terdaftar: judul yang menyatu di dalam kartu detail alat (`equipment`, `equipment/approvals/[id]`, `equipment/overview/[id]`) tetap memakai markup kartu karena membawa badge perusahaan.
     - `StatusBadge` hanya menerima tone semantik (`neutral`, `info`, `progress`, `success`, `warning`, `danger`) yang dipetakan ke token `var(--…)`; palet Tailwind mentah tidak dipakai untuk status di halaman fitur. Teks `danger` memakai `var(--destructive-text)` karena `var(--destructive)` dipakai sebagai warna fill solid.
     - Peta status per domain tetap dimiliki halaman (`STATUS_MAP`, `STATUS_CONFIG`, `getStatusInfo`) dan hanya menerjemahkan status domain ke tone; jangan menduplikasi kelas warna di peta tersebut. Peta yang dipakai lebih dari satu komponen tinggal di modul domain (contoh `visits/visitTypes.ts`).
@@ -184,7 +186,7 @@ export async function POST(request: NextRequest) {
     - **Hanya `primary` dan `accent` terdaftar di `tailwind.config.js`.** Kelas seperti `text-destructive`, `bg-success/10`, atau `border-warning` tidak menghasilkan CSS; token semantik lain wajib ditulis sebagai arbitrary value `text-[var(--destructive-text)]`, `bg-[var(--success-bg)]`, dan seterusnya.
     - Seluruh rute `src/app/employee/**` sudah memakai primitif ini; rute baru wajib mengikuti pola beranda (`src/app/employee/page.tsx`) sebagai acuan visual.
 
-12. **Standarisasi Form Persistence Portal Employee (`src/lib/formPersistence.ts`, `src/hooks/useEmployeeDraft.ts`)**:
+13. **Standarisasi Form Persistence Portal Employee (`src/lib/formPersistence.ts`, `src/hooks/useEmployeeDraft.ts`)**:
     - Seluruh form input relevan di `/employee/**` wajib memakai `useEmployeeDraft` dengan owner scope dari `EmployeeDraftProvider` (dipasang di `src/app/employee/layout.tsx`) dan indikator inline ringan `DraftNotice` (`@/components/ui/DraftNotice`). Komponen bersama lintas portal (contoh: `GreetingSettingsPanel`, `AppointmentFormModal`, `EquipmentEvidencePanel`) secara otomatis menonaktifkan persistensi saat `useEmployeeDraftOwner()` bernilai `null` di luar portal employee.
     - **Isolasi Akun & Kunci**: Setiap draf disimpan pada `localStorage` dengan prefiks `wits:emp-draft:v1:` yang menyertakan `owner` (`userId::employeeId`) baik di kunci maupun di amplop JSON, dibersihkan lintas akun via `syncActiveDraftOwner()` saat sesi aktif berubah, dan dihapus seluruhnya via `clearAllEmployeeDrafts()` pada logout eksplisit (`useEmployeeLogout`, `ChangePasswordCard`, event `logout` di `EmployeeLayout`).
     - **Perlindungan Data Basi (Edit Forms)**: Form pengubahan data resmi wajib mengirim `baseline` (snapshot server saat edit dimulai) agar draf lokal basi tidak pernah menimpa data server yang lebih baru.

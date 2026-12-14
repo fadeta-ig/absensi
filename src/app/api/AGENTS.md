@@ -10,7 +10,7 @@ This area exposes the server API through Next.js route handlers. Handlers protec
 * `../../lib/validations/validationSchemas.ts` owns shared Zod input schemas.
 * `../../lib/services/` owns business logic used by route handlers.
 * `auth/` owns login, logout, profile, session, and password actions.
-* `cron/` owns scheduled HTTP entry points protected by a secret or an authorized HR session.
+* `cron/` owns scheduled HTTP entry points protected by `Authorization: Bearer <CRON_SECRET>`.
 
 ## Conventions
 
@@ -24,7 +24,7 @@ This area exposes the server API through Next.js route handlers. Handlers protec
 ## Gotchas
 
 * The page proxy excludes `/api`. Every protected API route must enforce its own session and permissions.
-* Cron routes require `Authorization: Bearer <CRON_SECRET>` or the documented authorized session path.
+* Cron routes require `Authorization: Bearer <CRON_SECRET>` without an alternate session bypass.
 * Multipart bodies can be consumed only once. Pass already parsed data through the supported helper path.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

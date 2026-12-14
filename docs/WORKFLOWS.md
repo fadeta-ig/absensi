@@ -2,7 +2,7 @@
 
 > **Purpose**: Development, build, test, and deployment procedures.  
 > **Source of Truth**: `package.json` scripts, dev environment, and testing tools.  
-> **Last Verified**: 2026-11-17  
+> **Last Verified**: 2026-12-14  
 
 Dokumen ini memuat panduan langkah demi langkah untuk instalasi, pengembangan lokal, sinkronisasi basis data, testing, build, dan deployment.
 
@@ -58,7 +58,7 @@ Dokumen ini memuat panduan langkah demi langkah untuk instalasi, pengembangan lo
 
 ### Seed Inspeksi Alat Produksi (fitur equipment-inspection)
 
-Branch `feature/equipment-inspection` menambah 7 model (`EquipmentTemplate`, `EquipmentTemplateItem`, `EquipmentUnit`, `EquipmentInspection`, `EquipmentInspectionItem`, `EquipmentInspectionEvidence`, `EquipmentQcEvidence` di `prisma/schema.prisma`). Urutan sinkronisasi lokal yang akurat:
+Modul inspeksi alat produksi memiliki 10 model di `prisma/schema.prisma` (`EquipmentTemplate`, `EquipmentTemplateItem`, `EquipmentUnit`, `EquipmentProduct`, `EquipmentProductTool`, `EquipmentAssignment`, `EquipmentInspection`, `EquipmentInspectionItem`, `EquipmentInspectionEvidence`, `EquipmentQcEvidence`). Urutan sinkronisasi lokal yang akurat:
 
 ```bash
 npm run db:push
@@ -67,7 +67,7 @@ npx tsx prisma/seedEquipment.ts
 ```
 
 - `npm run db:push` = `prisma db push` (terverifikasi di `package.json`); tidak ada script `db:seed:equipment`, jadi seed dipanggil langsung via `npx tsx`.
-- **Guard lokal**: `prisma/seedEquipment.ts` melempar error kecuali `DATABASE_URL` mengandung `hris_local`. Jangan jalankan di production/VPS.
+- **Guard lokal**: `prisma/seedEquipment.ts` menolak eksekusi jika `DATABASE_URL` tidak mengandung `hris_local`, kecuali dijalankan eksplisit dengan `--prod` dan `CONFIRM_PROD_SEED=1`.
 - **Non-destructive & aman diulang**: hanya `upsert` template `Inspeksi Alat Produksi` (+ 4 item) dan 64 unit berdasarkan nama ternormalisasi dengan `update: {}` — tidak menimpa data yang sudah ada.
 - Urutan `generate` sebelum seed: seed memakai `PrismaClient`, jadi client harus diregenerasi dulu setelah `db:push` menambah model equipment.
 
@@ -87,6 +87,9 @@ Berikut daftar perintah yang terkonfigurasi pada `package.json`:
 | `npm run build` | Melakukan kompilasi bundle produksi Next.js dengan Webpack |
 | `npm run start` | Menjalankan server produksi lokal di port 3000 |
 | `npm run start:host` | Menjalankan server produksi terikat ke `0.0.0.0` pada port 3000 |
+| `npm run prod:start` | Menjalankan proses PM2 `hris` di `127.0.0.1:3002` (`--max-memory-restart 1G`) |
+| `npm run prod:reload` | Melakukan restart proses PM2 `hris` |
+| `npm run prod:stop` | Menghentikan proses PM2 `hris` |
 | `npm run lint` | Menjalankan pemeriksaan ESLint 9 |
 | `npm run db:push` | Mendorong perubahan skema `prisma/schema.prisma` langsung ke MariaDB |
 | `npm run db:seed` | Menjalankan script seed utama `prisma/seed.ts` (master data + akun admin) |
@@ -96,6 +99,10 @@ Berikut daftar perintah yang terkonfigurasi pada `package.json`:
 | `npm run db:seed:employee`| Menjalankan seed khusus profil karyawan (`prisma/seedEmployee.ts`) |
 | `npm run db:seed:dummy50` | Menjalankan seed 50 karyawan dummy realistis untuk pengujian UX (`prisma/seedDummy50.ts`) |
 | `npm run db:seed:assets` | Menjalankan seed khusus aset fisik (`prisma/seedAssets.ts`) |
+| `npm run db:seed:green-meeting` | Menjalankan seed modul Green Meeting (`prisma/seedGreenMeeting.ts`) |
+| `npm run db:seed:company` | Menjalankan seed struktur organisasi perusahaan (`prisma/seedCompanyStructure.ts`) |
+| `npm run db:seed:shifts` | Menjalankan seed master 3 shift 24 jam (`prisma/seed3Shifts.ts`) |
+| `npm run db:seed:shift-roster` | Menjalankan seed assignment roster shift (`prisma/seedShiftAssignments.ts`) |
 | `npm run db:reset` | Mereset paksa database dan mengeksekusi seed utama (`prisma db push --force-reset && npm run db:seed`) |
 | `npm run db:reset:only` | Hanya mereset tabel database tanpa menjalankan seed |
 | `npm run db:reset:dev` | Mereset paksa database dan mengeksekusi seed dev (`prisma db push --force-reset && npm run db:seed:dev`) |
@@ -117,7 +124,7 @@ Berikut daftar perintah yang terkonfigurasi pada `package.json`:
    ```
 3. **Menjalankan Test API Endpoint (`tests/api/`)**:
    > [!IMPORTANT]
-   > Test suite di `tests/api/*.test.ts` melakukan panggilan HTTP `fetch` ke `http://localhost:3000/api`. Pastikan server Next.js aktif pada terminal terpisah (`npm run dev` atau `npm start`) sebelum mengeksekusi test API.
+   > 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) melakukan panggilan HTTP `fetch` nyata ke `http://localhost:3000/api` (via `apiTestHelper.ts`). Pastikan server Next.js aktif pada terminal terpisah (`npm run dev` atau `npm start`) sebelum mengeksekusi ke-7 suite tersebut; 33 suite lainnya di `tests/api/` menggunakan mock in-process.
 
 ---
 

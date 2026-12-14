@@ -2,13 +2,13 @@
 
 ## Overview
 
-This area owns the Next.js pages, layouts, route handlers, and the four protected portals. HR uses `/dashboard`, General Affairs uses `/ga`, cleaning workers use `/cleaning`, and employee self service uses `/employee`.
+This area owns the Next.js pages, layouts, route handlers, and the five protected portals. HR uses `/dashboard`, General Affairs uses `/ga`, cleaning workers use `/cleaning`, outsource E-Checklist accounts use `/outsource`, and employee self service uses `/employee`.
 
 ## Key files
 
 * `layout.tsx` owns the document shell, theme provider, and global interface providers.
 * `page.tsx` owns the root login entry.
-* `dashboard/layout.tsx`, `ga/layout.tsx`, `cleaning/layout.tsx`, and `employee/layout.tsx` own portal navigation and client side session checks.
+* `dashboard/layout.tsx`, `ga/layout.tsx`, `cleaning/layout.tsx`, `outsource/layout.tsx`, and `employee/layout.tsx` own portal navigation and client side session checks.
 * `../proxy.ts` owns the Edge route guard before protected pages render.
 * `api/` owns server route handlers and has more specific guidance in `api/AGENTS.md`.
 
@@ -17,7 +17,7 @@ This area owns the Next.js pages, layouts, route handlers, and the four protecte
 * Follow App Router names such as `page.tsx`, `layout.tsx`, `loading.tsx`, and `route.ts`.
 * Add `"use client"` only when a component needs browser state, effects, navigation hooks, maps, camera access, or other client APIs.
 * Reuse `@/components/layout/AppShell` for protected portal shells.
-* Authorize with permission codes such as `hr.manage`, `ga.manage`, `cleaning.execute`, `user.manage`, and `employee.self`.
+* Authorize with permission codes such as `hr.manage`, `ga.manage`, `cleaning.execute`, `outsource.portal`, `user.manage`, and `employee.self`.
 * Keep portal redirects consistent with `src/proxy.ts` and the matching portal layout.
 * Use CSS tokens from `globals.css` and preserve the light theme default with stored user preference.
 

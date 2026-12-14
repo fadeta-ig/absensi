@@ -2,7 +2,7 @@
 
 > **Purpose**: What this project is and what it does.  
 > **Source of Truth**: Repository scope, `package.json`, and business capabilities.  
-> **Last Verified**: 2026-11-14  
+> **Last Verified**: 2026-12-14  
 
 ## 1. Project Purpose
 
@@ -20,11 +20,12 @@ Project ini dirancang untuk:
 
 ## 2. Scope & Target Users
 
-Aplikasi melayani 4 kelompok peran utama:
+Aplikasi melayani 5 kelompok peran utama:
 1. **Super Admin HR**: Memiliki wewenang penuh atas manajemen pengguna (`user.manage`), modul HR (`hr.manage`), modul GA (`ga.manage`), aset, dan portal karyawan.
 2. **Admin HR**: Mengelola master data karyawan, presensi harian, permohonan cuti/lembur, payroll, BPJS, PPh 21, dan pengumuman perusahaan.
-3. **Admin GA**: Mengelola inventaris aset fisik, kategori, log servis, dokumen BAST, kartu SIM, dan tiket kerusakan/permintaan aset.
-4. **Karyawan (Employee)**: Mengakses portal seluler PWA untuk presensi harian, riwayat kehadiran, slip gaji terenkripsi, pengajuan surat/cuti/lembur, dan pelaporan kunjungan dinas.
+3. **Admin GA**: Mengelola inventaris aset fisik, kategori, log servis, dokumen BAST, kartu SIM, tiket kerusakan/permintaan aset, Green Meeting, serta master inspeksi ruangan/alat produksi dan akun Outsource (`WIG002`).
+4. **Karyawan (Employee)**: Mengakses portal seluler PWA untuk presensi harian, riwayat kehadiran, slip gaji, pengajuan surat/cuti/lembur, pelaporan kunjungan dinas, tugas, rapat, Stressmeter, dan penugasan inspeksi/QC/approval sesuai penunjukan.
+5. **Akun Outsource / Petugas E-Checklist (`OUTSOURCE_USER` / `CLEANING_WORKER`)**: Mengakses portal terisolasi `/outsource/*` dan `/cleaning` untuk inspeksi kebersihan ruangan serta inspeksi/QC/approval/pantau alat produksi sesuai matriks RBAC modul yang ditetapkan oleh `WIG002`.
 
 ---
 
@@ -38,8 +39,8 @@ Aplikasi melayani 4 kelompok peran utama:
 
 ### B. General Affairs (GA) Asset Lifecycle
 - **Katalog & Registrasi Aset**: Manajemen barcode/QR aset, serial number, IMEI, vendor, dan tanggal garansi.
-- **BAST Digital**: Unggah dan penyimpanan dokumen serah terima aset dalam bentuk `MediumBlob` database.
-- **Inspeksi Alat Produksi (berbasis penugasan)**: Karyawan yang ditugaskan (per unit atau global) checklist unitnya kapan pun tanpa jadwal (nilai Baik/Rusak, 1 tempat upload foto maks 5 per inspeksi; tanpa penugasan efektif = tanpa akses); pool QC yang ditunjuk WIG002 menandai DONE dengan riwayat checked-by; atasan pemantau (topViewer) dan rekap GA melihat hasil tanpa mengubah. Master template/unit/penugasan dikelola WIG002.
+- **BAST Digital**: Unggah dan penyimpanan dokumen serah terima aset ke disk lokal server (`storage/bast-documents/`, batas default 5MB via `AppSetting` `upload.bast.maxMb`) dengan kompatibilitas baca mundur ke kolom `MediumBlob` historis di database.
+- **Inspeksi Alat Produksi (berbasis penugasan)**: Karyawan internal maupun akun Outsource (`OUTSOURCE_USER` via `/outsource/*`) yang ditugaskan (per unit atau global) mengisi checklist unitnya kapan pun tanpa jadwal (nilai Baik/Rusak, 1 tempat upload foto maks 5 per inspeksi; tanpa penugasan efektif = tanpa akses); pool QC (`equipment.qcMembers.{WIG|MKI}`) menandai `DONE` dengan riwayat checked-by; approver final per perusahaan (`equipment.approvers.{WIG|MKI}`) mengeksekusi `DONE → APPROVED`; atasan pemantau (`topViewer` / `equipment.overview`) dan rekap GA melihat hasil tanpa mengubah. Master template/produk/unit/penugasan dikelola `WIG002` atau PIC delegasi (`equipment.settingsDelegates`).
 - **Maintenance & Vendor Log**: Pelacakan biaya servis, estimasi penyelesaian, dan nota perbaikan.
 - **Manajemen Kartu SIM**: Inventarisasi nomor seluler korporat dan pelacakan masa aktif kuota.
 
@@ -78,4 +79,4 @@ Aplikasi melayani 4 kelompok peran utama:
 
 - **Status Rilis**: Fase Produksi Aktif / Internal Enterprise (Versi `0.1.0`).
 - **Framework Utama**: Next.js 16.1.6 (Webpack runtime), React 19.2.3, Prisma 6.19.2, MariaDB 10.11.
-- **Kelengkapan Fitur**: Modul HR, GA, dan Portal Karyawan aktif dan beroperasi dengan 47 model Prisma dan 50 tabel basis data.
+- **Kelengkapan Fitur**: Modul HR, GA, Outsource, Cleaning, dan Portal Karyawan aktif beroperasi pada 5 portal terproteksi (`/dashboard`, `/ga`, `/employee`, `/outsource`, `/cleaning`) dengan **105 model Prisma**, **33 enum**, dan **105 tabel basis data**.

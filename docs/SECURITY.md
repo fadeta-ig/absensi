@@ -2,7 +2,7 @@
 
 > **Purpose**: Security architecture and rules.  
 > **Source of Truth**: Authentication, authorization, PII encryption, and security middleware in `src/lib/`.  
-> **Last Verified**: 2026-10-11
+> **Last Verified**: 2026-12-14
 
 Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penanganan rahasia (*secrets handling*), dan praktik yang dilarang pada sistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -58,9 +58,9 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
   - Petugas hanya dapat melihat ruangan dengan penetapan aktif dan mengubah item hanya pada tanggal WIB hari ini. Pencabutan penetapan segera menghilangkan akses termasuk riwayat.
   - Administrasi di `/ga/cleaning/*` memerlukan username `WIG002` DAN permission `ga.manage`. Tidak ada fallback role atau akun lain.
   - Atasan tertinggi (pemantau, max 5, karyawan internal aktif): read-only lintas ruangan tanpa paraf/TTD; kelola daftar hanya via WIG002 (`GET/POST/DELETE settings/top-viewers`); key tunggal lama sebagai fallback baca.
-  - Akun outsource dibuat tanpa relasi employee, wajib menggunakan password 8–128 karakter, tidak memperoleh role saat pembuatan, dan hanya dapat didaftarkan atau ditugaskan oleh akun WIG002 yang membuatnya (`createdByUserId`).
-  - Penetapan petugas (`CleaningWorkerAssignment`) menjadi satu-satunya sumber role `CLEANING_WORKER`; penambahan/penghapusan role terjadi secara transaksional bersama mutasi assignment. Assignment terjadwal dapat memberikan role lebih awal, tetapi service petugas tetap menolak ruangan sebelum `startsOnWibDate` efektif.
-  - `proxy.ts` menduplikasi string literal `"cleaning.execute"` karena berjalan di Edge Runtime dan tidak dapat mengimpor dari modul server.
+  - Akun outsource dibuat tanpa relasi employee dan wajib menggunakan password 8–128 karakter. Jalur modern `/api/ga/outsource-users` (eksklusif `WIG002`, ADR-023) langsung menetapkan `OUTSOURCE_USER` (`outsource.portal`) beserta matriks RBAC modul E-Checklist; sedangkan jalur legacy `/api/ga/cleaning/outsource-users` tidak memberikan role saat pembuatan awal dan membatasi kepemilikan via `createdByUserId`.
+  - Penetapan petugas (`CleaningWorkerAssignment`) menyinkronkan role `CLEANING_WORKER` secara transaksional bersama mutasi assignment (tanpa mencabut `CLEANING_WORKER` dari akun ber-`OUTSOURCE_USER` yang dikelola manual oleh `WIG002`). Assignment terjadwal dapat memberikan role lebih awal, tetapi service petugas tetap menolak ruangan sebelum `startsOnWibDate` efektif.
+  - `src/proxy.ts` mengimpor konstanta `PERMISSIONS` dan `SYSTEM_ROLES` langsung dari `@/lib/permissions` (hanya tipe `SessionPayload` yang diduplikasi secara lokal agar tetap kompatibel dengan Edge Runtime tanpa mengimpor `src/lib/auth.ts` atau Prisma).
 - **Boundary Inspeksi Alat (Equipment)**:
   - Single source of truth otorisasi Equipment berada di `src/lib/services/equipmentAuth.ts` (`isEquipmentMasterAdmin`, `hasEmployeePortalAccess`, `EQUIPMENT_SETTINGS_SCOPES`) dan `src/lib/middleware/equipmentGuard.ts` (`requireGaEquipmentAdminAuth`, `requireEquipmentSettingsAuth`, `requireEmployeeEquipmentAuth`).
   - Master (template, item template, unit, produk & pemetaan alat, penugasan, daftar QC, daftar approver, daftar top viewer) dikelola oleh username `WIG002` + `ga.manage` **atau** karyawan internal aktif yang ditunjuk WIG002 di `AppSetting` `equipment.settingsDelegates` (maks 10, per-tab scope `templates|units|products|assignments|atasan`, opsional `expiresOnWibDate` WIB inklusif, dievaluasi live tanpa cache agar pencabutan/penonaktifan langsung berlaku). Pengelolaan daftar PIC delegasi (`/api/ga/equipment/settings/delegates` dan tab `Delegasi PIC`) tetap **ketat `WIG002`-only** untuk mencegah delegasi transitif.
