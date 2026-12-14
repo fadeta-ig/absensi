@@ -84,7 +84,8 @@ Sebelum menyatakan suatu tugas selesai, agent **WAJIB** mengevaluasi pertanyaan 
   - Batasan teknis penting baru → [CONSTRAINTS.md](./CONSTRAINTS.md)
   - Perilaku mengejutkan / gotcha baru → [GOTCHAS.md](./GOTCHAS.md)
   - Alur pengujian berubah → [TESTING.md](./TESTING.md)
-  - Prosedur deployment / build berubah → [WORKFLOWS.md](./WORKFLOWS.md)
+  - Pengembangan lokal / script npm / build lokal berubah → [WORKFLOWS.md](./WORKFLOWS.md)
+  - Prosedur deployment produksi / VPS `sshwig` / PM2 / cron VPS berubah → [DEPLOYMENT.md](./DEPLOYMENT.md)
   - Kapabilitas / aktor utama sistem berubah → [PROJECT.md](./PROJECT.md)
   - Konvensi area folder / portal / API / Prisma / test berubah → file `AGENTS.md` di direktori terkait (`src/app/AGENTS.md`, `src/app/api/AGENTS.md`, `src/lib/AGENTS.md`, `src/components/AGENTS.md`, `prisma/AGENTS.md`, `tests/AGENTS.md`)
 

@@ -47,12 +47,13 @@ Gunakan panduan routing berikut untuk menentukan dokumen pertama yang harus diba
 | **Integrasi Eksternal (SMTP/WebPush)**| [INTEGRATIONS.md](./INTEGRATIONS.md), [SECURITY.md](./SECURITY.md), [ARCHITECTURE.md](./ARCHITECTURE.md) |
 | **Gaya Koding & Konvensi Kode**| [CONVENTIONS.md](./CONVENTIONS.md), [ARCHITECTURE.md](./ARCHITECTURE.md) |
 | **Pengujian & Automated Tests** | [TESTING.md](./TESTING.md), [WORKFLOWS.md](./WORKFLOWS.md), dokumen fitur terkait |
-| **Workflow Build & Deployment** | [WORKFLOWS.md](./WORKFLOWS.md), [CONSTRAINTS.md](./CONSTRAINTS.md) |
+| **Pengembangan Lokal, Script & Build** | [WORKFLOWS.md](./WORKFLOWS.md), [CONSTRAINTS.md](./CONSTRAINTS.md) |
+| **Deployment Produksi & VPS (`sshwig`)** | [DEPLOYMENT.md](./DEPLOYMENT.md), [CONSTRAINTS.md](./CONSTRAINTS.md) |
 | **Perilaku Tak Terduga / Kejutan**| [GOTCHAS.md](./GOTCHAS.md), lalu dokumen domain/arsitektur terkait |
 
 ---
 
-## 3. Direktori Berkas Project Brain (18 Berkas Canonical)
+## 3. Direktori Berkas Project Brain (19 Berkas Canonical)
 
 Setiap file di `/docs/` memiliki kepemilikan dan batas cakupan yang jelas:
 
@@ -74,7 +75,8 @@ Setiap file di `/docs/` memiliki kepemilikan dan batas cakupan yang jelas:
 | [CONSTRAINTS.md](./CONSTRAINTS.md) | Batasan teknis, runtime boundary, statutory rules, dan batasan operasional. |
 | [SECURITY.md](./SECURITY.md) | Model keamanan, boundary otorisasi, enkripsi PII blind-index, anti-fraud. |
 | [TESTING.md](./TESTING.md) | Pendekatan pengujian, struktur suite Vitest, dan prosedur eksekusi test. |
-| [WORKFLOWS.md](./WORKFLOWS.md) | Alur kerja pengembangan lokal, perintah script npm, build, dan deployment. |
+| [WORKFLOWS.md](./WORKFLOWS.md) | Alur kerja pengembangan lokal, perintah script npm, build lokal, dan pengujian. |
+| [DEPLOYMENT.md](./DEPLOYMENT.md) | Prosedur deployment produksi ke VPS (`sshwig`), aturan akses SSH, PM2, backup, dan cron VPS. |
 | [GOTCHAS.md](./GOTCHAS.md) | Perilaku mengejutkan, jebakan teknis, dan pitfalls yang harus diwaspadai. |
 
 ---

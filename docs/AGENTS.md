@@ -10,7 +10,7 @@ This area stores durable knowledge about the product, architecture, domain, secu
 * `AGENT_RULES.md` owns the operating contract for agents.
 * `PROJECT.md`, `ARCHITECTURE.md`, and `CODEBASE_MAP.md` explain the system and its boundaries.
 * `DOMAIN.md`, `DATA_MODEL.md`, `FEATURES.md`, `FLOWS.md`, and `API.md` hold product and implementation knowledge.
-* `SECURITY.md`, `CONSTRAINTS.md`, `GOTCHAS.md`, `TESTING.md`, and `WORKFLOWS.md` hold safety and operating guidance.
+* `SECURITY.md`, `CONSTRAINTS.md`, `GOTCHAS.md`, `TESTING.md`, `WORKFLOWS.md`, and `DEPLOYMENT.md` hold safety, testing, local workflow, and production deployment guidance.
 
 ## Conventions
 

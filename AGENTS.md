@@ -55,7 +55,7 @@ Feature specs live under `docs/specs/`. Durable project knowledge lives in `docs
    * **Portal / halaman / struktur folder / service / komponen reusable** → `docs/CODEBASE_MAP.md`, `docs/ARCHITECTURE.md` (serta `src/app/AGENTS.md`, `src/lib/AGENTS.md`, `src/components/AGENTS.md` bila terdampak).
    * **Role / permission / keamanan / batasan teknis** → `docs/SECURITY.md`, `docs/CONSTRAINTS.md`.
    * **Keputusan arsitektural penting** → `docs/DECISIONS.md` (tambahkan ADR baru atau catatan pembaruan ADR).
-   * **Integrasi eksternal / cron / perintah npm / prosedur test / jebakan teknis** → `docs/INTEGRATIONS.md`, `docs/WORKFLOWS.md`, `docs/TESTING.md`, `docs/GOTCHAS.md` (serta `tests/AGENTS.md` bila terdampak).
+   * **Integrasi eksternal / cron / perintah npm / prosedur test / jebakan teknis** → `docs/INTEGRATIONS.md`, `docs/WORKFLOWS.md`, `docs/DEPLOYMENT.md`, `docs/TESTING.md`, `docs/GOTCHAS.md` (serta `tests/AGENTS.md` bila terdampak).
    * Perbarui tanggal `Last Verified` pada setiap dokumen `docs/*.md` yang diubah.
 4. **Akurasi & Keamanan**: Setiap fakta di `.md` wajib diverifikasi langsung dari kode sumber atau konfigurasi aktual (dilarang mengarang angka/simbol atau menyalin teks usang). Dilarang menulis secrets, password, token, atau PII asli ke dalam `.md`, dan jangan menaruh TODO sementara, log chat, atau catatan debug ke `docs/`.
 5. **Pengecualian Ketat**: Pembaruan `docs/` hanya boleh dilewati untuk perubahan non-struktural murni (perbaikan typo, rename variabel lokal, formatting, atau tanya-jawab read-only tanpa perubahan perilaku/pengetahuan sistem).
