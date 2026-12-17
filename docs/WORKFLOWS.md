@@ -2,7 +2,7 @@
 
 > **Purpose**: Local development setup, npm scripts, and testing workflows.  
 > **Source of Truth**: `package.json` scripts, local dev environment, and Vitest test suites.  
-> **Last Verified**: 2026-12-14  
+> **Last Verified**: 2026-12-17  
 
 Dokumen ini memuat panduan pengembangan lokal, sinkronisasi & seeding basis data lokal, referensi perintah `npm`, dan pengujian otomatis. Untuk prosedur deployment produksi ke VPS (`sshwig`), manajemen PM2, backup, dan penjadwal cron produksi, lihat [DEPLOYMENT.md](./DEPLOYMENT.md).
 
@@ -124,7 +124,7 @@ Berikut daftar perintah yang terkonfigurasi pada `package.json`:
    ```
 3. **Menjalankan Test API Endpoint (`tests/api/`)**:
    > [!IMPORTANT]
-   > 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) melakukan panggilan HTTP `fetch` nyata ke `http://localhost:3000/api` (via `apiTestHelper.ts`). Pastikan server Next.js aktif pada terminal terpisah (`npm run dev` atau `npm start`) sebelum mengeksekusi ke-7 suite tersebut; 33 suite lainnya di `tests/api/` menggunakan mock in-process.
+   > 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) melakukan panggilan HTTP `fetch` nyata ke `http://localhost:3000/api` (via `apiTestHelper.ts`). Pastikan server Next.js aktif pada terminal terpisah (`npm run dev` atau `npm start`) sebelum mengeksekusi ke-7 suite tersebut; 34 suite lainnya di `tests/api/` menggunakan mock in-process.
 
 ---
 

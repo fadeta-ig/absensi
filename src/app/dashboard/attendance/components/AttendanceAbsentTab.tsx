@@ -4,14 +4,15 @@ import { useState, useMemo } from "react";
 import {
     Search, Filter, Building2, Layers, Calendar,
     UserX, CalendarX, CalendarClock, MessageCircle,
-    FileSpreadsheet, Download, RefreshCw, CheckSquare, Square
+    FileSpreadsheet, Download, Loader2, RefreshCw, CheckSquare, Square
 } from "lucide-react";
 import { AbsentEmployee, MasterData } from "../types";
+import { exportAbsentEmployees, type AttendanceExportFormat } from "../exportAttendance";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import BulkActionBar from "@/components/ui/BulkActionBar";
-import { exportToExcel, exportToPdfTable } from "@/lib/export";
 import { useToast } from "@/components/Toast";
+import { reportClientError } from "@/lib/clientErrors";
 
 interface Props {
     targetDate: string;
@@ -48,6 +49,7 @@ export function AttendanceAbsentTab({
 
     // Multi-select for bulk action
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const [exportingFormat, setExportingFormat] = useState<AttendanceExportFormat | null>(null);
 
     // Cascading departments
     const availableDepartments = useMemo(() => {
@@ -68,10 +70,12 @@ export function AttendanceAbsentTab({
 
     // Filtered data
     const filtered = useMemo(() => {
+        const normalizedSearch = search.trim().toLowerCase();
         return absentEmployees.filter((emp) => {
             const matchSearch =
-                emp.employeeId.toLowerCase().includes(search.toLowerCase()) ||
-                emp.name.toLowerCase().includes(search.toLowerCase());
+                !normalizedSearch ||
+                emp.employeeId.toLowerCase().includes(normalizedSearch) ||
+                emp.name.toLowerCase().includes(normalizedSearch);
 
             const matchCategory =
                 categoryFilter === "all" || emp.statusType === categoryFilter;
@@ -91,11 +95,17 @@ export function AttendanceAbsentTab({
 
     const totalPages = Math.ceil(filtered.length / itemsPerPage);
 
+    const selectedEmployees = useMemo(
+        () => filtered.filter((r) => selectedIds.has(r.employeeId)),
+        [filtered, selectedIds]
+    );
+    const activeSelectedCount = selectedEmployees.length;
+
     // Selection handlers
     const isAllCurrentPageSelected =
         paginated.length > 0 && paginated.every((r) => selectedIds.has(r.employeeId));
     const isAllFilteredSelected =
-        filtered.length > 0 && filtered.every((r) => selectedIds.has(r.employeeId));
+        filtered.length > 0 && activeSelectedCount === filtered.length;
 
     const toggleSelectAllCurrentPage = () => {
         const next = new Set(selectedIds);
@@ -108,7 +118,7 @@ export function AttendanceAbsentTab({
     };
 
     const selectAllFiltered = () => {
-        const next = new Set(selectedIds);
+        const next = new Set<string>();
         filtered.forEach((r) => next.add(r.employeeId));
         setSelectedIds(next);
     };
@@ -125,14 +135,24 @@ export function AttendanceAbsentTab({
 
     const clearSelection = () => setSelectedIds(new Set());
 
-    // Stats
+    // Stats (single pass)
     const stats = useMemo(() => {
+        let unpresent = 0;
+        let pending = 0;
+        let onLeave = 0;
+        let offDay = 0;
+        for (const e of absentEmployees) {
+            if (e.statusType === "unpresent") unpresent += 1;
+            else if (e.statusType === "pending_leave") pending += 1;
+            else if (e.statusType === "on_leave") onLeave += 1;
+            else if (e.statusType === "off_day") offDay += 1;
+        }
         return {
             total: absentEmployees.length,
-            unpresent: absentEmployees.filter((e) => e.statusType === "unpresent").length,
-            pending: absentEmployees.filter((e) => e.statusType === "pending_leave").length,
-            onLeave: absentEmployees.filter((e) => e.statusType === "on_leave").length,
-            offDay: absentEmployees.filter((e) => e.statusType === "off_day").length,
+            unpresent,
+            pending,
+            onLeave,
+            offDay,
         };
     }, [absentEmployees]);
 
@@ -150,68 +170,28 @@ export function AttendanceAbsentTab({
     };
 
     // Export handlers
-    const handleExportExcel = (onlySelected = false) => {
-        const targetList = onlySelected
-            ? filtered.filter((r) => selectedIds.has(r.employeeId))
-            : filtered;
+    const handleExport = async (format: AttendanceExportFormat, onlySelected = false) => {
+        if (exportingFormat) return;
+        const targetList = onlySelected ? selectedEmployees : filtered;
 
         if (targetList.length === 0) {
             toast("Tidak ada data karyawan belum hadir untuk diekspor.", "error");
             return;
         }
 
-        const data = targetList.map((e) => ({
-            employeeId: e.employeeId,
-            name: e.name,
-            department: e.department,
-            division: e.division,
-            position: e.position,
-            phone: e.phone || "-",
-            statusLabel: e.statusLabel,
-            notes: e.notes || "-",
-        }));
-
-        exportToExcel(
-            data,
-            [
-                { key: "employeeId", label: "NIP" },
-                { key: "name", label: "Nama Karyawan" },
-                { key: "department", label: "Departemen" },
-                { key: "division", label: "Divisi" },
-                { key: "position", label: "Jabatan" },
-                { key: "phone", label: "No. HP" },
-                { key: "statusLabel", label: "Status Ketidakhadiran" },
-                { key: "notes", label: "Keterangan Tambahan" },
-            ],
-            `Karyawan_Belum_Hadir_${targetDate}`,
-            "Belum Hadir"
-        );
-        toast(`${targetList.length} data karyawan belum hadir berhasil diekspor ke Excel.`, "success");
-    };
-
-    const handleExportPdf = () => {
-        if (filtered.length === 0) {
-            toast("Tidak ada data karyawan belum hadir untuk diekspor.", "error");
-            return;
+        setExportingFormat(format);
+        try {
+            await exportAbsentEmployees(format, targetList, { targetDate, onlySelected });
+            toast(
+                `${targetList.length} data karyawan belum hadir berhasil diekspor ke ${format === "pdf" ? "PDF" : "Excel"}.`,
+                "success"
+            );
+        } catch (err) {
+            reportClientError("AttendanceAbsentTab", `Gagal ekspor ${format} karyawan belum hadir`, err);
+            toast(`Gagal mengekspor data ke ${format === "pdf" ? "PDF" : "Excel"}.`, "error");
+        } finally {
+            setExportingFormat(null);
         }
-
-        const data = filtered.map((e) => [
-            e.employeeId,
-            e.name,
-            e.department,
-            e.division,
-            e.position,
-            e.phone || "-",
-            e.statusLabel,
-        ]);
-
-        exportToPdfTable(
-            data,
-            ["NIP", "Nama", "Departemen", "Divisi", "Jabatan", "No. HP", "Status"],
-            `Daftar Karyawan Belum Hadir (${targetDate})`,
-            `Laporan_Belum_Hadir_${targetDate}`,
-            `Tanggal Evaluasi: ${targetDate} • Total Belum Hadir: ${filtered.length} Karyawan`
-        );
     };
 
     return (
@@ -251,20 +231,28 @@ export function AttendanceAbsentTab({
                 <div className="flex items-center gap-2">
                     <button
                         type="button"
-                        onClick={() => handleExportExcel(false)}
+                        onClick={() => void handleExport("excel", false)}
                         className="btn btn-secondary btn-sm text-xs flex items-center gap-1.5"
-                        disabled={filtered.length === 0}
+                        disabled={filtered.length === 0 || exportingFormat !== null}
                     >
-                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                        {exportingFormat === "excel" ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                        )}
                         Excel ({filtered.length})
                     </button>
                     <button
                         type="button"
-                        onClick={handleExportPdf}
+                        onClick={() => void handleExport("pdf", false)}
                         className="btn btn-secondary btn-sm text-xs flex items-center gap-1.5"
-                        disabled={filtered.length === 0}
+                        disabled={filtered.length === 0 || exportingFormat !== null}
                     >
-                        <Download className="w-3.5 h-3.5 text-red-500" />
+                        {exportingFormat === "pdf" ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <Download className="w-3.5 h-3.5 text-red-500" />
+                        )}
                         PDF
                     </button>
                 </div>
@@ -599,7 +587,7 @@ export function AttendanceAbsentTab({
 
                 {/* Bulk Action Bar */}
                 <BulkActionBar
-                    selectedCount={selectedIds.size}
+                    selectedCount={activeSelectedCount}
                     totalCount={filtered.length}
                     allSelected={isAllFilteredSelected}
                     onSelectAll={selectAllFiltered}
@@ -608,11 +596,29 @@ export function AttendanceAbsentTab({
                 >
                     <button
                         type="button"
-                        onClick={() => handleExportExcel(true)}
-                        className="btn btn-primary btn-sm flex items-center gap-1.5"
+                        onClick={() => void handleExport("pdf", true)}
+                        disabled={exportingFormat !== null}
+                        className="btn btn-primary btn-sm flex items-center gap-1.5 disabled:opacity-60"
                     >
-                        <FileSpreadsheet className="w-3.5 h-3.5" />
-                        Ekspor Excel Terpilih ({selectedIds.size})
+                        {exportingFormat === "pdf" ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <Download className="w-3.5 h-3.5" />
+                        )}
+                        Ekspor PDF Terpilih ({activeSelectedCount})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void handleExport("excel", true)}
+                        disabled={exportingFormat !== null}
+                        className="btn btn-secondary btn-sm flex items-center gap-1.5 border border-[var(--border)] disabled:opacity-60"
+                    >
+                        {exportingFormat === "excel" ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                        )}
+                        Ekspor Excel Terpilih ({activeSelectedCount})
                     </button>
                 </BulkActionBar>
             </div>

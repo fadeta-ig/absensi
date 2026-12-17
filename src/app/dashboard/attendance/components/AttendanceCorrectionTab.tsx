@@ -1,14 +1,16 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { AlertCircle, Loader2, CheckSquare, Square, Check, X, Eye } from "lucide-react";
+import { AlertCircle, Loader2, CheckSquare, Square, Check, X, Eye, Download, FileSpreadsheet } from "lucide-react";
 import { AttendanceCorrection, formatWibDateTime, formatWibTime } from "../types";
+import { exportAttendanceCorrections, type AttendanceExportFormat } from "../exportAttendance";
 import { Table, TableHeader, TableBody, TableRow, TableHead } from "@/components/ui/table";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import BulkActionBar from "@/components/ui/BulkActionBar";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import { useTablePagination } from "@/hooks/useTablePagination";
+import { reportClientError } from "@/lib/clientErrors";
 import { AttendanceCorrectionDetailModal } from "./AttendanceCorrectionDetailModal";
 
 interface Props {
@@ -18,10 +20,11 @@ interface Props {
     processingIds: Set<string>;
     getEmpInfo: (id: string) => { name: string; department: string; division: string };
     handleCorrectionAction: (id: string, s: "APPROVED" | "REJECTED", options?: { silent?: boolean }) => Promise<boolean>;
+    exportDateWib?: string;
 }
 
 export function AttendanceCorrectionTab({
-    corrections, loading, error, processingIds, getEmpInfo, handleCorrectionAction
+    corrections, loading, error, processingIds, getEmpInfo, handleCorrectionAction, exportDateWib
 }: Props) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -39,6 +42,7 @@ export function AttendanceCorrectionTab({
 
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [bulkProcessing, setBulkProcessing] = useState(false);
+    const [exportingFormat, setExportingFormat] = useState<AttendanceExportFormat | null>(null);
 
     const totalPages = Math.ceil(corrections.length / pageSize) || 1;
     const paginatedCorrections = useMemo(() => {
@@ -46,15 +50,22 @@ export function AttendanceCorrectionTab({
         return corrections.slice(start, start + pageSize);
     }, [corrections, currentPage, pageSize]);
 
-    const isAllCurrentPageSelected = paginatedCorrections.length > 0 && paginatedCorrections.every(c => selectedIds.has(c.id));
-    const isAllFilteredSelected = corrections.length > 0 && corrections.every(c => selectedIds.has(c.id));
+    const selectedCorrections = useMemo(
+        () => corrections.filter(c => selectedIds.has(c.id)),
+        [corrections, selectedIds]
+    );
+    const activeSelectedCount = selectedCorrections.length;
 
-    const selectedPendingCorrections = useMemo(() => {
-        return corrections.filter(c => selectedIds.has(c.id) && c.status === "PENDING");
-    }, [corrections, selectedIds]);
+    const isAllCurrentPageSelected = paginatedCorrections.length > 0 && paginatedCorrections.every(c => selectedIds.has(c.id));
+    const isAllFilteredSelected = corrections.length > 0 && activeSelectedCount === corrections.length;
+
+    const selectedPendingCorrections = useMemo(
+        () => selectedCorrections.filter(c => c.status === "PENDING"),
+        [selectedCorrections]
+    );
 
     const pendingCount = selectedPendingCorrections.length;
-    const skippedCount = selectedIds.size - pendingCount;
+    const skippedCount = activeSelectedCount - pendingCount;
 
     const toggleSelectAllCurrentPage = () => {
         const next = new Set(selectedIds);
@@ -67,7 +78,7 @@ export function AttendanceCorrectionTab({
     };
 
     const selectAllFiltered = () => {
-        const next = new Set(selectedIds);
+        const next = new Set<string>();
         corrections.forEach(c => next.add(c.id));
         setSelectedIds(next);
     };
@@ -84,8 +95,29 @@ export function AttendanceCorrectionTab({
 
     const clearSelection = () => setSelectedIds(new Set());
 
+    const handleBulkExport = async (format: AttendanceExportFormat) => {
+        if (bulkProcessing || exportingFormat || selectedCorrections.length === 0) return;
+        setExportingFormat(format);
+        try {
+            await exportAttendanceCorrections(format, selectedCorrections, {
+                getEmpInfo,
+                onlySelected: true,
+                exportDateWib,
+            });
+            toast(
+                `${selectedCorrections.length} pengajuan koreksi berhasil diekspor ke ${format === "pdf" ? "PDF" : "Excel"}.`,
+                "success"
+            );
+        } catch (err) {
+            reportClientError("AttendanceCorrectionTab", `Gagal ekspor ${format} koreksi presensi`, err);
+            toast(`Gagal mengekspor pengajuan koreksi ke ${format === "pdf" ? "PDF" : "Excel"}.`, "error");
+        } finally {
+            setExportingFormat(null);
+        }
+    };
+
     const handleBulkAction = async (status: "APPROVED" | "REJECTED") => {
-        if (bulkProcessing) return;
+        if (bulkProcessing || exportingFormat) return;
         if (selectedPendingCorrections.length === 0) {
             toast("Tidak ada pengajuan koreksi berstatus PENDING yang dipilih.", "warning");
             return;
@@ -280,22 +312,42 @@ export function AttendanceCorrectionTab({
             />
 
             <BulkActionBar
-                selectedCount={selectedIds.size}
+                selectedCount={activeSelectedCount}
                 totalCount={corrections.length}
                 allSelected={isAllFilteredSelected}
                 onSelectAll={selectAllFiltered}
                 onClearSelection={clearSelection}
                 itemLabel="koreksi"
                 subtitle={
-                    selectedIds.size > 0
+                    activeSelectedCount > 0
                         ? `${pendingCount} pending siap diproses${skippedCount > 0 ? `, ${skippedCount} sudah selesai` : ""}`
                         : undefined
                 }
             >
                 <button
                     type="button"
+                    onClick={() => void handleBulkExport("pdf")}
+                    disabled={bulkProcessing || exportingFormat !== null}
+                    className="btn btn-secondary btn-sm flex items-center gap-1.5 border border-[var(--border)] disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={`Ekspor ${activeSelectedCount} pengajuan koreksi terpilih ke PDF`}
+                >
+                    {exportingFormat === "pdf" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-red-500" />}
+                    Ekspor PDF ({activeSelectedCount})
+                </button>
+                <button
+                    type="button"
+                    onClick={() => void handleBulkExport("excel")}
+                    disabled={bulkProcessing || exportingFormat !== null}
+                    className="btn btn-secondary btn-sm flex items-center gap-1.5 border border-[var(--border)] disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={`Ekspor ${activeSelectedCount} pengajuan koreksi terpilih ke Excel`}
+                >
+                    {exportingFormat === "excel" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />}
+                    Ekspor Excel ({activeSelectedCount})
+                </button>
+                <button
+                    type="button"
                     onClick={() => handleBulkAction("APPROVED")}
-                    disabled={bulkProcessing || pendingCount === 0}
+                    disabled={bulkProcessing || exportingFormat !== null || pendingCount === 0}
                     className="btn btn-success btn-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                     title={pendingCount === 0 ? "Pilih minimal 1 pengajuan berstatus PENDING" : `Setujui ${pendingCount} pengajuan pending`}
                 >
@@ -305,7 +357,7 @@ export function AttendanceCorrectionTab({
                 <button
                     type="button"
                     onClick={() => handleBulkAction("REJECTED")}
-                    disabled={bulkProcessing || pendingCount === 0}
+                    disabled={bulkProcessing || exportingFormat !== null || pendingCount === 0}
                     className="btn btn-danger btn-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                     title={pendingCount === 0 ? "Pilih minimal 1 pengajuan berstatus PENDING" : `Tolak ${pendingCount} pengajuan pending`}
                 >

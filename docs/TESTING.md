@@ -2,7 +2,7 @@
 
 > **Purpose**: Testing strategy and procedures.  
 > **Source of Truth**: `vitest.config.ts` and test suites in `tests/`.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-17
 
 Dokumen ini memuat arsitektur pengujian, framework, struktur folder, perintah eksekusi, dan konvensi pengujian pada codebase ini.
 
@@ -36,11 +36,11 @@ Dokumen ini memuat arsitektur pengujian, framework, struktur folder, perintah ek
 
 ## 2. Test Suite Structure
 
-Pengujian tersebar di `tests/` (183 file test) dan `src/lib/services/__tests__/` (2 file test), total **185 file test**:
+Pengujian tersebar di `tests/` (184 file test) dan `src/lib/services/__tests__/` (2 file test), total **186 file test**:
 
 ```text
 tests/
-├── api/          # 40 file: 7 live-HTTP (via tests/utils/apiTestHelper.ts -> localhost:3000: appointments, assets, attendance, auth, birthdaysDirect, master, users) + 33 mock route in-process
+├── api/          # 41 file: 7 live-HTTP (via tests/utils/apiTestHelper.ts -> localhost:3000: appointments, assets, attendance, auth, birthdaysDirect, master, users) + 34 mock route in-process
 ├── components/   # 45 file: uji komponen UI React (Testing Library + environment jsdom per file)
 ├── proxy/        # 1 file: uji route guard Edge (cleaningProxy.test.ts)
 ├── services/     # 86 file: unit test service bisnis (mock Prisma) & integration test DB (termasuk gated DB integration)
@@ -62,7 +62,7 @@ src/lib/services/__tests__/
 | **Service Layer Saja** | `npx vitest run tests/services/` | Menguji logika bisnis langsung tanpa butuh server aktif |
 | **Service Equipment Saja** | `npx vitest run tests/services/equipment*.test.ts` | Mock Prisma (`vi.mock`) untuk 6 suite service equipment tanpa server/DB |
 | **Utilitas Saja** | `npx vitest run tests/utils/` | Menguji modul utilitas (pii, tanggal, ip validator) |
-| **API Endpoints Saja** | `npx vitest run tests/api/` | **Wajib** untuk 7 suite live-HTTP (`apiTestHelper.ts`): jalankan server `npm run dev` di port 3000 terlebih dahulu (33 suite lain memakai mock in-process) |
+| **API Endpoints Saja** | `npx vitest run tests/api/` | **Wajib** untuk 7 suite live-HTTP (`apiTestHelper.ts`): jalankan server `npm run dev` di port 3000 terlebih dahulu (34 suite lain memakai mock in-process) |
 | **Watch Mode (Dev)** | `npm test` | Menjalankan Vitest dalam mode interaktif watch |
 | **Laporan Coverage** | `npm run test:coverage` | Menghasilkan laporan coverage berbasis v8 |
 
@@ -78,6 +78,6 @@ src/lib/services/__tests__/
 
 ## 5. Known Coverage Gaps & Limitations
 
-- **Ketergantungan Port 3000**: 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) tidak menggunakan mock HTTP handler internal, melainkan `fetch` nyata ke `http://localhost:3000/api` melalui `tests/utils/apiTestHelper.ts` (sehingga gagal `ECONNREFUSED` jika server belum aktif), sedangkan 33 suite lainnya di `tests/api/` berjalan via mock in-process.
+- **Ketergantungan Port 3000**: 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) tidak menggunakan mock HTTP handler internal, melainkan `fetch` nyata ke `http://localhost:3000/api` melalui `tests/utils/apiTestHelper.ts` (sehingga gagal `ECONNREFUSED` jika server belum aktif), sedangkan 34 suite lainnya di `tests/api/` berjalan via mock in-process.
 - **Frontend Component Tests**: React Testing Library + jsdom tersedia dan dipakai oleh 45 suite di `tests/components/`; belum ada framework end-to-end browser seperti Playwright/Cypress.
 - **Equipment (inspeksi alat)**: Di lapisan service sudah tersedia 6 suite unit bermock (`equipmentService`, `equipmentProductService`, `equipmentRbacHardening`, `equipmentDelegateRbac`, `equipmentCompanyScope`, `equipmentAssignmentBulk`), namun route HTTP API di `src/app/api/ga/equipment/` dan `src/app/api/employee/equipment/` belum dicover di `tests/api/`.
