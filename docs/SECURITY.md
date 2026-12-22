@@ -2,7 +2,7 @@
 
 > **Purpose**: Security architecture and rules.  
 > **Source of Truth**: Authentication, authorization, PII encryption, and security middleware in `src/lib/`.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-15
 
 Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penanganan rahasia (*secrets handling*), dan praktik yang dilarang pada sistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -86,6 +86,10 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
   - Karyawan penerima delegasi tetap `EMPLOYEE_USER` (`employee.self` saja, tidak pernah diberi `ga.manage`), sehingga tidak dapat membuka portal `/ga/*` maupun memutasi master aset/SIM. Akses modul `/employee/asset-tasks` dilindungi Server Component guard (`hasAccess` berbasis riwayat delegasi `ASSET_TICKET`) dan seluruh endpoint `/api/employee/asset-tasks/*` hanya mengembalikan tiket milik `session.employeeId`.
   - Aset berstatus/pemegang `COMPANY_OWNED` diblokir keras (`403`) saat delegasi dan disaring dari DTO karyawan; seluruh tampilan aset delegasi mengecualikan data finansial (`purchasePrice`, `cost`, `vendorName`).
   - `MeetingTask.assignerEmployeeId` bersifat nullable agar `WIG002` (`employeeId: null`) dapat menjadi pemberi tugas `ASSET_TICKET` melalui `createdByUserId` tanpa membuat entitas `Employee` palsu; struktur task `ASSET_TICKET` dikunci agar hanya `WIG002` yang dapat memperpanjang/membatalkan atau mengunduh lampiran selain penerima.
+- **Boundary CAPA Internal (`CAPA_INTERNAL`)**:
+  - **Pemisahan Peran (*Separation of Duties*)**: Daftar **Tim QA/APJ** (`AppSetting` `capa.qaOfficers`, maks 20) terpisah secara struktural dari daftar **Kepala Bagian Quality** (`AppSetting` `capa.qualityHeads`, maks 10). QA/APJ memverifikasi awal & merilis Nomor CAPA serta menerbitkan CAPA Ulang, namun **ditolak `403`** jika mencoba menandatangani verifikasi akhir Halaman 2 kecuali terdaftar pula di `capa.qualityHeads`. Penunjukan kedua daftar peran dibatasi eksklusif untuk `WIG001` (`hr.manage`), `WIG002` (`ga.manage`), atau `SUPER_ADMIN`.
+  - **Integritas Auditor–PIC**: `Auditee` tidak dapat menunjuk `Auditor` dokumen menjadi `PIC` pelaksana (`422`) maupun melebihi batas 30 HK dokumen (`422`), sehingga Auditor tidak memverifikasi hasil pekerjaannya sendiri.
+  - **Tanda Tangan & Lampiran**: Tanda tangan akhir Kepala Bagian Quality diverifikasi PNG magic-byte, ukuran ≤ 512 KB, dan disimpan dengan path traversal guard di `storage/capa-signatures/`; akses dokumen & lampiran `CAPA_INTERNAL` dibatasi hanya kepada Maker, Auditor, Auditee, Mengetahui, PIC terkait, Tim QA/APJ, Kepala Bagian Quality, Pemantau Tugas (`meeting.topViewers`), dan admin pengaturan.
 
 ---
 

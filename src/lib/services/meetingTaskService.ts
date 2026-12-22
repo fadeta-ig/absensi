@@ -21,6 +21,8 @@ type TxClient = Prisma.TransactionClient;
 
 // ─── Error ────────────────────────────────────────────────────────
 
+import { canAccessCapaAttachment } from "@/lib/services/capa/service";
+
 export class MeetingTaskError extends Error {
     constructor(message: string, public statusCode: number = 400) {
         super(message);
@@ -171,7 +173,7 @@ export async function isMeetingRoleManager(
     session: SessionPayload,
     task: { appointmentId: string | null; sourceType: string }
 ): Promise<boolean> {
-    if (task.sourceType === "OPERASIONAL" || !task.appointmentId || !session.employeeId) return false;
+    if (task.sourceType === "OPERASIONAL" || task.sourceType === "CAPA_INTERNAL" || !task.appointmentId || !session.employeeId) return false;
     try {
         const appt = await prisma.meetingAppointment.findUnique({
             where: { id: task.appointmentId },
@@ -481,9 +483,14 @@ export async function submitTaskWork(
     if (task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
 
     const isAssetTicket = task.sourceType === "ASSET_TICKET";
+    const isCapaInternal = task.sourceType === "CAPA_INTERNAL";
     if (isAssetTicket) {
         if (!note || note.length < 5) {
             throw new MeetingTaskError("Catatan penyelesaian wajib diisi minimal 5 karakter.", 400);
+        }
+    } else if (isCapaInternal) {
+        if (!note || note.length < 5) {
+            throw new MeetingTaskError("Catatan hasil perbaikan CAPA wajib diisi minimal 5 karakter.", 400);
         }
     } else if (files.length === 0) {
         throw new MeetingTaskError("Lampiran wajib minimal 1 file (dokumen atau foto).", 400);
@@ -557,6 +564,12 @@ export async function submitTaskWork(
                 },
             });
         }
+        if (isCapaInternal) {
+            await tx.capaItem.updateMany({
+                where: { meetingTaskId: taskId },
+                data: { status: "SUBMITTED" },
+            });
+        }
         const revCount = await tx.meetingTaskRevision.count({ where: { taskId } });
         await tx.meetingTaskRevision.create({
             data: {
@@ -600,6 +613,12 @@ export async function submitTaskWork(
                     data: { status: "IN_PROGRESS", resolvedAt: null, resolvedByUserId: null },
                 }).catch(() => undefined);
             }
+            if (isCapaInternal) {
+                await prisma.capaItem.updateMany({
+                    where: { meetingTaskId: taskId },
+                    data: { status: "IN_PROGRESS" },
+                }).catch(() => undefined);
+            }
             throw new MeetingTaskError("Gagal menyimpan lampiran. Coba lagi.", 500);
         }
     }
@@ -641,7 +660,7 @@ export async function verifyTaskSubmission(
     if (!session.employeeId && !isWig002(session)) throw new MeetingTaskError("Hanya karyawan atau Admin GA yang dapat memverifikasi.", 403);
     const sub = await prisma.meetingTaskSubmission.findUnique({
         where: { id: submissionId },
-        include: { task: { select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true } } },
+        include: { task: { select: { id: true, isCancelled: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, sourceId: true } } },
     });
     if (!sub) throw new MeetingTaskError("Pengumpulan tidak ditemukan.", 404);
     if (sub.task.sourceType === "ASSET_TICKET") {
@@ -674,6 +693,12 @@ export async function verifyTaskSubmission(
                 where: { taskId: sub.taskId, employeeId: sub.employeeId },
                 data: { status: "OPEN" },
             });
+            if (sub.task.sourceType === "CAPA_INTERNAL") {
+                await tx.capaItem.updateMany({
+                    where: { meetingTaskId: sub.taskId },
+                    data: { status: "IN_PROGRESS" },
+                });
+            }
             const revCount = await tx.meetingTaskRevision.count({ where: { taskId: sub.taskId } });
             await tx.meetingTaskRevision.create({
                 data: { taskId: sub.taskId, revisionNumber: revCount + 1, changeReason: `Revisi diminta (attempt ${sub.attemptNo}): ${note}`, changedBy: actor.username, previousData: {} },
@@ -693,6 +718,39 @@ export async function verifyTaskSubmission(
                 where: { taskId: sub.taskId, employeeId: sub.employeeId },
                 data: { status: "SELESAI", completedAt: new Date() },
             });
+            if (sub.task.sourceType === "CAPA_INTERNAL" && sub.task.sourceId) {
+                const verifiedAt = new Date();
+                await tx.capaItem.updateMany({
+                    where: { meetingTaskId: sub.taskId },
+                    data: {
+                        status: "COMPLETED",
+                        completedAt: verifiedAt,
+                        verifiedByEmployeeId: session.employeeId ?? null,
+                    },
+                });
+                const remaining = await tx.capaItem.count({
+                    where: { capaId: sub.task.sourceId, status: { notIn: ["COMPLETED", "CANCELLED"] } },
+                });
+                if (remaining === 0) {
+                    const updatedDoc = await tx.capaDocument.updateMany({
+                        where: { id: sub.task.sourceId, status: "IN_PROGRESS" },
+                        data: { status: "AWAITING_QA_FINAL", auditorCompletedAt: verifiedAt },
+                    });
+                    if (updatedDoc.count > 0) {
+                        await tx.capaHistory.create({
+                            data: {
+                                capaId: sub.task.sourceId,
+                                action: "ALL_ITEMS_VERIFIED",
+                                fromStatus: "IN_PROGRESS",
+                                toStatus: "AWAITING_QA_FINAL",
+                                actorEmployeeId: session.employeeId ?? null,
+                                actorName: actor.username,
+                                note: "Seluruh temuan CAPA telah selesai diverifikasi Auditor. Menunggu verifikasi akhir Kepala Bagian Quality.",
+                            },
+                        });
+                    }
+                }
+            }
             const revCount = await tx.meetingTaskRevision.count({ where: { taskId: sub.taskId } });
             await tx.meetingTaskRevision.create({
                 data: { taskId: sub.taskId, revisionNumber: revCount + 1, changeReason: `Submission disetujui (attempt ${sub.attemptNo})`, changedBy: actor.username, previousData: {} },
@@ -719,7 +777,7 @@ export async function getSubmissionAttachment(
     if (!att) throw new MeetingTaskError("Lampiran tidak ditemukan.", 404);
     const task = await prisma.meetingTask.findUnique({
         where: { id: att.submission.taskId },
-        select: { id: true, assignerEmployeeId: true, appointmentId: true, sourceType: true },
+        select: { id: true, assignerEmployeeId: true, appointmentId: true, sourceType: true, sourceId: true },
     });
     if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
     const privileged = await isPrivileged(session);
@@ -731,7 +789,11 @@ export async function getSubmissionAttachment(
     }
     const mine = Boolean(session.employeeId) && session.employeeId === att.submission.employeeId;
     const giver = Boolean(session.employeeId) && session.employeeId === task.assignerEmployeeId;
-    if (!mine && !giver && !privileged) throw new MeetingTaskError("Anda tidak memiliki akses ke lampiran ini.", 403);
+    const capaAccess =
+        task.sourceType === "CAPA_INTERNAL" && task.sourceId
+            ? await canAccessCapaAttachment(session, task.sourceId)
+            : false;
+    if (!mine && !giver && !privileged && !capaAccess) throw new MeetingTaskError("Anda tidak memiliki akses ke lampiran ini.", 403);
     return { filePath: assertNoTraversal(att.filePath), mimeType: att.mimeType, size: att.size };
 }
 
@@ -902,9 +964,11 @@ export async function getKinerjaPantau(
 
     const sourceFilter: Prisma.MeetingTaskWhereInput = filters.sourceType === "OPERASIONAL"
         ? { sourceType: "OPERASIONAL" }
-        : filters.sourceType === "APPOINTMENTS"
-            ? { sourceType: "APPOINTMENTS", appointment: { status: { not: "CANCELLED" } } }
-            : { OR: [{ sourceType: "OPERASIONAL" }, { appointment: { status: { not: "CANCELLED" } } }] };
+        : filters.sourceType === "CAPA_INTERNAL"
+            ? { sourceType: "CAPA_INTERNAL" }
+            : filters.sourceType === "APPOINTMENTS"
+                ? { sourceType: "APPOINTMENTS", appointment: { status: { not: "CANCELLED" } } }
+                : { OR: [{ sourceType: "OPERASIONAL" }, { sourceType: "CAPA_INTERNAL" }, { appointment: { status: { not: "CANCELLED" } } }] };
     const taskRows = await prisma.meetingTask.findMany({
         where: {
             isCancelled: false,
@@ -982,7 +1046,12 @@ export async function getKinerjaPantau(
             createdAt: d.createdAt ?? null,
         }));
         const sourceType = t.sourceType ?? "APPOINTMENTS";
-        const meetingTitle = sourceType === "OPERASIONAL" ? "Operasional" : (t.appointment?.title ?? "Meeting");
+        const meetingTitle =
+            sourceType === "OPERASIONAL"
+                ? "Operasional"
+                : sourceType === "CAPA_INTERNAL"
+                    ? "CAPA Internal"
+                    : (t.appointment?.title ?? "Meeting");
         const assignerName = t.assigner?.name ?? t.assignerEmployeeId ?? "Admin GA";
 
         for (const a of t.assignees) {
@@ -1390,6 +1459,9 @@ export async function cancelMeetingTask(
     if (task.sourceType === "ASSET_TICKET" && !isWig002(session)) {
         throw new MeetingTaskError("Hanya Admin GA yang dapat membatalkan tugas tiket aset.", 403);
     }
+    if (task.sourceType === "CAPA_INTERNAL") {
+        throw new MeetingTaskError("Pembatalan tugas CAPA Internal dilakukan melalui halaman Dokumen CAPA.", 409);
+    }
     if (task.appointmentId) {
         await assertMeetingRunningForGiverWork(task.appointmentId);
     }
@@ -1452,6 +1524,9 @@ export async function editMeetingTask(
     if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
     if (task.sourceType === "ASSET_TICKET") {
         throw new MeetingTaskError("Ubah atau pindahkan delegasi tugas tiket aset melalui halaman Tiket Aset di portal GA.", 409);
+    }
+    if (task.sourceType === "CAPA_INTERNAL") {
+        throw new MeetingTaskError("Kelola perubahan tugas CAPA Internal melalui halaman Dokumen CAPA.", 409);
     }
     if (task.isCancelled) throw new MeetingTaskError("Task sudah dibatalkan.", 409);
     if (task.appointmentId) {

@@ -6,6 +6,7 @@ import {
     ClipboardCheck,
     Clock,
     RotateCcw,
+    ShieldCheck,
     type LucideIcon,
 } from "lucide-react";
 import type { StatusTone } from "@/components/ui/StatusBadge";
@@ -134,6 +135,9 @@ export function getTaskWorkflowBadgeMeta(
 export function getTaskSourceMeta(sourceType: string | null | undefined): MonitorBadgeMeta {
     if (sourceType === "OPERASIONAL") {
         return { label: "Operasional", tone: "neutral", icon: Briefcase };
+    }
+    if (sourceType === "CAPA_INTERNAL") {
+        return { label: "CAPA Internal", tone: "warning", icon: ShieldCheck };
     }
     return { label: "E-Meeting", tone: "info", icon: CalendarClock };
 }

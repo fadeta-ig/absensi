@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { AlertCircle, Bell, X, CalendarOff, Clock4, FileEdit, Newspaper, FileText, Loader2, CalendarClock, ListChecks, Ticket } from "lucide-react";
+import { AlertCircle, Bell, X, CalendarOff, Clock4, FileEdit, Newspaper, FileText, Loader2, CalendarClock, ListChecks, Ticket, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useOptionalEmployeeNewsSheet } from "@/components/news/EmployeeNewsSheetContext";
@@ -9,7 +9,7 @@ import { extractNewsIdFromHref } from "@/components/news/NewsDetailSheet";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-type NotifType = "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task" | "asset_ticket";
+type NotifType = "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task" | "asset_ticket" | "capa";
 
 interface EmployeeNotification {
     id: string;
@@ -43,6 +43,7 @@ const TYPE_ICON: Record<NotifType, { icon: typeof Bell; color: string; bg: strin
     appointment:{ icon: CalendarClock, color: "text-teal-600", bg: "bg-teal-50" },
     task:       { icon: ListChecks,  color: "text-amber-600", bg: "bg-amber-50" },
     asset_ticket: { icon: Ticket, color: "text-indigo-600", bg: "bg-indigo-50" },
+    capa:       { icon: ShieldCheck, color: "text-emerald-600", bg: "bg-emerald-50" },
 };
 
 type Tab = "unread" | "history";

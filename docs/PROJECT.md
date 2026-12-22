@@ -2,7 +2,7 @@
 
 > **Purpose**: What this project is and what it does.  
 > **Source of Truth**: Repository scope, `package.json`, and business capabilities.  
-> **Last Verified**: 2026-12-14  
+> **Last Verified**: 2026-12-15  
 
 ## 1. Project Purpose
 
@@ -79,4 +79,4 @@ Aplikasi melayani 5 kelompok peran utama:
 
 - **Status Rilis**: Fase Produksi Aktif / Internal Enterprise (Versi `0.1.0`).
 - **Framework Utama**: Next.js 16.1.6 (Webpack runtime), React 19.2.3, Prisma 6.19.2, MariaDB 10.11.
-- **Kelengkapan Fitur**: Modul HR, GA, Outsource, Cleaning, dan Portal Karyawan aktif beroperasi pada 5 portal terproteksi (`/dashboard`, `/ga`, `/employee`, `/outsource`, `/cleaning`) dengan **105 model Prisma**, **33 enum**, dan **105 tabel basis data**.
+- **Kelengkapan Fitur**: Modul HR, GA, Outsource, Cleaning, dan Portal Karyawan aktif beroperasi pada 5 portal terproteksi (`/dashboard`, `/ga`, `/employee`, `/outsource`, `/cleaning`) dengan **110 model Prisma**, **37 enum**, dan **110 tabel basis data**.

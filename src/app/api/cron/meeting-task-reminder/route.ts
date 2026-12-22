@@ -4,6 +4,8 @@ import { webPush } from "@/lib/webPush";
 import logger from "@/lib/logger";
 import { SYSTEM_ACTOR, logAction } from "@/lib/services/auditService";
 import { toWIBDateString } from "@/lib/timezone";
+import { CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
+import { runCapaDeadlineReminders } from "@/lib/services/capa/service";
 
 /**
  * POST /api/cron/meeting-task-reminder
@@ -45,7 +47,10 @@ export async function POST(request: NextRequest) {
             const batch = await prisma.meetingTask.findMany({
                 where: {
                     isCancelled: false,
-                    appointment: { status: "COMPLETED" },
+                    OR: [
+                        { appointment: { status: "COMPLETED" } },
+                        ...(CAPA_INTERNAL_ENABLED ? [{ sourceType: "CAPA_INTERNAL", appointmentId: null }] : []),
+                    ],
                     deadlineHistory: { some: {} },
                     assignees: { some: { status: { in: ["OPEN", "BELUM_DIKERJAKAN", "ON_PROGRESS"] } } },
                 },
@@ -54,6 +59,7 @@ export async function POST(request: NextRequest) {
                 ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
                 select: {
                     id: true,
+                    sourceType: true,
                     title: true,
                     appointment: { select: { title: true } },
                     assigner: { select: { employeeId: true, name: true } },
@@ -98,7 +104,7 @@ export async function POST(request: NextRequest) {
 
                 const subs = await prisma.pushSubscription.findMany({ where: { userId } });
                 const daysLeft = Math.max(0, Math.ceil((dueAt.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)));
-                const meetingTitle = task.appointment?.title ?? "Meeting";
+                const meetingTitle = task.sourceType === "CAPA_INTERNAL" ? "CAPA Internal" : (task.appointment?.title ?? "Meeting");
                 const giverName = task.assigner?.name ?? task.assigner?.employeeId ?? "pemberi task";
                 const body = JSON.stringify({
                     title: isOverdue ? `Task Overdue: ${task.title}` : `Pengingat Task: ${task.title}`,
@@ -132,7 +138,13 @@ export async function POST(request: NextRequest) {
         const pendingSubs = await prisma.meetingTaskSubmission.findMany({
             where: {
                 verdict: "PENDING",
-                task: { isCancelled: false, appointment: { status: "COMPLETED" } },
+                task: {
+                    isCancelled: false,
+                    OR: [
+                        { appointment: { status: "COMPLETED" } },
+                        ...(CAPA_INTERNAL_ENABLED ? [{ sourceType: "CAPA_INTERNAL", appointmentId: null }] : []),
+                    ],
+                },
                 createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
             },
             select: { id: true, taskId: true, task: { select: { title: true, assignerEmployeeId: true } } },
@@ -176,9 +188,16 @@ export async function POST(request: NextRequest) {
             }
         }
 
-        await logAction("SEND_MEETING_TASK_REMINDERS", "MEETING_TASK", SYSTEM_ACTOR, undefined, { sent, verifySent, date: todayWib }).catch(() => undefined);
+        const capaReminder = CAPA_INTERNAL_ENABLED
+            ? await runCapaDeadlineReminders(now).catch((err) => {
+                  logger.warn("CAPA deadline reminder gagal", { err: err instanceof Error ? err.message : String(err) });
+                  return { notified: 0, overdueDocs: 0 };
+              })
+            : { notified: 0, overdueDocs: 0, locked: true };
 
-        return NextResponse.json({ success: true, sent, verifySent, cleanedUp: failedEndpoints.length });
+        await logAction("SEND_MEETING_TASK_REMINDERS", "MEETING_TASK", SYSTEM_ACTOR, undefined, { sent, verifySent, capaReminder, date: todayWib }).catch(() => undefined);
+
+        return NextResponse.json({ success: true, sent, verifySent, capaReminder, cleanedUp: failedEndpoints.length });
     } catch (err) {
         logger.error("meeting-task-reminder cron gagal", { err });
         return NextResponse.json({ error: "Internal server error" }, { status: 500 });

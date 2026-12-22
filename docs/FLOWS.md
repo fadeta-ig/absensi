@@ -2,7 +2,7 @@
 
 > **Purpose**: Alur sistem end-to-end utama (Data & Request Flows).  
 > **Source of Truth**: Alur navigasi UI, route handler API, dan service bisnis terpadu.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-15
 
 Dokumen ini memetakan alur kerja utama (*end-to-end user & data flows*) yang melintasi berbagai lapisan arsitektur platform dari interaksi pengguna, transport API, logika bisnis, hingga persistensi database.
 
@@ -321,3 +321,30 @@ Rujukan: `src/lib/services/shiftAssignmentService.ts`, `src/app/dashboard/shifts
 4. **Anonimitas Struktural & Opt-In Nama Lengkap**: Secara bawaan pengiriman curhat (baik dari sheet maupun dari halaman `/employee/anonymous-sharing`) tidak menjalankan kueri identitas dan menyimpan `senderName: null` tanpa `employeeId`/`userId` maupun relasi ke check-in. Jika karyawan secara eksplisit mencentang **"Sertakan nama lengkap saya (tidak anonim)"** (`includeSenderName: true`), server mengambil snapshot nama lengkap otoritatif dari `Employee` (`getEmployeeFullNameForShare`) agar tidak dapat dipalsukan klien. Semua pesan tetap diurutkan per `[submittedWibDate desc, id desc]` tanpa jam presisi dan dibatasi anti-spam 5×/jam murni di RAM.
 
 Rujukan: `src/lib/services/stressmeterService.ts`, `src/lib/services/greetingSettingsService.ts`, `src/lib/greeting.ts`, `src/components/employee/StressmeterCheckinSheet.tsx`, `src/components/employee/AnonymousShareForm.tsx`, `src/components/greeting/GreetingSettingsPanel.tsx`, `src/components/greeting/GreetingQuotesTab.tsx`, `src/app/dashboard/stressmeter/page.tsx`, `tests/services/stressmeterService.test.ts`, `tests/services/greetingSettings.test.ts`, `tests/api/greetingSettingsRoutes.test.ts`, `tests/components/StressmeterCheckinSheet.test.tsx`, `tests/api/stressmeterAnonymousShareRoute.test.ts`.
+
+---
+
+## 12. Flow: CAPA Internal (4 Tahap + 30 HK + CAPA Ulang)
+
+```text
+[ Maker / Auditor ]       [ Tim QA/APJ ]        [ Auditee & PIC ]         [ Kepala Bag. Quality ]
+       │                        │                       │                          │
+       │── 1. Request + Temuan >│                       │                          │
+       │                        │── 2. Rilis BIGINT ───>│ (Kode MKI/QA/R/YYYYMMDD/00001 + 30 HK)
+       │                        │   (atau Return Maker) │                          │
+       │                        │                       │── 3a. Isi Matriks (RCA/CA/PA/PIC)
+       │<───────────────────────┴───────────────────────│                          │
+       │── 3a. Review Matriks ─>│ (Setujui -> Spawn MeetingTask OPEN per PIC)      │
+       │                        │                       │── 3b. PIC Submit Bukti ─>│
+       │── 3b. Verifikasi Bukti (TERIMA/REVISI) ────────┤    (note >=5 + 0-5 file) │
+       │   (semua COMPLETED -> AWAITING_QA_FINAL)       │                          │
+       │                        │                       │                          │── 4. TTD SignaturePad -> CLOSED
+       │                        │== Bila Overdue >30 HK => Terbitkan CAPA Ulang ===│
+```
+
+1. **Tahap 1 (Pengajuan via Pusat Tugas Satu Pintu)**: Karyawan internal membuka menu tunggal `Tugas Saya` (`/employee/my-tasks`), memilih `+ Tambah Tugas` (atau langsung dari tab `CAPA Internal` di `?view=capa`) menuju `/employee/my-tasks/create?category=capa-internal`, wajib memilih perusahaan kop (**MKI** atau **WIG**), mengisi tujuan audit, tanggal audit, Auditor, Auditee, Mengetahui (opsional), dan 1..30 temuan lengkap dengan kategori serta dasar persyaratan (ISO/CPKB/CPOBAB/CPMB/PERKA BPOM). QA Officer bisa memilih opsi langsung terbitkan nomor saat buat; tautan lama `/employee/capa` dialihkan otomatis ke `/employee/my-tasks?view=capa`.
+2. **Tahap 2 (Verifikasi Awal & Penerbitan Nomor)**: Anggota `capa.qaOfficers` meninjau pengajuan (`POST /api/capa/[id]/qa-review`). Bila disetujui, server mengunci `CapaSequence`, menaikkan `lastValue` (`BIGINT`) secara atomik, membentuk kode `<MKI|WIG>/QA/R/YYYYMMDD/00001`, dan menetapkan batas 30 Hari Kerja (Senin–Sabtu di luar Minggu & libur nasional WITS).
+3. **Tahap 3a & 3b (Matriks Auditee → Verifikasi Auditor → Eksekusi PIC)**: Auditee mengisi RCA, CA, PA, PIC (`!== auditor`), dan tenggat item (`<= dueDateWib`), lalu Auditor meninjau matriks. Saat disetujui Auditor, tiap temuan menerbitkan 1 `MeetingTask` (`CAPA_INTERNAL`, langsung `OPEN`) di `Tugas Saya`. PIC mengunggah catatan wajib ≥5 karakter (+ 0–5 lampiran opsional) dan Auditor memverifikasi (`TERIMA`/`REVISI`). Item CAPA juga masuk ke `Pantau Tugas` dan cron pengingat harian.
+4. **Tahap 4 (Verifikasi Akhir Kepala Quality & Ekspor PDF)**: Ketika semua item selesai, anggota `capa.qualityHeads` mengesahkan dokumen dengan tanda tangan digital (tersimpan di `storage/capa-signatures/`) untuk menutup dokumen (`CLOSED`), lalu dokumen resmi ≥2 halaman format `MKI/QA/R/011` atau `WIG/QA/R/011` dapat diunduh melalui `exportCapaPdf.ts`. Apabila dokumen aktif melewati 30 HK, QA mengklik **Terbitkan CAPA Ulang** (`POST /api/capa/[id]/reissue`).
+
+Rujukan: `src/lib/services/capa/`, `src/lib/exportCapaPdf.ts`, `src/app/employee/capa/`, `src/features/employee/components/capa/`, `tests/capa-working-days.test.ts`, `tests/capa-workflow-service.test.ts`, `tests/capa-pdf.test.ts`.

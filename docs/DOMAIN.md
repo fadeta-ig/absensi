@@ -2,7 +2,7 @@
 
 > **Purpose**: Business/domain knowledge.  
 > **Source of Truth**: Business services logic, calculations, and domain workflows.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-15
 
 Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan relasi utama dalam ekosistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -136,7 +136,17 @@ Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan
 - Gate persetujuan: penerima mulai `MENUNGGU_PERSETUJUAN` dan menerima push; `TERIMA` → `OPEN` (dapat mengumpulkan), `TOLAK` (alasan wajib ≥5) → `DITOLAK` final per penerima. Persetujuan bersifat per-penerima pada task multi-penerima.
 - Kerja & verifikasi: sama seperti task meeting (submit 1–5 lampiran → `ON_PROGRESS`; pemberi/WIG002 `TERIMA`/`REVISI` unlimited; overdue sticky patokan submit; maks 2 sekuens deadline/2 tiket), tetapi tanpa jendela meeting — kelola pemberi berlaku selama task belum final, bukan selama meeting berjalan.
 - Monitoring: Pantau Tugas menghitung task Operasional bersama task E-Meeting (dapat difilter per sumber); penerima berstatus `DITOLAK`/`DIBATALKAN` tidak dinilai, dan status `MENUNGGU_PERSETUJUAN` dinilai sebagai antre/overdue menurut deadline awal seperti task meeting.
-- Kategori CAPA Internal/Eksternal hanya tampil sebagai penanda "Menyusul" di pemilih kategori; belum ada parameter, penyimpanan, maupun alur untuk keduanya.
+- Kategori CAPA Eksternal tetap tampil sebagai penanda "Menyusul" di pemilih kategori dan belum memiliki penyimpanan maupun alur.
+
+### M. CAPA Internal (Kop `MKI` / `WIG`, `sourceType: CAPA_INTERNAL`)
+- **Kop Perusahaan & Kode Dokumen Wajib**: Kop perusahaan hanya terdiri atas **MKI** (*PT. Mahakarya Kosmetika Indonesia*, form `MKI/QA/R/011`) dan **WIG** (*PT. Wijaya Inovasi Gemilang*, form `WIG/QA/R/011`) sesuai pilihan pengaju saat membuat CAPA. Setiap dokumen yang diterbitkan QA memperoleh `sequenceNumber` dari counter tunggal global `CapaSequence` bertipe **`BIGINT`** (tanpa reset harian/bulanan/tahunan) dan kode `CAPA` berformat `<COMPANY>/<DEPT>/<CAT>/<YYYYMMDD>/<SEQ5+>` (`MKI/QA/R/YYYYMMDD/00001` atau `WIG/QA/R/YYYYMMDD/00001`; minimal 5 digit nol-kiri, tetap utuh melewati `99999`).
+- **Siklus 4 Tahap & Pemisahan Tugas**:
+  1. `PENDING_QA_RELEASE` (oleh Pengaju/Maker aktif dengan pilihan perusahaan wajib `MKI`/`WIG`; bisa kembali ke `RETURNED_TO_MAKER` jika dikembalikan QA atau langsung terbit jika Pengaju termasuk `capa.qaOfficers`).
+  2. `AWAITING_MATRIX` (setelah QA menerbitkan nomor CAPA; memulai batas **30 Hari Kerja** = Senin s/d Sabtu dikecualikan Minggu serta Libur Nasional & Cuti Bersama Indonesia dari `holidayService.ts`).
+  3. `MATRIX_UNDER_REVIEW` / `MATRIX_REVISION` → `IN_PROGRESS` (Auditee mengisi RCA, Corrective Action, Preventive Action, PIC `!== auditorEmployeeId`, dan batas waktu `<= doc.dueDateWib`; setelah disetujui Auditor, tiap temuan melahirkan 1 `MeetingTask` dengan status penerima langsung `OPEN` tanpa gate tolak, pengumpulan bukti wajib catatan ≥5 karakter dengan 0–5 lampiran opsional, dan verifikasi Auditor `TERIMA`/`REVISI`). Setelah seluruh temuan `COMPLETED`, status dokumen otomatis menjadi `AWAITING_QA_FINAL`.
+  4. `CLOSED` (Kepala Bagian Quality dari `capa.qualityHeads` menandatangani secara digital, atau mengembalikan ke `IN_PROGRESS` per temuan untuk perbaikan ulang).
+- **CAPA Ulang Overdue**: Jika melewati `dueDateWib` (> 30 HK), cron harian mengirim peringatan ke Auditee/Auditor/PIC & QA, dan `Tim QA/APJ` dapat mengklik *Terbitkan CAPA Ulang* untuk membuat dokumen turunan dengan nomor urut baru + tenggat 30 HK baru sambil membatalkan task terbuka pada dokumen lama (`REISSUED`).
+- **Monitoring & Integrasi**: Item `CAPA_INTERNAL` otomatis masuk ke *Pantau Tugas* (`/employee/my-tasks/monitoring`) serta reminder harian 07:00 WIB (`/api/cron/meeting-task-reminder`) dan bell notifikasi karyawan (`/api/notifications/employee`).
 
 ---
 
@@ -153,3 +163,4 @@ Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan
 9. `VisitReport` 1 ── * `VisitPhoto`
 10. `UserAccount` * ── * `Role` * ── * `Permission` [RBAC Many-to-Many]
 11. `EquipmentTemplate` 1 ── * `EquipmentUnit` 1 ── * `EquipmentInspection` 1 ── * `EquipmentInspectionItem`
+12. `CapaDocument` 1 ── * `CapaItem` 1 ── 0..1 `MeetingTask` (`sourceType: "CAPA_INTERNAL"`); `CapaDocument` 0..1 ── 0..1 `CapaDocument` (rantai `REISSUED`)

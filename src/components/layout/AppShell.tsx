@@ -34,6 +34,8 @@ export interface NavItem {
     icon: LucideIcon;
     label: string;
     badge?: number;
+    alsoMatchPaths?: string[];
+    excludeMatchPaths?: string[];
     subItems?: NavSubItem[];
 }
 
@@ -137,7 +139,10 @@ export default function AppShell({
      *   pada path yang sama, wajib query URL kosong agar tidak bentrok.
      * - Href dengan query params → cocok jika path sama DAN semua query params-nya ada di URL.
      */
-    const matchesHref = useCallback((href: string, alsoMatchPaths?: string[]): boolean => {
+    const matchesHref = useCallback((href: string, alsoMatchPaths?: string[], excludeMatchPaths?: string[]): boolean => {
+        if (excludeMatchPaths?.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
+            return false;
+        }
         const [hrefPath, hrefQuery] = href.split("?");
         if (alsoMatchPaths?.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
             return true;
@@ -332,7 +337,7 @@ export default function AppShell({
                         const hasSubItems = item.subItems && item.subItems.length > 0;
                         const isMenuOpen = openMenus.includes(item.label);
                         const isActive = item.href
-                            ? matchesHref(item.href)
+                            ? matchesHref(item.href, item.alsoMatchPaths, item.excludeMatchPaths)
                             : item.subItems?.some((s) => matchesHref(s.href, s.alsoMatchPaths));
 
                         return (

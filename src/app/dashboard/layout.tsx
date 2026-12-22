@@ -19,6 +19,7 @@ import {
     CalendarCheck,
     HeartPulse,
     MessageSquareText,
+    ShieldCheck,
 } from "lucide-react";
 import NotificationCenter from "@/components/NotificationCenter";
 import PushNotificationManager from "@/components/PushNotificationManager";
@@ -27,6 +28,7 @@ import AppShell, { AppShellLoading, AppShellUser, NavItem } from "@/components/l
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
+import { CAPA_COMING_SOON_SHORT_BADGE, CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
 import { notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
@@ -184,6 +186,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 { href: "/dashboard/greeting-settings", label: "Aturan Sapaan" },
                 { href: "/dashboard/greeting-settings?tab=quotes", label: "Quotes Karyawan" },
             ],
+        }] : []),
+        ...((user.username === "WIG001" || user.permissions?.includes("user.manage")) ? [{
+            href: "/dashboard/capa-settings",
+            icon: ShieldCheck,
+            label: CAPA_INTERNAL_ENABLED ? "Peran CAPA" : `Peran CAPA (${CAPA_COMING_SOON_SHORT_BADGE})`,
         }] : []),
     ];
 

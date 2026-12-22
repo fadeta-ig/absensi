@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, FileText, ListChecks, UploadCloud } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileText, ListChecks, ShieldCheck, UploadCloud } from "lucide-react";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import EmptyState from "@/components/ui/EmptyState";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
@@ -19,6 +19,7 @@ import { meetingTaskStatusLabel } from "@/components/appointments/AppointmentBad
 import { useEmployeeDraft } from "@/hooks/useEmployeeDraft";
 import { useEmployeeDraftOwner } from "@/components/employee/EmployeeDraftContext";
 import { deepEqual, formatReattachHint, isPlainObject, removeEmployeeDraft } from "@/lib/formPersistence";
+import { CAPA_CATEGORY_LABELS, type WorkTaskCapaContext } from "@/lib/services/capa/types";
 
 interface Assignee {
     employeeId: string;
@@ -60,6 +61,7 @@ interface WorkTask {
         asset: { id: string; assetCode: string; name: string; serialNumber: string | null; kondisi: string; status: string; categoryName: string } | null;
         simCard: { id: string; phoneNumber: string; provider: string; expiredDate: string | null } | null;
     } | null;
+    capaContext?: WorkTaskCapaContext | null;
     activeDeadline: { date: string; deadlineAt: string; sequence: number } | null;
     extensionsCount: number;
     assignees: Assignee[];
@@ -150,9 +152,10 @@ export default function MyTaskDetailPage() {
 
     const mine = task && myEmployeeId ? task.assignees.find((a) => a.employeeId === myEmployeeId) ?? null : null;
     const isAssetTicket = task?.sourceType === "ASSET_TICKET";
+    const isCapaInternal = task?.sourceType === "CAPA_INTERNAL";
     const iAmAssigner = Boolean(task && myEmployeeId && task.assigner.employeeId && task.assigner.employeeId === myEmployeeId);
     // Kelola task: pemberi ATAU salah satu dari tiga peran meeting (penyelenggara/pimpinan/PIC).
-    // Tugas Tiket Aset GA dikelola oleh Admin GA melalui /ga/tickets.
+    // Tugas Tiket Aset GA dikelola oleh Admin GA melalui /ga/tickets; tugas CAPA dikelola lewat halaman Dokumen CAPA.
     const isMeetingManager = Boolean(myEmployeeId && meetingManagerIds.includes(myEmployeeId));
     const isOperational = task?.sourceType === "OPERASIONAL";
     // Tugas terkunci permanen bila seluruh penerima sudah final
@@ -160,10 +163,10 @@ export default function MyTaskDetailPage() {
     const isFullyFinal = task
         ? task.allDone || (task.assignees.length > 0 && task.assignees.every((a) => a.status === "SELESAI" || a.status === "DIBATALKAN" || a.status === "DITOLAK"))
         : false;
-    const meetingFinished = task ? isOperational || isAssetTicket || !task.appointment || task.appointment.status === "COMPLETED" || new Date(task.appointment.endAt).getTime() <= Date.now() : false;
+    const meetingFinished = task ? isOperational || isAssetTicket || isCapaInternal || !task.appointment || task.appointment.status === "COMPLETED" || new Date(task.appointment.endAt).getTime() <= Date.now() : false;
     const canSubmit = Boolean(task && !task.isCancelled && meetingFinished && mine && (mine.status === "OPEN" || mine.status === "BELUM_DIKERJAKAN"));
     const canRespond = Boolean(task && !task.isCancelled && mine?.status === "MENUNGGU_PERSETUJUAN");
-    const canManageTask = Boolean(task && !isAssetTicket && (iAmAssigner || isMeetingManager) && !task.isCancelled && !isFullyFinal);
+    const canManageTask = Boolean(task && !isAssetTicket && !isCapaInternal && (iAmAssigner || isMeetingManager) && !task.isCancelled && !isFullyFinal);
     const pendingSubmissionIds = useMemo(
         () => (task ? task.submissions.filter((s) => s.verdict === "PENDING").map((s) => s.id) : []),
         [task]
@@ -399,6 +402,18 @@ export default function MyTaskDetailPage() {
             });
             return;
         }
+        if (isCapaInternal) {
+            if (note.trim().length < 5) {
+                setError("Catatan hasil perbaikan CAPA wajib diisi minimal 5 karakter.");
+                return;
+            }
+            if (files.length > 5) {
+                setError("Lampiran maksimal 5 file (JPG, PNG, WEBP, atau PDF).");
+                return;
+            }
+            await executeSubmit();
+            return;
+        }
         if (files.length < 1 || files.length > 5) { setError("Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF)."); return; }
         await executeSubmit();
     }
@@ -513,7 +528,9 @@ export default function MyTaskDetailPage() {
                             ? "Sumber: Operasional · Tugas di luar meeting"
                             : isAssetTicket
                               ? `Sumber: Tiket Aset GA${task.assetTicket ? ` · ${task.assetTicket.ticketCode}` : ""}`
-                              : `Sumber: E-Meeting · ${task.appointment?.title ?? ""}`
+                              : isCapaInternal
+                                ? `Sumber: CAPA Internal${task.capaContext?.capaCode ? ` · ${task.capaContext.capaCode}` : ""}`
+                                : `Sumber: E-Meeting · ${task.appointment?.title ?? ""}`
                     }
                     icon={ListChecks}
                 />
@@ -542,6 +559,23 @@ export default function MyTaskDetailPage() {
                                 >
                                     {task.assetTicket ? `(${task.assetTicket.ticketCode} — Lihat di Penanganan Aset)` : "(Lihat di Penanganan Aset)"}
                                 </Link>
+                            </dd>
+                        </div>
+                    ) : isCapaInternal ? (
+                        <div className="flex gap-2">
+                            <dt className="text-[var(--text-muted)] w-24 shrink-0">Sumber</dt>
+                            <dd className="text-[var(--text-secondary)]">
+                                <span className="inline-flex items-center gap-1 font-semibold text-[var(--primary)]">
+                                    <ShieldCheck className="w-3.5 h-3.5" /> CAPA Internal
+                                </span>{" "}
+                                {task.capaContext && (
+                                    <Link
+                                        className="text-[var(--primary)] font-semibold hover:underline"
+                                        href={`/employee/capa/${task.capaContext.capaId}`}
+                                    >
+                                        ({task.capaContext.capaCode ?? "Dokumen CAPA"} — Lihat Dokumen CAPA)
+                                    </Link>
+                                )}
                             </dd>
                         </div>
                     ) : task.appointment && task.appointmentId ? (
@@ -579,7 +613,21 @@ export default function MyTaskDetailPage() {
                     <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Deadline</dt><dd className={`font-semibold ${mine?.isOverdue ? "text-[var(--destructive-text)]" : "text-[var(--text-secondary)]"}`}>{task.activeDeadline ? formatWIBDateTime(new Date(task.activeDeadline.deadlineAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-"}{task.extensionsCount > 0 ? ` (diperpanjang ${task.extensionsCount}x)` : ""}</dd></div>
                     {mine && <div className="flex gap-2"><dt className="text-[var(--text-muted)] w-24 shrink-0">Status Anda</dt><dd className="text-[var(--text-secondary)]">{meetingTaskStatusLabel(mine.status)}{mine.stickyOverdue && mine.status === "SELESAI" ? " · Overdue (Done)" : ""}</dd></div>}
                 </dl>
-                {task.detail && <p className="text-[13px] text-[var(--text-secondary)] whitespace-pre-wrap border-t border-[var(--border)] pt-2">{task.detail}</p>}
+                {isCapaInternal && task.capaContext && (
+                    <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--primary)_5%,transparent)] p-3 space-y-1.5 text-xs border-t">
+                        <p className="font-bold text-[var(--primary)]">
+                            Rincian CAPA · Temuan {task.capaContext.itemNo} ({CAPA_CATEGORY_LABELS[task.capaContext.category]})
+                        </p>
+                        <p className="text-[var(--text-secondary)]"><strong>Persyaratan:</strong> {task.capaContext.requirement}</p>
+                        <p className="text-[var(--text-secondary)]"><strong>Temuan:</strong> {task.capaContext.finding}</p>
+                        {task.capaContext.rootCauseAnalysis && <p className="text-[var(--text-secondary)]"><strong>Akar Penyebab:</strong> {task.capaContext.rootCauseAnalysis}</p>}
+                        {task.capaContext.correctiveAction && <p className="text-[var(--text-secondary)]"><strong>Tindakan Perbaikan:</strong> {task.capaContext.correctiveAction}</p>}
+                        {task.capaContext.preventiveAction && <p className="text-[var(--text-secondary)]"><strong>Tindakan Pencegahan:</strong> {task.capaContext.preventiveAction}</p>}
+                    </div>
+                )}
+                {task.detail && !(isCapaInternal && task.capaContext) && (
+                    <p className="text-[13px] text-[var(--text-secondary)] whitespace-pre-wrap border-t border-[var(--border)] pt-2">{task.detail}</p>
+                )}
                 <div className="border-t border-[var(--border)] pt-2">
                     <p className="emp-eyebrow mb-1.5">Penerima tugas</p>
                     <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
@@ -623,9 +671,11 @@ export default function MyTaskDetailPage() {
                             <p className="text-xs text-[var(--text-muted)]">
                                 {isAssetTicket
                                     ? "Tuliskan catatan hasil penanganan (wajib, min. 5 karakter) dan lampirkan bukti foto atau PDF bila ada (opsional, maks. 5 file). Mengirim laporan akan langsung menyelesaikan tugas dan tiket aset."
-                                    : "Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF), lalu kumpulkan untuk diverifikasi pemberi tugas."}
+                                    : isCapaInternal
+                                      ? "Tuliskan catatan hasil perbaikan CAPA (wajib, min. 5 karakter) dan lampirkan bukti pendukung bila perlu (opsional, maks. 5 file JPG/PNG/WEBP/PDF) untuk diverifikasi Auditor."
+                                      : "Lampirkan 1–5 file hasil pekerjaan (JPG, PNG, WEBP, atau PDF), lalu kumpulkan untuk diverifikasi pemberi tugas."}
                             </p>
-                            <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} placeholder={isAssetTicket ? "Catatan hasil penanganan (wajib, min. 5 karakter)" : "Catatan hasil pekerjaan (opsional)"} className="form-textarea" aria-label="Catatan hasil pekerjaan" />
+                            <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} placeholder={isAssetTicket ? "Catatan hasil penanganan (wajib, min. 5 karakter)" : isCapaInternal ? "Catatan hasil perbaikan CAPA (wajib, min. 5 karakter)" : "Catatan hasil pekerjaan (opsional)"} className="form-textarea" aria-label="Catatan hasil pekerjaan" />
                             <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(e) => { setPendingFileNames([]); setFiles(Array.from(e.target.files ?? []).slice(0, 5)); }} className="form-input" aria-label="Pilih lampiran hasil pekerjaan" />
                             {files.length > 0 && <p className="text-xs text-[var(--text-muted)]">{files.length} file dipilih: {files.map((f) => f.name).join(", ")}</p>}
                             <button type="button" disabled={busy} onClick={() => void handleSubmit()} className="btn btn-primary w-full min-h-11 text-sm">{busy ? "Mengirim…" : isAssetTicket ? "Selesaikan Tugas" : "Kumpulkan Hasil"}</button>

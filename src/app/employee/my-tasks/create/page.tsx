@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Briefcase, Loader2, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Briefcase, Loader2, Lock, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
 import PageHeader from "@/components/ui/PageHeader";
 import DraftNotice from "@/components/ui/DraftNotice";
+import CapaRequestForm from "@/features/employee/components/capa/CapaRequestForm";
+import { CAPA_COMING_SOON_BADGE, CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
 import { useEmployeeDraft } from "@/hooks/useEmployeeDraft";
 import { isPlainObject } from "@/lib/formPersistence";
 import { stripGelar } from "@/lib/utils/formatters";
@@ -23,6 +25,8 @@ const RECIPIENT_RENDER_LIMIT = 50;
 
 export default function CreateMyTaskPage() {
     const router = useRouter();
+    const [category, setCategory] = useState<"operational" | "capa-internal">("operational");
+    const [canQuickReleaseCapa, setCanQuickReleaseCapa] = useState(false);
     const [myEmployeeId, setMyEmployeeId] = useState<string | null>(null);
     const [myName, setMyName] = useState("");
     const [recipients, setRecipients] = useState<Recipient[]>([]);
@@ -80,17 +84,28 @@ export default function CreateMyTaskPage() {
     });
 
     useEffect(() => {
+        if (CAPA_INTERNAL_ENABLED && typeof window !== "undefined") {
+            const cat = new URLSearchParams(window.location.search).get("category");
+            if (cat === "capa-internal") setCategory("capa-internal");
+        }
         const controller = new AbortController();
         void (async () => {
             try {
-                const [meRes, recRes] = await Promise.all([
+                const [meRes, recRes, capRes] = await Promise.all([
                     fetch("/api/auth/me", { credentials: "same-origin", signal: controller.signal }),
                     fetch("/api/my-tasks/recipients", { credentials: "same-origin", signal: controller.signal }),
+                    CAPA_INTERNAL_ENABLED
+                        ? fetch("/api/capa/capabilities", { credentials: "same-origin", signal: controller.signal })
+                        : Promise.resolve(null),
                 ]);
                 if (meRes.ok) {
                     const me = await meRes.json();
                     setMyEmployeeId(me.employeeId ?? null);
                     setMyName(me.name ?? "");
+                }
+                if (capRes?.ok) {
+                    const capJson = await capRes.json();
+                    setCanQuickReleaseCapa(Boolean(capJson.data?.isQaOfficer));
                 }
                 if (!recRes.ok) throw new Error(await getResponseErrorMessage(recRes, "Gagal memuat daftar karyawan. Periksa koneksi Anda, lalu coba lagi."));
                 const json = await recRes.json();
@@ -178,12 +193,17 @@ export default function CreateMyTaskPage() {
     return (
         <div className="space-y-5">
             <div className="flex items-start gap-2">
-                <button type="button" onClick={() => router.push("/employee/my-tasks")} className="btn btn-secondary btn-sm" aria-label="Kembali ke Tugas Saya">
+                <button
+                    type="button"
+                    onClick={() => router.push(category === "capa-internal" ? "/employee/my-tasks?view=capa" : "/employee/my-tasks")}
+                    className="btn btn-secondary btn-sm"
+                    aria-label="Kembali ke Tugas Saya"
+                >
                     <ArrowLeft className="w-4 h-4" />
                 </button>
                 <PageHeader
                     title="Tambah Tugas"
-                    subtitle="Beri tugas di luar meeting ke karyawan lain"
+                    subtitle={CAPA_INTERNAL_ENABLED ? "Buat tugas operasional atau pengajuan CAPA" : "Buat tugas operasional untuk rekan tim"}
                     className="flex-1"
                 />
             </div>
@@ -193,31 +213,83 @@ export default function CreateMyTaskPage() {
 
             <section className="emp-surface p-4 space-y-2" aria-label="Pilih kategori tugas">
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">Pilih kategori</h2>
-                <div className="grid grid-cols-1 gap-2">
-                    <div className="rounded-xl border-2 border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] p-3 flex items-start gap-2" aria-current="true">
-                        <Briefcase className="w-4 h-4 text-[var(--primary)] shrink-0 mt-0.5" />
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <button
+                        type="button"
+                        onClick={() => setCategory("operational")}
+                        aria-pressed={category === "operational"}
+                        className={`w-full text-left rounded-xl p-3 flex items-start gap-2 transition-colors ${
+                            category === "operational"
+                                ? "border-2 border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)]"
+                                : "border border-[var(--border)] hover:bg-[var(--secondary)]"
+                        }`}
+                    >
+                        <Briefcase className={`w-4 h-4 shrink-0 mt-0.5 ${category === "operational" ? "text-[var(--primary)]" : "text-[var(--text-muted)]"}`} />
                         <span>
                             <span className="block text-sm font-bold text-[var(--text-primary)]">Operasional</span>
                             <span className="block text-xs text-[var(--text-muted)]">Untuk tugas di luar meeting. Penerima menyetujui dulu sebelum mengerjakan.</span>
                         </span>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border)] p-3 flex items-start gap-2 opacity-60" aria-disabled="true">
-                        <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-0.5" />
+                    </button>
+                    <button
+                        type="button"
+                        disabled={!CAPA_INTERNAL_ENABLED}
+                        aria-disabled={!CAPA_INTERNAL_ENABLED}
+                        title={CAPA_INTERNAL_ENABLED ? undefined : "CAPA Internal segera hadir dan masih dikunci sementara"}
+                        onClick={() => {
+                            if (CAPA_INTERNAL_ENABLED) setCategory("capa-internal");
+                        }}
+                        aria-pressed={CAPA_INTERNAL_ENABLED && category === "capa-internal"}
+                        className={`w-full text-left rounded-xl p-3 flex items-start gap-2 transition-colors ${
+                            !CAPA_INTERNAL_ENABLED
+                                ? "border border-[var(--border)] opacity-60 cursor-not-allowed"
+                                : category === "capa-internal"
+                                  ? "border-2 border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)]"
+                                  : "border border-[var(--border)] hover:bg-[var(--secondary)]"
+                        }`}
+                    >
+                        {CAPA_INTERNAL_ENABLED ? (
+                            <ShieldCheck className={`w-4 h-4 shrink-0 mt-0.5 ${category === "capa-internal" ? "text-[var(--primary)]" : "text-[var(--text-muted)]"}`} />
+                        ) : (
+                            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[var(--text-muted)]" />
+                        )}
                         <span>
-                            <span className="block text-sm font-bold text-[var(--text-primary)]">CAPA Internal <span className="text-[10px] font-semibold text-[var(--text-muted)]">(Menyusul)</span></span>
-                            <span className="block text-xs text-[var(--text-muted)]">Corrective Action and Preventive Action internal. Belum bisa dipilih — formatnya menyusul.</span>
+                            <span className="block text-sm font-bold text-[var(--text-primary)]">
+                                CAPA Internal
+                                {!CAPA_INTERNAL_ENABLED && (
+                                    <span className="ml-1 text-[10px] font-semibold text-[var(--text-muted)]">
+                                        ({CAPA_COMING_SOON_BADGE})
+                                    </span>
+                                )}
+                            </span>
+                            <span className="block text-xs text-[var(--text-muted)]">
+                                {CAPA_INTERNAL_ENABLED
+                                    ? "Ajukan temuan audit internal untuk MKI atau WIG, lalu pantau perbaikan hingga selesai."
+                                    : "Pengajuan temuan audit internal untuk MKI atau WIG. Sedang disiapkan dan belum dapat dipilih saat ini."}
+                            </span>
                         </span>
-                    </div>
+                    </button>
                     <div className="rounded-xl border border-[var(--border)] p-3 flex items-start gap-2 opacity-60" aria-disabled="true">
                         <ShieldAlert className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-0.5" />
                         <span>
                             <span className="block text-sm font-bold text-[var(--text-primary)]">CAPA Eksternal <span className="text-[10px] font-semibold text-[var(--text-muted)]">(Menyusul)</span></span>
-                            <span className="block text-xs text-[var(--text-muted)]">Corrective Action and Preventive Action eksternal. Belum bisa dipilih — formatnya menyusul.</span>
+                            <span className="block text-xs text-[var(--text-muted)]">Tindakan perbaikan untuk audit atau keluhan eksternal. Belum tersedia saat ini.</span>
                         </span>
                     </div>
                 </div>
             </section>
 
+            {CAPA_INTERNAL_ENABLED && category === "capa-internal" ? (
+                <section className="emp-surface p-4 space-y-3" aria-label="Form CAPA Internal">
+                    <CapaRequestForm
+                        myEmployeeId={myEmployeeId}
+                        recipients={recipients}
+                        canQuickRelease={canQuickReleaseCapa}
+                        onSuccess={(capaId) => {
+                            router.push(`/employee/capa/${capaId}`);
+                        }}
+                    />
+                </section>
+            ) : (
             <section className="emp-surface p-4 space-y-3" aria-label="Form tugas operasional">
                 <DraftNotice
                     compact
@@ -304,6 +376,7 @@ export default function CreateMyTaskPage() {
                     {busy ? "Mengirim…" : "Kirim Tugas ke Penerima"}
                 </button>
             </section>
+            )}
         </div>
     );
 }

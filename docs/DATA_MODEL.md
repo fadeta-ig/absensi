@@ -2,9 +2,9 @@
 
 > **Purpose**: Persistent data and schema knowledge.  
 > **Source of Truth**: `prisma/schema.prisma` and live database tables.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-22
 
-Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **105 model Prisma** dan **33 enum**; setiap model dipetakan ke tabel fisik.
+Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **110 model Prisma** dan **37 enum**; setiap model dipetakan ke tabel fisik.
 
 
 ---
@@ -15,13 +15,13 @@ Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Pr
 - **ORM / Schema Tool**: Prisma ORM 6.19.2 (`provider = "mysql"`)
 - **Connection URI**: Dikonfigurasi via environment variable `DATABASE_URL` (`mysql://USER:PASSWORD@HOST:3306/DATABASE`).
 - **Penyimpanan Berkas BAST (Disk + Fallback MediumBlob)**: Upload BAST baru disimpan ke disk lokal `/storage/bast-documents/` melalui kolom `file_path` (batas default 5MB via `AppSetting` `upload.bast.maxMb`), sementara data historis pada kolom `file_data` (`MediumBlob`, maksimal 16MB) di tabel `asset_bast_documents` tetap didukung sebagai fallback baca.
-- **Penyimpanan Berkas Disk Fisik**: Seluruh unggahan file modern disimpan di direktori filesystem lokal `/storage/` (`visit-photos/`, `bast-documents/`, `cleaning-evidence/`, `equipment-evidence/`, `equipment-qc-evidence/`, `task-submissions/`, `attendance-photos/`, `avatars/`, `leave-attachments/`, `signatures/`) dan berkas unggahan umum di `/public/uploads/`.
+- **Penyimpanan Berkas Disk Fisik**: Seluruh unggahan file modern disimpan di direktori filesystem lokal `/storage/` (`visit-photos/`, `bast-documents/`, `cleaning-evidence/`, `equipment-evidence/`, `equipment-qc-evidence/`, `task-submissions/`, `attendance-photos/`, `avatars/`, `leave-attachments/`, `signatures/`, `capa-signatures/`) dan berkas unggahan umum di `/public/uploads/`.
 
 ---
 
 ## 2. Comprehensive Model & Table Catalog
 
-Basis data terdiri dari **105 model Prisma** yang dipetakan ke tabel fisik melalui deklarasi `@@map` pada schema Prisma:
+Basis data terdiri dari **110 model Prisma** yang dipetakan ke tabel fisik melalui deklarasi `@@map` pada schema Prisma:
 
 ### A. Autentikasi & RBAC (7 Model)
 1. `UserAccount` (`user_accounts`): Akun pengguna aplikasi. Kolom penting: `id`, `username`, `email`, `password_hash`, `session_version`, `is_active`, `employee_id`, `home_quick_actions` (JSON array ID modul kustom 1–7 item untuk Menu Cepat `/employee`; `NULL` = bawaan sistem).
@@ -164,7 +164,7 @@ RBAC: tanpa permission baru. Master memakai `ga.manage` + `username WIG002`; emp
 
 ## 5. Task Hasil Meeting + Notulensi + Verifikasi (2026-10-08; verifikasi 2026-10-26)
 
-1. `MeetingAppointment` 1 ── * `MeetingTask` (`appointmentId` **nullable**, Cascade bila terisi; task Operasional dan Tiket Aset GA lahir di luar meeting sehingga `appointmentId` NULL; `assignerEmployeeId` **nullable** agar akun admin tanpa relasi employee seperti `WIG002` dapat menjadi pemberi tugas via `createdByUserId`; notulensi via kolom `notulisEmployeeId/minutes/minutesUpdatedBy/minutesUpdatedAt` + `MeetingAppointmentRevision`). `MeetingAppointment.leaderEmployeeId` (FK Employee `SetNull`, terindeks) adalah pimpinan rapat — peserta internal atau penyelenggara/pembuat meeting itu sendiri (boleh merangkap, penyelenggara tidak masuk tabel peserta); wajib diisi untuk meeting baru bersama `notulisEmployeeId` (PIC, aturan sama), keduanya nullable di skema demi baris historis. Untuk modul Tugas Saya, `MeetingTask` juga memiliki penanda sumber `sourceType` (default `APPOINTMENTS`, ditambah `OPERASIONAL` dan `ASSET_TICKET`) + `sourceId` (= `appointmentId` untuk sumber E-Meeting, = id task untuk `OPERASIONAL`, = `assetTicket.id` untuk `ASSET_TICKET`, terindeks `[sourceType, sourceId]`); tabel fisik task tidak dipindah/diubah namanya agar data historis, reminder log, dan riwayat tetap utuh — sumber lain di masa depan masuk lewat penanda ini tanpa menyalin data lama.
+1. `MeetingAppointment` 1 ── * `MeetingTask` (`appointmentId` **nullable**, Cascade bila terisi; task Operasional dan Tiket Aset GA lahir di luar meeting sehingga `appointmentId` NULL; `assignerEmployeeId` **nullable** agar akun admin tanpa relasi employee seperti `WIG002` dapat menjadi pemberi tugas via `createdByUserId`; notulensi via kolom `notulisEmployeeId/minutes/minutesUpdatedBy/minutesUpdatedAt` + `MeetingAppointmentRevision`). `MeetingAppointment.leaderEmployeeId` (FK Employee `SetNull`, terindeks) adalah pimpinan rapat — peserta internal atau penyelenggara/pembuat meeting itu sendiri (boleh merangkap, penyelenggara tidak masuk tabel peserta); wajib diisi untuk meeting baru bersama `notulisEmployeeId` (PIC, aturan sama), keduanya nullable di skema demi baris historis. Untuk modul Tugas Saya, `MeetingTask` juga memiliki penanda sumber `sourceType` (default `APPOINTMENTS`, ditambah `OPERASIONAL`, `ASSET_TICKET`, dan `CAPA_INTERNAL`) + `sourceId` (= `appointmentId` untuk sumber E-Meeting, = id task untuk `OPERASIONAL`, = `assetTicket.id` untuk `ASSET_TICKET`, = `capaDocument.id` untuk `CAPA_INTERNAL`, terindeks `[sourceType, sourceId]`); tabel fisik task tidak dipindah/diubah namanya agar data historis, reminder log, dan riwayat tetap utuh — sumber lain di masa depan masuk lewat penanda ini tanpa menyalin data lama.
 2. `MeetingTask` 1 ── * `MeetingTaskAssignee` (unik `[taskId, employeeId]`; status per-orang `OPEN/BELUM_DIKERJAKAN(legacy)/ON_PROGRESS(menunggu verifikasi)/SELESAI/DIBATALKAN` + khusus Operasional `MENUNGGU_PERSETUJUAN/DITOLAK` dengan `acceptanceRespondedAt` + `rejectionReason`; kolom `deadlineTicketsUsed` default 0 maks 2 per penerima; overdue = derived `now > dueAt` ATAU sticky-overdue, bukan kolom).
 3. `MeetingTask` 1 ── * `MeetingTaskDeadlineHistory` (unik `[taskId, sequence]`; deadline aktif = sequence max; maks 2 sekuens: awal + 1 perpanjangan; tiket terkonsumsi penerima idle saat deadline baru ditambah).
 4. `MeetingTask` 1 ── * `MeetingTaskRevision` (unik `[taskId, revisionNumber]`, snapshot `previousData` + `changeReason` wajib).
@@ -201,6 +201,18 @@ RBAC (lihat ADR-023): Master = WIG002 (`ga.manage`); karyawan internal mengakses
 3. Config: `AppSetting` key `stressmeter.enabled` (`"true"` / `"false"`, default aktif bila belum ada) untuk menjeda/mengaktifkan pop-up pasca Clock In oleh HR (`hr.manage`).
 
 RBAC: tanpa permission baru. Karyawan internal memakai `employee.self` + `employeeId`; dashboard & pengaturan HR memakai `hr.manage`.
+
+## 8. CAPA Internal (5 Model + 4 Enum, 2026-12-15; Status Runtime: DIKUNCI SEMENTARA `CAPA_INTERNAL_ENABLED = false`)
+
+> **Catatan Deployment Aman (`2026-12-22`)**: Ke-5 tabel CAPA di bawah ini bersifat **100% aditif** (tidak menambah kolom fisik baru ke tabel `employees` maupun `meeting_tasks`). Selama `CAPA_INTERNAL_ENABLED === false` (`src/lib/constants/capaFeature.ts`), tidak ada jalur runtime (API, UI, notifikasi, cron) yang melakukan query ke tabel `capa_*`, sehingga branch `master` tetap aman di-deploy ke produksi sebelum `db:push` CAPA dijalankan. Sebelum mengubah flag menjadi `true`, wajib menjalankan `prisma migrate diff` + `npm run db:push` (lihat [specs/CAPA_INTERNAL_STATUS.md](./specs/CAPA_INTERNAL_STATUS.md)).
+
+1. `CapaSequence` (`capa_sequences`): Counter tunggal global berbasis **`BIGINT`** (`scope` PK `CAPA_GLOBAL`, `lastValue BigInt`) tanpa reset tanggal/tahun, dikunci transaksional via `SELECT ... FOR UPDATE` + atomic `increment: 1`.
+2. `CapaDocument` (`capa_documents`): Dokumen induk CAPA (`kind: CapaKind`, `companyCode`, `docDepartmentCode`, `docCategoryCode`, `sequenceNumber BigInt? @unique`, `capaCode? @unique` format `<COMPANY>/<DEPT>/<CAT>/<YYYYMMDD>/<SEQ5+>`, metadata form `formDocNumber`/`formRevision`/`formEffectiveDate`, `purpose`, `auditDate`/`auditDateWib`, `status: CapaDocumentStatus`, aktor `makerEmployeeId`/`auditorEmployeeId`/`auditeeEmployeeId`/`knownByEmployeeId?` ke `Employee.employeeId`, metadata rilis QA `releasedDateWib`/`dueDateWib`/`dueAt`, verifikasi akhir `finalVerifiedBy*`/`finalVerifiedAt`/`finalVerifyNote`/`finalSignaturePath`, rantai self-relation `CapaReissueChain` via `reissuedFromId? @unique` + `reissueCount`).
+3. `CapaItem` (`capa_items`): Baris temuan per dokumen CAPA (`[capaId, itemNo]` unik): `finding`, `category: CapaFindingCategory`, `requirement`, isian matriks Auditee (`rootCauseAnalysis`, `correctiveAction`, `preventiveAction`, `picEmployeeId`, `dueDateWib`, `dueAt`), `status: CapaItemStatus`, serta relasi 1:1 ke `MeetingTask` melalui `meetingTaskId? @unique` (`CapaItemActiveTask`, `onDelete: SetNull`).
+4. `CapaHistory` (`capa_histories`): Log audit alur CAPA per dokumen (`action`, `fromStatus`, `toStatus`, `actorEmployeeId`, `actorName`, `note`, `createdAt`).
+5. `CapaReminderLog` (`capa_reminder_logs`): Idempotensi reminder cron 30 HK per `(capaId, employeeId, milestone)` (`H-7`, `H-3`, `H-1`, `H-0`, `OVERDUE-YYYY-MM-DD`).
+6. Enum: `CapaKind` (`INTERNAL`, `EXTERNAL`), `CapaDocumentStatus` (`PENDING_QA_RELEASE`, `RETURNED_TO_MAKER`, `AWAITING_MATRIX`, `MATRIX_UNDER_REVIEW`, `MATRIX_REVISION`, `IN_PROGRESS`, `AWAITING_QA_FINAL`, `CLOSED`, `REISSUED`, `CANCELLED`), `CapaFindingCategory` (`OBSERVASI`, `MINOR`, `MAJOR`, `KRITIKAL`), `CapaItemStatus` (`PENDING_MATRIX`, `MATRIX_SUBMITTED`, `IN_PROGRESS`, `SUBMITTED`, `COMPLETED`, `CANCELLED`).
+7. Config & Storage: `AppSetting` `capa.qaOfficers` (JSON array maks 20 `employeeId`) dan `capa.qualityHeads` (JSON array maks 10 `employeeId`, cache 60 detik); tanda tangan pengesahan akhir disimpan sebagai berkas PNG tervalidasi magic-byte di `storage/capa-signatures/<capaId>/quality-head-<uuid>.png` (maks 512 KB).
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta rute API, struktur endpoint, dan kontrak payload HTTP.  
 > **Source of Truth**: Route Handlers di `src/app/api/**/route.ts` dan middleware `src/lib/middleware/apiGuard.ts`.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-22
 
 Dokumen ini mendokumentasikan konvensi antarmuka API RESTful, pola guard otorisasi, struktur envelope data, dan direktori endpoint backend platform **WITS (Wijaya Integrated Talent System)**.
 
@@ -333,7 +333,7 @@ Seluruh 7 endpoint cron hanya menerima header otorisasi rahasia: `Authorization:
 | `/api/cron/generate-payroll` | `GET` | Bulanan | Otomasi kalkulasi draf rekapitulasi penggajian bulanan periode berjalan. |
 | `/api/cron/reset-leave` | `GET` | Tahunan | Reset `usedLeave` karyawan aktif menjadi `0` secara transaksional disertai pencatatan entri `ANNUAL_RESET` pada `leave_balance_ledgers` untuk tiap karyawan yang memiliki pemakaian. |
 | `/api/cron/appointment-reminder` | `POST` | Tiap 15 menit | Pengingat appointment SCHEDULED per offset dinamis bawaan (diatur WIG002); exactly-once via `AppointmentReminderLog`. |
-| `/api/cron/meeting-task-reminder` | `POST` | Harian 07:00 WIB | Satu push per hari per penerima untuk task `OPEN` (termasuk overdue/sticky); `ON_PROGRESS` tidak diingatkan (menunggu verifikator); nudge `VERIFY-YYYY-MM-DD` ke pemberi bila submission `PENDING` >24 jam; task selesai/dibatalkan tidak dikirimi; exactly-once via `MeetingTaskReminderLog`. |
+| `/api/cron/meeting-task-reminder` | `POST` | Harian 07:00 WIB | Satu push per hari per penerima untuk task `OPEN` (`APPOINTMENTS`, `OPERASIONAL`, `CAPA_INTERNAL`; `ON_PROGRESS` tidak diingatkan); nudge `VERIFY-YYYY-MM-DD` ke pemberi bila submission `PENDING` >24 jam; sekaligus menjalankan `runCapaDeadlineReminders` untuk batas 30 HK CAPA Internal (`H-7`, `H-3`, `H-1`, `H-0`, `OVERDUE-YYYY-MM-DD`) via `CapaReminderLog`. |
 | `/api/cron/daily-recap` | `POST` | Harian 23:59 WIB | Rekap gabungan alat+kebersihan (tanpa foto) via email ke Top Reviewer SAJA; exactly-once via `daily_recap_email_logs`. |
 | `/api/ga/recap/test-email` | `POST` | Manual (WIG002) | Pratinjau rekap harian, SELALU ke email IT (`it.wijayainovasigemilang@gmail.com`), tidak pernah ke employee. |
 
@@ -362,19 +362,19 @@ Seluruh 7 endpoint cron hanya menerima header otorisasi rahasia: `Authorization:
 | `/api/appointments/[id]/leader` | `PATCH` | Penyelenggara/pimpinan rapat/WIG002 | Tetapkan/ganti pimpinan rapat (`leaderEmployeeId`, wajib peserta internal) setelah meeting terjadwal/berjalan, selama belum selesai; tercatat di audit `SET_MEETING_LEADER`. |
 
 ### M. Tugas Saya (`/api/my-tasks`)
-Endpoint kanonik pengelolaan task lintas sumber (`APPOINTMENTS` E-Meeting dan `OPERASIONAL` dari submodul Tambah Task). Endpoint task lama di bagian L tetap tersedia sebagai shim pada service yang sama selama masa transisi; route UI lama `/employee/appointments/tasks` dan `/employee/appointments/monitor` mengarah ke route baru.
+Endpoint kanonik pengelolaan task lintas sumber (`APPOINTMENTS` E-Meeting, `OPERASIONAL` dari submodul Tambah Task, `ASSET_TICKET` dari delegasi Tiket Aset GA, dan `CAPA_INTERNAL` dari temuan CAPA Internal). Endpoint task lama di bagian L tetap tersedia sebagai shim pada service yang sama selama masa transisi; route UI lama `/employee/appointments/tasks` dan `/employee/appointments/monitor` mengarah ke route baru.
 | Rute | Metode | Akses | Deskripsi |
 |---|---|---|---|
 | `/api/my-tasks` | `GET` | Karyawan | Daftar tugas saya (`status`/`overdue=1`/`source`); menyembunyikan task milik meeting CANCELLED. |
 | `/api/my-tasks` | `POST` | Karyawan | Buat task **Operasional** (pemberi otomatis dari sesi; penerima karyawan aktif 1–20, bukan diri sendiri; deadline tanggal+jam WIB) → penerima `MENUNGGU_PERSETUJUAN` + push persetujuan. |
-| `/api/my-tasks/recipients` | `GET` | Karyawan | Direktori penerima Operasional: seluruh karyawan AKTIF, field minimal (tanpa data HR sensitif). |
-| `/api/my-tasks/[id]` | `GET` | Pemberi/penerima/WIG002 | Detail ruang kerja tugas (konteks sumber, penerima, deadline, submission). |
-| `/api/my-tasks/[id]` | `PATCH` | Pemberi/GA/penerima | Aksi pemberi `extend`/`edit`/`cancel`; aksi penerima Operasional `accept`/`reject` (tolak wajib alasan ≥5) dengan push balasan ke pemberi. |
-| `/api/my-tasks/[id]/submissions` | `POST` | Penerima (multipart) | Kumpulkan hasil: `note?` + `files[1..5]` → `ON_PROGRESS` + push ke pemberi (tautan ke detail Tugas Saya). |
-| `/api/my-tasks/submissions/[submissionId]/verify` | `PATCH` | Pemberi/GA | `TERIMA`/`REVISI` sama seperti verifikasi task meeting. |
-| `/api/my-tasks/submissions/attachments/[attachmentId]` | `GET` | Pengumpul/pemberi/WIG002 | Unduh lampiran (monitor tidak termasuk). |
+| `/api/my-tasks/recipients` | `GET` | Karyawan | Direktori penerima Operasional & CAPA: seluruh karyawan AKTIF, field minimal (tanpa data HR sensitif). |
+| `/api/my-tasks/[id]` | `GET` | Pemberi/penerima/WIG002/pihak CAPA | Detail ruang kerja tugas (konteks sumber termasuk `capaContext` & `assetTicket`, penerima, deadline, submission). |
+| `/api/my-tasks/[id]` | `PATCH` | Pemberi/GA/penerima | Aksi pemberi `extend`/`edit`/`cancel` (ditolak `409` bila sumber `CAPA_INTERNAL`/`ASSET_TICKET` untuk perubahan struktur/batal); aksi penerima Operasional `accept`/`reject`. |
+| `/api/my-tasks/[id]/submissions` | `POST` | Penerima (multipart) | Kumpulkan hasil: sumber `APPOINTMENTS`/`OPERASIONAL` wajib `files[1..5]`; sumber `CAPA_INTERNAL` wajib `note` ≥5 karakter + `files[0..5]` opsional (*"Lampiran (bila perlu)"*) → `ON_PROGRESS` + push ke pemberi. |
+| `/api/my-tasks/submissions/[submissionId]/verify` | `PATCH` | Pemberi/GA | `TERIMA`/`REVISI`; bila `CAPA_INTERNAL` `TERIMA` dan seluruh item CAPA dokumen tersebut selesai, memajukan status dokumen ke `AWAITING_QA_FINAL` + push ke `capa.qualityHeads`. |
+| `/api/my-tasks/submissions/attachments/[attachmentId]` | `GET` | Pengumpul/pemberi/WIG002/pihak CAPA | Unduh lampiran (monitor `Pantau Tugas` tidak termasuk). |
 | `/api/my-tasks/verifications` | `GET` | Pemberi | Antrean tugas menunggu verifikasi saya. |
-| `/api/my-tasks/monitoring` | `GET` | Pemantau/WIG002 | Pantau Tugas: ketepatan & timeline baca-saja per karyawan ter-pagination (`from/to`, `source`, filter server `q`/`division`/`focus=ATTENTION\|ON_PROGRESS\|ON_TIME`, `page`/`limit` maks 50 bawaan 10; respons `total/page/limit/totalPages/divisions/summary/focusCounts` + tiap task membawa `workflowStage`, `progressSteps`, `currentProgressHeadline`, `timeline` kronologis dengan jumlah lampiran saja tanpa path/ID berkas). |
+| `/api/my-tasks/monitoring` | `GET` | Pemantau/WIG002 | Pantau Tugas: ketepatan & timeline baca-saja per karyawan ter-pagination (`from/to`, `source=APPOINTMENTS\|OPERASIONAL\|CAPA_INTERNAL`, filter server `q`/`division`/`focus=ATTENTION\|ON_PROGRESS\|ON_TIME`, `page`/`limit` maks 50 bawaan 10). |
 | `/api/my-tasks/capabilities` | `GET` | Karyawan | `{ canMonitor }` untuk gating menu Pantau Tugas. |
 
 ### N. Stressmeter & Ruang Sharing Anonim (`/api/employee/stressmeter/*`, `/api/stressmeter/*`)
@@ -387,3 +387,23 @@ Endpoint kanonik pengelolaan task lintas sumber (`APPOINTMENTS` E-Meeting dan `O
 | `/api/stressmeter/shares` | `GET` | `hr.manage` | Daftar curhat (`status`, `topic`, `identity=ALL\|ANONYMOUS\|NAMED`, `from`, `to`, `page`, `limit`) menampilkan `senderName` (atau `null` bila anonim) tanpa jam kirim presisi. |
 | `/api/stressmeter/shares/[id]` | `PATCH` | `hr.manage` | Perbarui status tindak lanjut curhat anonim (`NEW\|READ\|FOLLOWED_UP`) dan catatan internal HR (`hrNote`). |
 | `/api/stressmeter/settings` | `GET`, `PUT` | `hr.manage` | Baca/ubah switch aktif/jeda pop-up Stressmeter pasca Clock In (`AppSetting` `stressmeter.enabled`). |
+
+### O. CAPA Internal (`/api/capa`) — ⚠️ DIKUNCI SEMENTARA (`CAPA_INTERNAL_ENABLED = false`)
+> [!IMPORTANT]
+> Seluruh endpoint CAPA Internal di bawah ini **sengaja dikunci sementara** oleh `CAPA_INTERNAL_ENABLED = false` (`src/lib/constants/capaFeature.ts` + `src/lib/services/capa/featureGuard.ts`) agar kode bisa di-merge ke `master` tanpa dapat dipakai pengguna dulu maupun mengeksekusi query ke tabel `capa_*`. Selama terkunci: `GET /api/capa/capabilities` mengembalikan `200` `{ success: true, data: { enabled: false, ..., counts: 0 } }` tanpa menyentuh DB, sedangkan 10 endpoint lainnya mengembalikan **`503 Service Unavailable`** (`{ error, code: "CAPA_COMING_SOON", comingSoon: true }`). Demikian pula blok CAPA pada `/api/notifications/employee`, `/api/cron/meeting-task-reminder`, dan push `AWAITING_QA_FINAL` di `/api/my-tasks/submissions/[submissionId]/verify` dilewati saat flag `false`. Baca panduan lengkap di [specs/CAPA_INTERNAL_STATUS.md](./specs/CAPA_INTERNAL_STATUS.md).
+
+Semua endpoint CAPA mengonversi `sequenceNumber` (`BIGINT`) menjadi `string | null` agar aman terhadap serialisasi JSON.
+| Rute | Metode | Akses | Deskripsi |
+|---|---|---|---|
+| `/api/capa` | `GET` | Karyawan / Admin CAPA | Daftar dokumen CAPA ter-pagination (`tab=ALL\|MINE\|ACTIVE\|OVERDUE`, `status`, `q`, `overdueOnly=1`, `page`, `limit`) lengkap dengan `remainingWorkingDays` & `isOverdue`. |
+| `/api/capa` | `POST` | Karyawan (`employeeId`) | Pengaju membuat permintaan CAPA Internal 1..30 temuan dengan `companyCode` wajib `"MKI"` atau `"WIG"` (`PENDING_QA_RELEASE`; mendukung `releaseImmediately: true` khusus `capa.qaOfficers`). |
+| `/api/capa/capabilities` | `GET` | Karyawan / Admin CAPA | Mengembalikan `{ isQaOfficer, isQualityHead, isSettingsAdmin, canViewAll, counts }` (termasuk `counts.myAction` untuk badge aksi personal pada tab `CAPA Internal` di pusat tugas `/employee/my-tasks`). |
+| `/api/capa/settings` | `GET`, `PATCH` | Baca: karyawan/admin; `GET ?q=` & `PATCH`: `WIG001`/`WIG002`/`SUPER_ADMIN` | Kelola daftar karyawan internal aktif `capa.qaOfficers` & `capa.qualityHeads`, serta pencarian kandidat karyawan untuk UI pengaturan. |
+| `/api/capa/[id]` | `GET` | Pihak terkait / QA / Kepala Quality / Monitor / Admin | Detail lengkap dokumen CAPA (`items`, submission & metadata lampiran, `histories`, `actions`, `finalSignaturePayload`). |
+| `/api/capa/[id]/resubmit` | `PATCH` | Maker / Tim QA | Memperbaiki dan mengajukan ulang permintaan yang berstatus `RETURNED_TO_MAKER` ke `PENDING_QA_RELEASE`. |
+| `/api/capa/[id]/qa-review` | `POST` | Tim QA/APJ | `RELEASE` (alokasi atomik `BIGINT` → kode `<MKI\|WIG>/QA/R/YYYYMMDD/00001` + 30 hari kerja → `AWAITING_MATRIX`) atau `RETURN` (wajib alasan ≥5 → `RETURNED_TO_MAKER`). |
+| `/api/capa/[id]/matrix` | `POST` | Auditee / Tim QA | Mengisi RCA, CA, PA, PIC (`!== auditorEmployeeId`), dan target waktu (`<= dueDateWib`) per temuan → `MATRIX_UNDER_REVIEW`. |
+| `/api/capa/[id]/auditor-review` | `POST` | Auditor / Tim QA | `APPROVE` (atomik menerbitkan `MeetingTask` `CAPA_INTERNAL` berstatus `OPEN` untuk tiap temuan → `IN_PROGRESS`) atau `REVISE` (`MATRIX_REVISION`). |
+| `/api/capa/[id]/final-verify` | `POST` | Kepala Bagian Quality (`capa.qualityHeads`) | `APPROVE` (wajib PNG `SignaturePad` → simpan ke disk → `CLOSED`) atau `REJECT` (reopen semua/sebagian temuan ke `IN_PROGRESS`). |
+| `/api/capa/[id]/reissue` | `POST` | Tim QA/APJ | Terbitkan **CAPA Ulang** untuk dokumen aktif yang melewati batas 30 HK: alokasi sequence baru + batalkan `MeetingTask` lama + bawa temuan belum tuntas ke dokumen baru (`REISSUED` → `AWAITING_MATRIX`). |
+| `/api/capa/[id]/cancel` | `POST` | Maker (pra-rilis) / Tim QA | Pembatalan dokumen CAPA beserta tugas `MeetingTask` terbuka di dalamnya. |

@@ -2,7 +2,7 @@
 
 > **Purpose**: Why important architectural decisions were made.  
 > **Source of Truth**: Architectural Decision Records verified via commit history and codebase.  
-> **Last Verified**: 2026-12-14  
+> **Last Verified**: 2026-12-22  
 
 Dokumen ini mencatat keputusan arsitektural penting (Architectural Decision Records / ADR) yang dapat dibuktikan dari evidence kode sumber dan riwayat git repository ini.
 
@@ -306,3 +306,29 @@ Dokumen ini mencatat keputusan arsitektural penting (Architectural Decision Reco
   - Positif: `WIG002` memiliki kontrol penuh CRUD + RBAC granular khusus E-Checklist bagi OS; 0 data loss & 100% kompatibel dengan akun OS legacy (`dicky`/`heri`/`ismail`); zero duplikasi halaman UI Equipment/Cleaning via `usePathname`-aware reuse.
   - Negatif: Paraf harian & tanda tangan bulanan Cleaning masih khusus karyawan internal sampai fase lanjutan bila dibutuhkan.
   - Status: live lokal 2026-11-23 di branch `feat/outsource-rbac-echecklist`.
+
+---
+
+## ADR-024: CAPA Internal 4 Tahap, Sequence Global `BIGINT` Tanpa Reset, Batas 30 HK, & Integrasi `MeetingTask`
+
+- **Decision**: (1) Mengaktifkan **CAPA Internal** (`sourceType: "CAPA_INTERNAL"`, formulir `MKI/QA/R/011` / `WIG/QA/R/011`) sebagai dokumen audit kualitas multi-temuan (`CapaDocument` 1 ── * `CapaItem`) yang terintegrasi penuh ke `Tugas Saya` (`CapaItem` 1 ── 0..1 `MeetingTask`, langsung berstatus `OPEN` tanpa gate ACC/Tolak). (2) Menggunakan 4 tahap peran: Pengaju/Auditor ajukan request (`Perusahaan MKI/WIG`, `Temuan`, `Kategori`, `Persyaratan`) → **Tim QA/APJ** (`capa.qaOfficers`) verifikasi awal & terbitkan Nomor CAPA → **Auditee** lengkapi matriks (`RCA`, `Corrective Action`, `Preventive Action`, `PIC` ≠ Auditor, target ≤ 30 hari kerja) → **Auditor** verifikasi matriks & terbitkan tugas PIC → PIC kumpul catatan wajib ≥5 karakter + **0–5 lampiran opsional** (*"Lampiran (bila perlu)"*) & Auditor verifikasi (`TERIMA`/`REVISI`) → **Kepala Bagian Quality** (`capa.qualityHeads`, terpisah dari QA/APJ) tanda tangan digital (PNG di `storage/capa-signatures/`) untuk menutup dokumen (`CLOSED`) & cetak PDF resmi ≥2 halaman (`src/lib/exportCapaPdf.ts`). (3) Kode dokumen wajib `<MKI|WIG>/<DEPT>/<CAT>/<YYYYMMDD>/<SEQ5+>` (misalnya `MKI/QA/R/20261215/00001` atau `WIG/QA/R/20261215/00001` sesuai pilihan perusahaan pengaju) memakai tabel counter tunggal global `CapaSequence.lastValue` bertipe **`BIGINT`** tanpa reset harian/tahunan dan dikonversi ke `string` pada seluruh DTO JSON. (4) Batas **30 Hari Kerja** dihitung Senin–Sabtu (mengecualikan Minggu & Libur Nasional/Cuti Bersama dari `holidayService.ts`), dipantau cron harian 07:00 WIB (`H-7`, `H-3`, `H-1`, `H-0`, `OVERDUE`), serta menyediakan 1-klik **Terbitkan CAPA Ulang** oleh QA apabila melewati 30 HK.
+- **Context**: ADR-018 menandai CAPA Internal/Eksternal sebagai placeholder menunggu format pemilik. Pemilik memberikan formulir resmi `MKI/QA/R/011`, menetapkan bahwa kop perusahaan hanya mencakup **MKI** (`PT. Mahakarya Kosmetika Indonesia`) dan **WIG** (`PT. Wijaya Inovasi Gemilang`) dengan nomor dokumen dinamis mengikuti perusahaan pilihan pengaju (bukan paten MKI dan tanpa WITS), serta menekankan antarmuka bebas istilah teknis dan bebas duplikasi informasi.
+- **Chosen Approach**: Menambah 5 tabel terstruktur (`capa_sequences`, `capa_documents`, `capa_items`, `capa_histories`, `capa_reminder_logs`) dengan alokasi nomor atomik `INSERT IGNORE` + `SELECT ... FOR UPDATE` + `increment: 1`, integrasi dua arah pada `meetingTaskService`/`workTaskService`/`getKinerjaPantau`/`meeting-task-reminder`, serta dua daftar peran dinamis terpisah di `app_settings` (`capa.qaOfficers` & `capa.qualityHeads`) sesuai pola `equipment.approvers` tanpa menambah role/permission statis di `seedRbac.ts`.
+- **Alternatives**: Memakai `VARCHAR` / max-code parser tanpa sequence `BIGINT` (ditolak — rawan race condition & overflow di atas 5 digit); menggabung peran rilis QA dan pengesahan akhir Kepala Bagian Quality dalam satu daftar (ditolak — melanggar *separation of duties* verifikasi 2 tahap); mewajibkan ≥1 file lampiran pada task PIC CAPA seperti E-Meeting (ditolak — form fisik mencantumkan *"Lampiran (bila perlu)"*).
+- **Consequences**:
+  - Positif: Audit trail lengkap per dokumen & per temuan, satu inbox/KPI `Tugas Saya` + `Pantau Tugas`, aman dari reset tanggal maupun duplikasi nomor urut konkuren, serta kop & penomoran dokumen dinamis antara `MKI` (`MKI/QA/R/...`) dan `WIG` (`WIG/QA/R/...`).
+  - Negatif: Memerlukan penunjukan awal `capa.qaOfficers` dan `capa.qualityHeads` oleh `WIG001`/`WIG002`/`SUPER_ADMIN` sebelum antrean rilis QA dan pengesahan akhir Kepala Quality dapat dieksekusi di portal.
+  - Status: selesai dibangun & terverifikasi lokal pada `2026-12-15`, lalu **dikunci sementara (`CAPA_INTERNAL_ENABLED = false` — "Segera Hadir")** saat merge ke `master` pada `2026-12-22` (lihat ADR-025 dan `docs/specs/CAPA_INTERNAL_STATUS.md`).
+
+---
+
+## ADR-025: Penguncian Sementara CAPA Internal (`CAPA_INTERNAL_ENABLED = false`) Saat Merge ke `master`
+
+- **Decision**: Seluruh kode CAPA Internal (ADR-024) di-merge utuh ke `master`, namun dikunci sementara di balik satu feature gate tunggal `CAPA_INTERNAL_ENABLED = false` (`src/lib/constants/capaFeature.ts`) sehingga seluruh tombol/tab/halaman UI menampilkan tanda **`Segera Hadir`** (terkunci), 10 endpoint `/api/capa/**` mengembalikan HTTP `503` (`CAPA_COMING_SOON`), `/api/capa/capabilities` mengembalikan `{ enabled: false }` tanpa query DB, serta blok CAPA di notifikasi employee, cron `meeting-task-reminder`, dan push verifikasi submission dilewati penuh.
+- **Context**: Pada `2026-12-22`, tim memiliki prioritas mendesak lain yang harus segera dikerjakan di atas `master`, namun tidak ingin membiarkan branch `feat/capa-internal` terpisah terlalu lama dan juga belum ingin membuka CAPA Internal ke pengguna produksi.
+- **Chosen Approach**: Satu konstanta `CAPA_INTERNAL_ENABLED` di `src/lib/constants/capaFeature.ts` + guard server `capaLockedResponse()` di `src/lib/services/capa/featureGuard.ts` + komponen fallback `CapaComingSoonCard.tsx`. Fungsi service inti (`src/lib/services/capa/service.ts`) sengaja dibiarkan tidak diblokir internal agar seluruh unit/service test (`tests/capa-*.test.ts`) tetap hijau untuk mencegah regresi. Seluruh alasan, peta titik kunci, dan checklist aktivasi didokumentasikan secara komprehensif di `docs/specs/CAPA_INTERNAL_STATUS.md` agar AI Agent maupun developer lain tidak salah mengira penguncian sebagai bug.
+- **Alternatives**: Menahan kode di branch terpisah `feat/capa-internal` (ditolak — berisiko drift & konflik merge selama mengerjakan prioritas lain); menghapus UI CAPA sementara dari `master` (ditolak — membuang pekerjaan integrasi & menyulitkan re-aktivasi).
+- **Consequences**:
+  - Positif: `master` tetap 100% aman di-deploy ke produksi bahkan sebelum 5 tabel aditif `capa_*` di-push ke DB produksi (0 query ke tabel CAPA saat flag `false`); aktivasi penuh nantinya cukup 1 flip konstanta + `db:push` sesuai playbook; kode CAPA terus terjaga oleh TypeScript, ESLint, build, dan unit test.
+  - Negatif: Memerlukan disiplin untuk tidak mengubah `CAPA_INTERNAL_ENABLED` sebelum rilis resmi dan memastikan 5 tabel CAPA sudah tersedia di DB sebelum aktivasi.
+  - Status: aktif (`CAPA_INTERNAL_ENABLED = false`) sejak `2026-12-22`; rujukan utama `docs/specs/CAPA_INTERNAL_STATUS.md`.

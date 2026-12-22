@@ -2,7 +2,7 @@
 
 > **Purpose**: Things that are easy to get wrong or surprising.  
 > **Source of Truth**: Verified technical gotchas, Edge runtime peculiarities, and historical migration artifacts.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-22
 
 Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragile areas*), dan hal-hal yang wajib dihindari oleh developer maupun AI agent saat memodifikasi codebase ini.
 
@@ -118,4 +118,15 @@ Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragi
 - **Pitfall**: kelas seperti `text-destructive`, `bg-success/10`, `border-warning`, atau `hover:text-destructive/80` **tidak menghasilkan aturan CSS sama sekali** — build tetap sukses, tetapi teks/permukaan tidak berwarna. Ini sudah terbukti dari bundle `.next/static/css/*.css` (tidak ada `.text-destructive`).
 - **Aturan kode**: tulis token non-`primary` sebagai arbitrary value (`text-[var(--destructive-text)]`, `bg-[var(--success-bg)]`, `border-[var(--warning-border)]`), dan alpha lewat `color-mix` (`bg-[color-mix(in_srgb,var(--x)_10%,transparent)]`). `primary` boleh memakai sintaks biasa (`bg-primary/10`, `hover:bg-primary/90`).
 - **Catatan**: `/employee` dan modul aset inti `/ga` (dasbor, kategori, aset, tiket, SIM, pindai QR, cetak label, `src/features/ga/**`) sudah bersih; sisa pemakaian di submodul lain (`/cleaning`, `/dashboard`, atau submodul `/ga` non-aset) tetap perlu diperiksa bila tersentuh.
+
+---
+
+## 13. CAPA Internal Dikunci Sementara di `master` (`CAPA_INTERNAL_ENABLED = false`)
+
+- **Gotcha**: Seluruh implementasi **CAPA Internal** (5 tabel Prisma, 11 route `/api/capa/**`, UI 4 tahap, cetak PDF `MKI/QA/R/011` & `WIG/QA/R/011`, integrasi `Tugas Saya`, cron, dan notifikasi) **sudah ada utuh di codebase `master`**, namun tombol/tab `CAPA Internal` tampil terkunci dengan badge **`Segera Hadir`** dan seluruh endpoint `/api/capa/**` mengembalikan HTTP `503` (`CAPA_COMING_SOON`) (kecuali `/api/capa/capabilities` yang mengembalikan `200` `{ enabled: false, ... }`).
+- **Alasan (Disengaja, Bukan Bug)**: Per `2026-12-22`, fitur di-merge ke `master` agar kode tidak tercecer saat tim mengerjakan prioritas mendesak lain, tetapi **sengaja dikunci** lewat satu sakelar tunggal `CAPA_INTERNAL_ENABLED = false` di `src/lib/constants/capaFeature.ts` agar belum dapat dipakai pengguna dan tidak mengeksekusi query ke 5 tabel `capa_*` sebelum jadwal rilis resmi + `db:push` produksi.
+- **Aturan Keras bagi AI Agent & Developer**:
+  - **Jangan** menganggap tombol terkunci / respons `503 CAPA_COMING_SOON` sebagai bug dan **jangan** mengubah `CAPA_INTERNAL_ENABLED` menjadi `true` tanpa instruksi eksplisit dari user.
+  - **Jangan** menghapus kode, model Prisma, maupun test suite CAPA Internal (`tests/capa-*.test.ts`).
+  - Baca panduan lengkap peta kunci & checklist aktivasi di [docs/specs/CAPA_INTERNAL_STATUS.md](./specs/CAPA_INTERNAL_STATUS.md).
 

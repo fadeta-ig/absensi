@@ -2,7 +2,7 @@
 
 > **Purpose**: Testing strategy and procedures.  
 > **Source of Truth**: `vitest.config.ts` and test suites in `tests/`.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-15
 
 Dokumen ini memuat arsitektur pengujian, framework, struktur folder, perintah eksekusi, dan konvensi pengujian pada codebase ini.
 
@@ -36,10 +36,13 @@ Dokumen ini memuat arsitektur pengujian, framework, struktur folder, perintah ek
 
 ## 2. Test Suite Structure
 
-Pengujian tersebar di `tests/` (183 file test) dan `src/lib/services/__tests__/` (2 file test), total **185 file test**:
+Pengujian tersebar di `tests/` (186 file test) dan `src/lib/services/__tests__/` (2 file test), total **188 file test**:
 
 ```text
 tests/
+├── capa-working-days.test.ts      # Unit test formatter BIGINT <MKI|WIG>/QA/R/YYYYMMDD/00001 & kalender 30 HK (Senin–Sabtu + libur)
+├── capa-workflow-service.test.ts  # Service mock test alur 4 tahap CAPA Internal, validasi MKI/WIG (tolak WITS), integrasi MeetingTask, & reissue
+├── capa-pdf.test.ts               # Unit test generator PDF resmi MKI/QA/R/011 & WIG/QA/R/011 multi-halaman
 ├── api/          # 40 file: 7 live-HTTP (via tests/utils/apiTestHelper.ts -> localhost:3000: appointments, assets, attendance, auth, birthdaysDirect, master, users) + 33 mock route in-process
 ├── components/   # 45 file: uji komponen UI React (Testing Library + environment jsdom per file)
 ├── proxy/        # 1 file: uji route guard Edge (cleaningProxy.test.ts)

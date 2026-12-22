@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta repository dan lokasi implementation penting.  
 > **Source of Truth**: Struktur file dan direktori aktual repository.  
-> **Last Verified**: 2026-12-14
+> **Last Verified**: 2026-12-22
 
 Dokumen ini menyediakan peta mental komprehensif mengenai struktur repository, batas-batas modul, tanggung jawab layer, dan lokasi file implementasi penting bagi AI agent dan pengembang.
 
@@ -99,6 +99,7 @@ hriswig/
   - `src/app/dashboard/attendance/page.tsx`: Monitoring presensi harian dan rekap kehadiran.
   - `src/app/dashboard/payroll/page.tsx`: Pemrosesan dan penerbitan slip gaji bulanan.
   - `src/app/dashboard/users/page.tsx`: Manajemen akun login sistem dan role RBAC.
+  - `src/app/dashboard/capa-settings/page.tsx`: Pengaturan daftar akun Tim QA/APJ & Kepala Bagian Quality untuk modul CAPA Internal (`WIG001` / `user.manage`) — saat ini terkunci (`CapaComingSoonCard`) oleh `CAPA_INTERNAL_ENABLED = false`.
 
 ### B. Portal Mandiri Karyawan (`src/app/employee/`)
 - **Purpose**: Aplikasi antarmuka responsif (PWA) untuk staf dan karyawan umum.
@@ -110,7 +111,8 @@ hriswig/
   - `src/app/employee/payslip/page.tsx`: Daftar dan unduh slip gaji terenkripsi.
   - `src/app/employee/news/page.tsx`: Papan pengumuman dan berita internal perusahaan dengan detail modal.
   - `src/app/employee/schedule/page.tsx`: Jadwal shift kerja karyawan 14 hari ke depan.
-  - `src/app/employee/my-tasks/` (`page.tsx`, `create/page.tsx`, `[id]/page.tsx`, `monitoring/page.tsx`): Daftar tugas lintas sumber (`APPOINTMENTS`/`OPERASIONAL`/`ASSET_TICKET`), pembuatan task Operasional, ruang kerja detail, dan Pantau Tugas.
+  - `src/app/employee/my-tasks/` (`page.tsx`, `create/page.tsx`, `[id]/page.tsx`, `monitoring/page.tsx`): Pusat Tugas Satu Pintu (tab `Daftar Tugas` untuk sumber `APPOINTMENTS`/`OPERASIONAL`/`ASSET_TICKET`/`CAPA_INTERNAL` + tab `CAPA Internal` di `?view=capa` yang memuat `CapaWorkspaceSection`), pembuatan terpusat (`Operasional`, `CAPA Internal`, placeholder `CAPA Eksternal`), ruang kerja detail, dan Pantau Tugas.
+  - `src/app/employee/capa/` (`page.tsx` redirect ke `/employee/my-tasks?view=capa`, `[id]/page.tsx` detail dokumen) & `src/features/employee/components/capa/` (`CapaWorkspaceSection.tsx`, `CapaRequestForm.tsx`, `CapaEmployeePicker.tsx`, `CapaSettingsCard.tsx`, `CapaComingSoonCard.tsx`): Ruang kerja & komponen CAPA Internal kop dinamis `MKI` / `WIG` (`MKI/QA/R/011` & `WIG/QA/R/011`), dikendalikan satu feature gate di `src/lib/constants/capaFeature.ts` (`CAPA_INTERNAL_ENABLED = false` — terkunci "Segera Hadir", guard server di `src/lib/services/capa/featureGuard.ts`, panduan di `docs/specs/CAPA_INTERNAL_STATUS.md`). Highlight sidebar tunggal `Tugas Saya` didukung `alsoMatchPaths` + `excludeMatchPaths` di `src/components/layout/AppShell.tsx`.
   - `src/app/employee/asset-tasks/page.tsx`: Penanganan delegasi tiket aset/SIM oleh karyawan penerima delegasi.
   - `src/app/employee/anonymous-sharing/page.tsx`: Ruang berbagi/curhat anonim Stressmeter ke HR.
   - `src/app/employee/green-meeting/page.tsx`: Pemantauan notulensi rapat, tindak lanjut tugas pribadi/departemen, dan transparansi presensi unit dengan antarmuka mobile-first responsif (zero-leak).
@@ -184,6 +186,7 @@ hriswig/
   - `src/app/api/ga/greeting-settings/`: Route handler CRUD aturan sapaan (`GET`/`POST`, `PUT`/`DELETE` per id), kurasi quotes karyawan (`quotes/route.ts`, `quotes/[id]/route.ts`, 3 peran WIG001/WIG002/editor), dan penunjukan editor (`GET`/`PUT`, WIG002-only).
   - `src/app/api/employee/greeting/route.ts`: Baca aturan sapaan aktif + quotes karyawan disetujui + `canEditGreeting` untuk beranda employee.
   - `src/app/api/employee/stressmeter/` & `src/app/api/stressmeter/`: 7 route handler Stressmeter (cek status pop-up harian, simpan check-in/skip, kirim curhat anonim tanpa identitas, analitik & deteksi dini HR, kotak curhat anonim + tindak lanjut HR, dan toggle aktif/nonaktif).
+  - `src/app/api/capa/`: 11 route handler CAPA Internal (daftar & buat request, kapabilitas & antrean peran, pengaturan `capa.qaOfficers` / `capa.qualityHeads`, detail dokumen, Ajukan Ulang Maker, Verifikasi Awal & Rilis QA, Matriks Auditee, Verifikasi Matriks Auditor, Verifikasi Akhir Kepala Quality, Terbitkan CAPA Ulang, dan Pembatalan).
 
 ---
 
@@ -207,6 +210,7 @@ hriswig/
   - `equipmentService.ts` & `equipmentProductService.ts`: Domain service inspeksi alat produksi (template/unit/produk/penugasan, lifecycle inspeksi dengan optimistic lock transisi status, evidence foto operator & QC, pool QC/approver per perusahaan, top viewers, capabilities, approvals, dan rekap).
   - `greetingSettingsService.ts`: CRUD `GreetingRule` (termasuk `authorName`), CRUD & kurasi `EmployeeGreetingQuote`, `AppSetting` `greeting.editorEmployeeId`, cache 60 detik (aturan, quotes disetujui, editor), dan guard 3 peran WIG001/WIG002/editor aktif.
   - `stressmeterService.ts`: Check-in perasaan pasca Clock In (1×/shift, idempoten), penyimpanan curhat anonim struktural tanpa identitas, analitik HR, deteksi dini 14 hari, tindak lanjut curhat, dan toggle `stressmeter.enabled`.
+  - `capa/` (`types.ts`, `workingDays.ts`, `settings.ts`, `signatures.ts`, `service.ts`) & `src/lib/exportCapaPdf.ts`: Domain service CAPA Internal 4 tahap (`MKI` & `WIG` only), alokasi sequence global `BIGINT` (`CapaSequence`), kalkulator 30 Hari Kerja Senin–Sabtu, penyimpanan PNG tanda tangan Kepala Quality, reminder cron 30 HK, label riwayat/status ramah pengguna, dan generator PDF `MKI/QA/R/011` / `WIG/QA/R/011`.
   - `holidayService.ts`: Kalender libur global (logic kalenderbali.com) — normalisasi payload nasional/cuti bersama, loader vendored `data/holidays/` + fallback upstream, cache memori, `findHolidaysInDates` untuk blocker cuti.
 
 ---
@@ -214,7 +218,7 @@ hriswig/
 ## 6. Data Layer (`prisma/`)
 
 - **Purpose**: Definisi skema basis data relasional dan koneksi ORM.
-- **Responsibility**: Menentukan 105 model entitas dan 33 enum aktual, indeks unik, foreign keys, serta penyediaan singleton client database.
+- **Responsibility**: Menentukan 110 model entitas dan 37 enum aktual, indeks unik, foreign keys, serta penyediaan singleton client database.
 - **Important Files**:
   - `prisma/schema.prisma`: Skema canonical untuk MariaDB 10.11 / MySQL.
   - `src/lib/prisma.ts`: Inisialisasi singleton `PrismaClient` dengan manajemen pool koneksi.
@@ -243,6 +247,7 @@ hriswig/
 - **Responsibility**: Menjalankan pengujian endpoint API dan fungsi service bisnis melalui framework Vitest.
 - **Important Files**:
   - `tests/services/`: Unit test service bisnis (overtime, BPJS, PPh 21, timezone).
+  - `tests/capa-working-days.test.ts`, `tests/capa-workflow-service.test.ts`, `tests/capa-pdf.test.ts`: Unit & workflow test CAPA Internal (kode `BIGINT` 5-digit+ untuk `MKI`/`WIG`, penolakan `WITS`, 30 HK Senin–Sabtu, alur 4 tahap, integrasi `MeetingTask`, PDF `MKI/QA/R/011` & `WIG/QA/R/011`).
   - `tests/services/equipmentService.test.ts`: Unit test service inspeksi alat produksi (mock Prisma).
   - `tests/api/`: Integration test endpoint API yang melakukan HTTP fetch ke server lokal.
   - `tests/utils/apiTestHelper.ts`: Helper autentikasi pengujian dan penyediaan header sesi.

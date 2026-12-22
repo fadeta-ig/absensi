@@ -84,6 +84,8 @@ export interface EmployeeMenuCapabilities {
     canApproveLeave?: boolean;
 }
 
+import { CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
+
 export interface EmployeeMenuDefinition {
     id: EmployeeQuickActionId;
     href: string;
@@ -296,7 +298,9 @@ export const EMPLOYEE_MENU_CATALOG: readonly EmployeeMenuDefinition[] = [
         href: "/employee/my-tasks",
         label: "Tugas Saya",
         fullLabel: "Tugas Saya",
-        description: "Kumpulkan, revisi, dan pantau tugas yang ditugaskan kepada Anda",
+        description: CAPA_INTERNAL_ENABLED
+            ? "Pusat tugas, tindak lanjut, dan CAPA Anda"
+            : "Kumpulkan, revisi, dan pantau tugas yang ditugaskan kepada Anda",
         category: "Produktivitas & Informasi",
         bg: "bg-teal-50 dark:bg-teal-950/40",
         color: "text-teal-600 dark:text-teal-400",

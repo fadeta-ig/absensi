@@ -45,7 +45,13 @@ const navItems: NavItem[] = [
     { href: "/employee/equipment/settings", icon: SlidersHorizontal, label: "Pengaturan Alat" },
     { href: "/employee/news", icon: Newspaper, label: "Berita" },
     { href: "/employee/appointments", icon: CalendarClock, label: "E Meeting" },
-    { href: "/employee/my-tasks", icon: ClipboardList, label: "Tugas Saya" },
+    {
+        href: "/employee/my-tasks",
+        icon: ClipboardList,
+        label: "Tugas Saya",
+        alsoMatchPaths: ["/employee/my-tasks", "/employee/capa"],
+        excludeMatchPaths: ["/employee/my-tasks/monitoring"],
+    },
     { href: "/employee/my-tasks/monitoring", icon: Eye, label: "Pantau Tugas" },
     { href: "/employee/green-meeting", icon: CalendarCheck, label: "Green Meeting" },
     { href: "/employee/todos", icon: NotebookPen, label: "To-Do" },
@@ -353,7 +359,7 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
                 }
             >
                 <EmployeeDraftProvider userId={user.userId ?? user.employeeId} employeeId={user.employeeId}>
-                    <div className={`w-full min-w-0 mx-auto ${pathname.startsWith("/employee/green-meeting") || pathname.startsWith("/employee/monitoring") || pathname.startsWith("/employee/attendance-history") || pathname.startsWith("/employee/appointments") || pathname.startsWith("/employee/equipment/settings") || pathname.startsWith("/employee/greeting-settings") || pathname.startsWith("/employee/asset-tasks") ? "max-w-4xl" : "max-w-md"}`}>
+                    <div className={`w-full min-w-0 mx-auto ${pathname.startsWith("/employee/green-meeting") || pathname.startsWith("/employee/monitoring") || pathname.startsWith("/employee/attendance-history") || pathname.startsWith("/employee/appointments") || pathname.startsWith("/employee/equipment/settings") || pathname.startsWith("/employee/greeting-settings") || pathname.startsWith("/employee/asset-tasks") || pathname.startsWith("/employee/my-tasks") || pathname.startsWith("/employee/capa") ? "max-w-4xl" : "max-w-md"}`}>
                         {children}
                     </div>
                 </EmployeeDraftProvider>

@@ -9,12 +9,14 @@ import { stripGelar } from "@/lib/utils/formatters";
 import { getReadKeys, markNotificationsRead } from "@/lib/services/notificationReadService";
 import { isNewsVisibleToEmployee } from "@/lib/services/newsService";
 import { getTicketStatusLabelDomain } from "@/lib/services/assets/labels";
+import { CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
+import { getCapaQaOfficerIds, getCapaQualityHeadIds } from "@/lib/services/capa/settings";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface EmployeeNotification {
     id: string;
-    type: "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task" | "asset_ticket";
+    type: "leave" | "overtime" | "correction" | "news" | "letter" | "appointment" | "task" | "asset_ticket" | "capa";
     title: string;
     message: string;
     href: string;
@@ -597,6 +599,94 @@ export async function GET(request: Request) {
                 time: ticket.updatedAt.toISOString(),
                 isRead: false,
             });
+        }
+
+        // Notifikasi CAPA Internal yang membutuhkan aksi / pantauan karyawan terkait
+        // (Dinonaktifkan selama CAPA_INTERNAL_ENABLED === false — lihat docs/specs/CAPA_INTERNAL_STATUS.md)
+        if (CAPA_INTERNAL_ENABLED) try {
+            const [qaOfficerIds, qualityHeadIds] = await Promise.all([
+                getCapaQaOfficerIds().catch(() => [] as string[]),
+                getCapaQualityHeadIds().catch(() => [] as string[]),
+            ]);
+            const isQaOfficer = qaOfficerIds.includes(employeeId);
+            const isQualityHead = qualityHeadIds.includes(employeeId);
+
+            const capaActionWhere: Array<Record<string, unknown>> = [
+                { status: "RETURNED_TO_MAKER", makerEmployeeId: employeeId },
+                { status: { in: ["AWAITING_MATRIX", "MATRIX_REVISION"] }, auditeeEmployeeId: employeeId },
+                { status: "MATRIX_UNDER_REVIEW", auditorEmployeeId: employeeId },
+                {
+                    status: { in: ["AWAITING_MATRIX", "MATRIX_UNDER_REVIEW", "MATRIX_REVISION", "IN_PROGRESS"] },
+                    dueDateWib: { lt: todayWib },
+                    OR: [{ auditorEmployeeId: employeeId }, { auditeeEmployeeId: employeeId }],
+                },
+            ];
+            if (isQaOfficer) {
+                capaActionWhere.push({ status: "PENDING_QA_RELEASE" });
+                capaActionWhere.push({
+                    status: { in: ["AWAITING_MATRIX", "MATRIX_UNDER_REVIEW", "MATRIX_REVISION", "IN_PROGRESS"] },
+                    dueDateWib: { lt: todayWib },
+                });
+            }
+            if (isQualityHead) {
+                capaActionWhere.push({ status: "AWAITING_QA_FINAL" });
+            }
+
+            const capaRows = await prisma.capaDocument.findMany({
+                where: { kind: "INTERNAL", OR: capaActionWhere },
+                orderBy: { updatedAt: "desc" },
+                take: 10,
+                select: {
+                    id: true,
+                    capaCode: true,
+                    purpose: true,
+                    status: true,
+                    dueDateWib: true,
+                    updatedAt: true,
+                },
+            });
+
+            for (const c of capaRows) {
+                const label = c.capaCode ? `${c.capaCode} — ${c.purpose}` : c.purpose;
+                const isOverdue = Boolean(c.dueDateWib && todayWib > c.dueDateWib && !["PENDING_QA_RELEASE", "RETURNED_TO_MAKER", "AWAITING_QA_FINAL"].includes(c.status));
+                let title = "CAPA Internal";
+                if (isOverdue) {
+                    title = "CAPA Melewati Batas Waktu";
+                } else if (c.status === "PENDING_QA_RELEASE") {
+                    title = "Pengajuan CAPA Menunggu QA";
+                } else if (c.status === "RETURNED_TO_MAKER") {
+                    title = "Pengajuan CAPA Perlu Diperbaiki";
+                } else if (c.status === "AWAITING_MATRIX") {
+                    title = "Lengkapi Matriks CAPA";
+                } else if (c.status === "MATRIX_REVISION") {
+                    title = "Revisi Matriks CAPA";
+                } else if (c.status === "MATRIX_UNDER_REVIEW") {
+                    title = "Tinjau Matriks CAPA";
+                } else if (c.status === "AWAITING_QA_FINAL") {
+                    title = "Pengesahan Akhir CAPA";
+                }
+                let dueLabel = c.dueDateWib ?? "";
+                if (c.dueDateWib && /^\d{4}-\d{2}-\d{2}$/.test(c.dueDateWib)) {
+                    const [y, m, d] = c.dueDateWib.split("-").map(Number);
+                    dueLabel = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("id-ID", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                        timeZone: "UTC",
+                    });
+                }
+                notifications.push({
+                    id: `capa-${c.id}-${c.status}${isOverdue ? "-overdue" : ""}`,
+                    type: "capa",
+                    title,
+                    message: dueLabel ? `${label} (batas ${dueLabel})` : label,
+                    href: `/employee/capa/${c.id}`,
+                    time: c.updatedAt.toISOString(),
+                    isRead: false,
+                });
+            }
+        } catch {
+            // Abaikan error CAPA agar notifikasi inti tetap tampil
         }
 
         // Sort by time descending

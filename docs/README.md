@@ -2,7 +2,7 @@
 
 > **Purpose**: Entry point dan navigation map untuk AI coding agents.  
 > **Source of Truth**: Struktur repository dan spesifikasi Project Brain.  
-> **Last Verified**: 2026-12-14  
+> **Last Verified**: 2026-12-22  
 
 Direktori `/docs/` adalah **Project Brain** resmi untuk repository ini: lapisan pengetahuan tahan lama (*durable knowledge layer*) berbasis Markdown yang dirancang agar AI coding agent (Codex, Antigravity, Claude Code, Cursor, dll.) dapat langsung memahami konteks, arsitektur, domain, aturan bisnis, dan relasi teknis sistem tanpa harus merekonstruksi model mental dari nol pada setiap sesi.
 
@@ -49,6 +49,7 @@ Gunakan panduan routing berikut untuk menentukan dokumen pertama yang harus diba
 | **Pengujian & Automated Tests** | [TESTING.md](./TESTING.md), [WORKFLOWS.md](./WORKFLOWS.md), dokumen fitur terkait |
 | **Pengembangan Lokal, Script & Build** | [WORKFLOWS.md](./WORKFLOWS.md), [CONSTRAINTS.md](./CONSTRAINTS.md) |
 | **Deployment Produksi & VPS (`sshwig`)** | [DEPLOYMENT.md](./DEPLOYMENT.md), [CONSTRAINTS.md](./CONSTRAINTS.md) |
+| **CAPA Internal (Status Kunci / Aktivasi)** | [specs/CAPA_INTERNAL_STATUS.md](./specs/CAPA_INTERNAL_STATUS.md) (**WAJIB BACA DULU**: fitur di-keep utuh di `master`, namun sengaja dikunci `CAPA_INTERNAL_ENABLED = false` / "Segera Hadir"), [DECISIONS.md](./DECISIONS.md) (ADR-024 & ADR-025) |
 | **Perilaku Tak Terduga / Kejutan**| [GOTCHAS.md](./GOTCHAS.md), lalu dokumen domain/arsitektur terkait |
 
 ---
@@ -65,7 +66,7 @@ Setiap file di `/docs/` memiliki kepemilikan dan batas cakupan yang jelas:
 | [CODEBASE_MAP.md](./CODEBASE_MAP.md) | Peta repository dan lokasi implementasi penting (entry points, layer, services). |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | Bagaimana sistem disusun (App Router, Edge Proxy, boundaries, data flows). |
 | [DOMAIN.md](./DOMAIN.md) | Pengetahuan domain bisnis (Presensi 3-faktor, PPh 21 TER, BPJS, GA). |
-| [DATA_MODEL.md](./DATA_MODEL.md) | Data model dan hubungan antar entitas (105 model Prisma, 33 enum, 105 tabel MariaDB). |
+| [DATA_MODEL.md](./DATA_MODEL.md) | Data model dan hubungan antar entitas (110 model Prisma, 37 enum, 110 tabel MariaDB). |
 | [FEATURES.md](./FEATURES.md) | Pengetahuan kapabilitas sistem dan batas-batas fungsional fitur. |
 | [FLOWS.md](./FLOWS.md) | Alur sistem end-to-end (Auth flow, Attendance 3-factor, Payroll, Visits, BAST). |
 | [API.md](./API.md) | Peta API, kontrak JSON envelope, dan helper autentikasi & validasi `apiGuard.ts` (`requireAuth`, `validateBody`). |

@@ -23,23 +23,28 @@ import {
 import { getOperationalTaskDtoById, OPERATIONAL_TASK_SOURCE } from "@/lib/services/operationalTaskService";
 import { getSanitizedAssetTicketContextForTask } from "@/lib/services/assetTickets/queries";
 import { ASSET_TICKET_TASK_SOURCE, type WorkTaskAssetTicketContext } from "@/lib/services/assetTickets/types";
+import { CAPA_INTERNAL_TASK_SOURCE, type WorkTaskCapaContext } from "@/lib/services/capa/types";
+import { canAccessCapaAttachment, getSanitizedCapaContextForTask } from "@/lib/services/capa/service";
 
 export { MeetingTaskError as WorkTaskError };
 export type WorkTaskDto = MeetingTaskDto & {
     sourceType: string;
     sourceId: string;
     assetTicket?: WorkTaskAssetTicketContext | null;
+    capaContext?: WorkTaskCapaContext | null;
 };
 
 export const WORK_TASK_SOURCE_APPOINTMENTS = "APPOINTMENTS" as const;
 export const WORK_TASK_SOURCE_OPERATIONAL = OPERATIONAL_TASK_SOURCE;
 export const WORK_TASK_SOURCE_ASSET_TICKET = ASSET_TICKET_TASK_SOURCE;
+export const WORK_TASK_SOURCE_CAPA_INTERNAL = CAPA_INTERNAL_TASK_SOURCE;
 
 /** Label sumber untuk UI. Sumber baru ditambahkan di sini lewat adapternya. */
 export const WORK_TASK_SOURCE_LABELS: Record<string, string> = {
     APPOINTMENTS: "E-Meeting",
     OPERASIONAL: "Operasional",
     ASSET_TICKET: "Tiket Aset GA",
+    CAPA_INTERNAL: "CAPA Internal",
 };
 
 export function getWorkTaskSourceLabel(sourceType: string | null | undefined): string {
@@ -49,7 +54,8 @@ export function getWorkTaskSourceLabel(sourceType: string | null | undefined): s
 function withSource(
     dto: MeetingTaskDto,
     viewerEmployeeId?: string | null,
-    assetTicket?: WorkTaskAssetTicketContext | null
+    assetTicket?: WorkTaskAssetTicketContext | null,
+    capaContext?: WorkTaskCapaContext | null
 ): WorkTaskDto {
     // Definisi Tugas Saya: yang tampil adalah milik employee yang login.
     // Pada task multi-penerima, penerima hanya melihat submission miliknya;
@@ -61,6 +67,7 @@ function withSource(
         sourceType: dto.sourceType ?? WORK_TASK_SOURCE_APPOINTMENTS,
         sourceId: dto.sourceId ?? dto.appointmentId ?? dto.id,
         ...(assetTicket !== undefined ? { assetTicket } : {}),
+        ...(capaContext !== undefined ? { capaContext } : {}),
     };
 }
 
@@ -107,21 +114,33 @@ export async function getWorkTaskById(session: SessionPayload, taskId: string): 
     if (
         sourceType !== WORK_TASK_SOURCE_APPOINTMENTS &&
         sourceType !== WORK_TASK_SOURCE_OPERATIONAL &&
-        sourceType !== WORK_TASK_SOURCE_ASSET_TICKET
+        sourceType !== WORK_TASK_SOURCE_ASSET_TICKET &&
+        sourceType !== WORK_TASK_SOURCE_CAPA_INTERNAL
     ) {
         throw new MeetingTaskError("Sumber task ini belum didukung.", 400);
     }
     const isAssigner = Boolean(session.employeeId) && Boolean(row.assignerEmployeeId) && row.assignerEmployeeId === session.employeeId;
     const isAssignee = Boolean(session.employeeId) && row.assignees.some((a) => a.employeeId === session.employeeId);
-    if (!isAssigner && !isAssignee && !(await isPrivileged(session))) {
+    const hasCapaAccess =
+        sourceType === WORK_TASK_SOURCE_CAPA_INTERNAL && row.sourceId
+            ? await canAccessCapaAttachment(session, row.sourceId)
+            : false;
+    if (!isAssigner && !isAssignee && !hasCapaAccess && !(await isPrivileged(session))) {
         throw new MeetingTaskError("Tugas ini bukan milik Anda.", 403);
     }
     let task: MeetingTaskDto | null;
     let assetTicketContext: WorkTaskAssetTicketContext | null | undefined = undefined;
-    if (sourceType === WORK_TASK_SOURCE_OPERATIONAL || sourceType === WORK_TASK_SOURCE_ASSET_TICKET) {
+    let capaContext: WorkTaskCapaContext | null | undefined = undefined;
+    if (
+        sourceType === WORK_TASK_SOURCE_OPERATIONAL ||
+        sourceType === WORK_TASK_SOURCE_ASSET_TICKET ||
+        sourceType === WORK_TASK_SOURCE_CAPA_INTERNAL
+    ) {
         task = await getOperationalTaskDtoById(taskId);
         if (sourceType === WORK_TASK_SOURCE_ASSET_TICKET) {
             assetTicketContext = await getSanitizedAssetTicketContextForTask(row.sourceId);
+        } else if (sourceType === WORK_TASK_SOURCE_CAPA_INTERNAL) {
+            capaContext = await getSanitizedCapaContextForTask(row.sourceId, taskId);
         }
     } else {
         if (!row.appointmentId) throw new MeetingTaskError("Task tidak ditemukan.", 404);
@@ -131,8 +150,8 @@ export async function getWorkTaskById(session: SessionPayload, taskId: string): 
     if (!task) throw new MeetingTaskError("Task tidak ditemukan.", 404);
     // Penerima multi-penerima hanya melihat submission miliknya sendiri,
     // kecuali ia juga pemberi tugas atau WIG002.
-    const viewer = isAssigner || (await isPrivileged(session)) ? null : session.employeeId;
-    return withSource(task, viewer, assetTicketContext);
+    const viewer = isAssigner || hasCapaAccess || (await isPrivileged(session)) ? null : session.employeeId;
+    return withSource(task, viewer, assetTicketContext, capaContext);
 }
 
 /** Pantau Tugas: agregasi monitoring per sumber (E-Meeting & Operasional). */
@@ -140,7 +159,12 @@ export async function getWorkTaskMonitoring(
     session: SessionPayload,
     filters: { from?: string; to?: string; sourceType?: string; q?: string; division?: string; focus?: string; page?: number; limit?: number }
 ) {
-    if (filters.sourceType && filters.sourceType !== WORK_TASK_SOURCE_APPOINTMENTS && filters.sourceType !== WORK_TASK_SOURCE_OPERATIONAL) {
+    if (
+        filters.sourceType &&
+        filters.sourceType !== WORK_TASK_SOURCE_APPOINTMENTS &&
+        filters.sourceType !== WORK_TASK_SOURCE_OPERATIONAL &&
+        filters.sourceType !== WORK_TASK_SOURCE_CAPA_INTERNAL
+    ) {
         const limit = Math.min(Math.max(filters.limit ?? 10, 1), 50);
         return {
             data: [],

@@ -34,8 +34,10 @@ import {
     type PantauTunggakanBulan,
 } from "@/features/employee/components/myTasksMonitor/helpers";
 
+import { CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
+
 type FocusTabKey = "" | PantauFocusFilter;
-type SourceTabKey = "" | "APPOINTMENTS" | "OPERASIONAL";
+type SourceTabKey = "" | "APPOINTMENTS" | "OPERASIONAL" | "CAPA_INTERNAL";
 
 const EMPTY_SUMMARY: PantauSummary = {
     totalEmployees: 0,
@@ -66,6 +68,7 @@ const SOURCE_TABS: Array<{ key: SourceTabKey; label: string }> = [
     { key: "", label: "Semua Sumber" },
     { key: "APPOINTMENTS", label: "E-Meeting" },
     { key: "OPERASIONAL", label: "Operasional" },
+    ...(CAPA_INTERNAL_ENABLED ? [{ key: "CAPA_INTERNAL" as const, label: "CAPA Internal" }] : []),
 ];
 
 export default function MeetingMonitorPage() {

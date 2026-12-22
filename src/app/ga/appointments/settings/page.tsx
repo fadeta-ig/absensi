@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Pencil, Loader2, Trash2, X, BellRing } from "lucide-react";
+import { Plus, Pencil, Loader2, Lock, Trash2, X, BellRing } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import FeedbackMessage from "@/components/ui/FeedbackMessage";
@@ -10,8 +10,11 @@ import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
 import MeetingMonitorCard from "./MeetingMonitorCard";
 import MeetingReceptionistCard from "./MeetingReceptionistCard";
+import CapaComingSoonCard from "@/features/employee/components/capa/CapaComingSoonCard";
+import CapaSettingsCard from "@/features/employee/components/capa/CapaSettingsCard";
+import { CAPA_COMING_SOON_SHORT_BADGE, CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
 
-type Tab = "rooms" | "reminder" | "monitor" | "receptionist";
+type Tab = "rooms" | "reminder" | "monitor" | "receptionist" | "capa";
 
 interface Room {
     id: string;
@@ -188,17 +191,37 @@ export default function GaAppointmentSettingsPage() {
                 </FeedbackMessage>
             )}
 
-            <div className="flex gap-1.5 border-b border-[var(--border)]">
-                {([["rooms", "Ruang Meeting"], ["reminder", "Pengingat Otomatis"], ["monitor", "Pemantau"], ["receptionist", "Resepsionis"]] as [Tab, string][]).map(([key, label]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        onClick={() => setTab(key)}
-                        className={`px-4 py-2.5 text-sm font-semibold min-h-11 ${tab === key ? "border-b-2 border-[var(--primary)] text-[var(--primary)]" : "text-[var(--text-muted)]"}`}
-                    >
-                        {label}
-                    </button>
-                ))}
+            <div className="flex flex-wrap gap-1.5 border-b border-[var(--border)]">
+                {([["rooms", "Ruang Meeting"], ["reminder", "Pengingat Otomatis"], ["monitor", "Pemantau"], ["receptionist", "Resepsionis"], ["capa", "Peran CAPA"]] as [Tab, string][]).map(([key, label]) => {
+                    const isLockedCapa = key === "capa" && !CAPA_INTERNAL_ENABLED;
+                    return (
+                        <button
+                            key={key}
+                            type="button"
+                            disabled={isLockedCapa}
+                            aria-disabled={isLockedCapa}
+                            title={isLockedCapa ? "CAPA Internal segera hadir dan masih dikunci sementara" : undefined}
+                            onClick={() => {
+                                if (!isLockedCapa) setTab(key);
+                            }}
+                            className={`px-4 py-2.5 text-sm font-semibold min-h-11 inline-flex items-center gap-1.5 ${
+                                isLockedCapa
+                                    ? "text-[var(--text-muted)] opacity-60 cursor-not-allowed"
+                                    : tab === key
+                                      ? "border-b-2 border-[var(--primary)] text-[var(--primary)]"
+                                      : "text-[var(--text-muted)]"
+                            }`}
+                        >
+                            {isLockedCapa && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
+                            <span>{label}</span>
+                            {isLockedCapa && (
+                                <span className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold bg-[var(--secondary)] border border-[var(--border)]">
+                                    {CAPA_COMING_SOON_SHORT_BADGE}
+                                </span>
+                            )}
+                        </button>
+                    );
+                })}
             </div>
 
             {tab === "rooms" && (
@@ -338,6 +361,11 @@ export default function GaAppointmentSettingsPage() {
                         Tanpa hak paksa-bentrok dan tanpa kelola master.
                     </p>
                     <MeetingReceptionistCard />
+                </div>
+            )}
+            {tab === "capa" && (
+                <div className="card p-4 space-y-3">
+                    {CAPA_INTERNAL_ENABLED ? <CapaSettingsCard /> : <CapaComingSoonCard variant="settings" />}
                 </div>
             )}
         </div>

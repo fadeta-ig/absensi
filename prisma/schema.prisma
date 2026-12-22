@@ -94,6 +94,11 @@ model Employee {
   equipmentInspectionsApproved EquipmentInspection[] @relation("EquipmentInspectionApprovedBy")
   stressmeterCheckins          StressmeterCheckin[]
   greetingQuotes               EmployeeGreetingQuote[]
+  capaMade                     CapaDocument[]                     @relation("CapaMaker")
+  capaAudited                  CapaDocument[]                     @relation("CapaAuditor")
+  capaAuditee                  CapaDocument[]                     @relation("CapaAuditee")
+  capaKnownBy                  CapaDocument[]                     @relation("CapaKnownBy")
+  capaPicItems                 CapaItem[]                         @relation("CapaItemPic")
 
   @@index([managerId], map: "employees_manager_id_fkey")
   @@index([shiftId], map: "employees_shift_id_fkey")
@@ -2242,10 +2247,11 @@ model MeetingTask {
   /// Konteks meeting sumber; NULL untuk task yang lahir di luar meeting
   /// (mis. OPERASIONAL dari submodul Tambah Task).
   appointmentId      String?   @map("appointment_id")
-  /// Sumber task untuk modul My Task: APPOINTMENTS (E-Meeting), OPERASIONAL, ASSET_TICKET.
+  /// Sumber task untuk modul My Task: APPOINTMENTS (E-Meeting), OPERASIONAL, ASSET_TICKET, CAPA_INTERNAL.
   sourceType         String    @default("APPOINTMENTS") @map("source_type") @db.VarChar(50)
   /// ID konteks di modul sumber; untuk APPOINTMENTS sama dengan appointmentId,
-  /// untuk OPERASIONAL sama dengan id task itu sendiri, untuk ASSET_TICKET sama dengan assetTicket.id.
+  /// untuk OPERASIONAL sama dengan id task itu sendiri, untuk ASSET_TICKET sama dengan assetTicket.id,
+  /// untuk CAPA_INTERNAL sama dengan capaDocument.id.
   sourceId           String?   @map("source_id")
   title              String    @db.VarChar(200)
   detail             String?   @map("detail") @db.Text
@@ -2261,6 +2267,7 @@ model MeetingTask {
   assigner    Employee?           @relation("MeetingTaskAssigner", fields: [assignerEmployeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
   createdBy   UserAccount?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   assetTicket AssetTicket?        @relation("AssetTicketActiveTask")
+  capaItem    CapaItem?           @relation("CapaItemActiveTask")
 
   assignees         MeetingTaskAssignee[]
   deadlineHistory   MeetingTaskDeadlineHistory[]
@@ -2436,4 +2443,174 @@ model StressmeterAnonymousShare {
   @@index([submittedWibDate], map: "idx_anon_share_wib_date")
   @@index([status, submittedWibDate], map: "idx_anon_share_status_date")
   @@map("stressmeter_anonymous_shares")
+}
+
+// ─── CAPA (Corrective and Preventive Action) ─────────────────────
+// Dokumen CAPA mengikuti formulir MKI/QA/R/011 dengan kode wajib
+// `<COMPANY>/<DEPT>/<CAT>/<YYYYMMDD>/<SEQ5+>` berbasis BIGINT global
+// tanpa reset dan usia dokumen 30 Hari Kerja (Senin–Sabtu).
+enum CapaKind {
+  INTERNAL
+  EXTERNAL
+}
+
+enum CapaDocumentStatus {
+  PENDING_QA_RELEASE
+  RETURNED_TO_MAKER
+  AWAITING_MATRIX
+  MATRIX_UNDER_REVIEW
+  MATRIX_REVISION
+  IN_PROGRESS
+  AWAITING_QA_FINAL
+  CLOSED
+  REISSUED
+  CANCELLED
+}
+
+enum CapaFindingCategory {
+  OBSERVASI
+  MINOR
+  MAJOR
+  KRITIKAL
+}
+
+enum CapaItemStatus {
+  PENDING_MATRIX
+  MATRIX_SUBMITTED
+  IN_PROGRESS
+  SUBMITTED
+  COMPLETED
+  CANCELLED
+}
+
+model CapaSequence {
+  scope     String   @id @db.VarChar(50)
+  lastValue BigInt   @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("capa_sequences")
+}
+
+model CapaDocument {
+  id                   String             @id @default(uuid())
+  kind                 CapaKind           @default(INTERNAL)
+  companyCode          String             @default("MKI") @map("company_code") @db.VarChar(20)
+  docDepartmentCode    String             @default("QA") @map("doc_department_code") @db.VarChar(20)
+  docCategoryCode      String             @default("R") @map("doc_category_code") @db.VarChar(20)
+  sequenceNumber       BigInt?            @unique(map: "uq_capa_doc_sequence") @map("sequence_number")
+  capaCode             String?            @unique(map: "uq_capa_doc_code") @map("capa_code") @db.VarChar(80)
+  formDocNumber        String             @default("MKI/QA/R/011") @map("form_doc_number") @db.VarChar(50)
+  formRevision         String             @default("00") @map("form_revision") @db.VarChar(20)
+  formEffectiveDate    String             @default("02/01/25") @map("form_effective_date") @db.VarChar(20)
+  purpose              String             @db.VarChar(300)
+  auditDate            DateTime           @map("audit_date")
+  auditDateWib         String             @map("audit_date_wib") @db.VarChar(10)
+  status               CapaDocumentStatus @default(PENDING_QA_RELEASE)
+  makerEmployeeId      String             @map("maker_employee_id")
+  auditorEmployeeId    String             @map("auditor_employee_id")
+  auditeeEmployeeId    String             @map("auditee_employee_id")
+  knownByEmployeeId    String?            @map("known_by_employee_id")
+  qaReleasedByEmployeeId String?          @map("qa_released_by_employee_id")
+  qaReleasedByName     String?            @map("qa_released_by_name") @db.VarChar(191)
+  qaReleasedAt         DateTime?          @map("qa_released_at")
+  qaReleaseNote        String?            @map("qa_release_note") @db.Text
+  releasedDateWib      String?            @map("released_date_wib") @db.VarChar(10)
+  dueDateWib           String?            @map("due_date_wib") @db.VarChar(10)
+  dueAt                DateTime?          @map("due_at")
+  qaReturnNote         String?            @map("qa_return_note") @db.Text
+  matrixSubmittedAt    DateTime?          @map("matrix_submitted_at")
+  matrixReviewedAt     DateTime?          @map("matrix_reviewed_at")
+  matrixReviewNote     String?            @map("matrix_review_note") @db.Text
+  auditorCompletedAt   DateTime?          @map("auditor_completed_at")
+  finalVerifiedByEmployeeId String?       @map("final_verified_by_employee_id")
+  finalVerifiedByName  String?            @map("final_verified_by_name") @db.VarChar(191)
+  finalVerifiedAt      DateTime?          @map("final_verified_at")
+  finalVerifyNote      String?            @map("final_verify_note") @db.Text
+  finalSignaturePath   String?            @map("final_signature_path") @db.VarChar(500)
+  reissuedFromId       String?            @unique(map: "uq_capa_reissued_from") @map("reissued_from_id")
+  reissueCount         Int                @default(0) @map("reissue_count")
+  reissueReason        String?            @map("reissue_reason") @db.Text
+  closedAt             DateTime?          @map("closed_at")
+  cancelReason         String?            @map("cancel_reason") @db.Text
+  createdByUserId      String?            @map("created_by_user_id")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  maker         Employee        @relation("CapaMaker", fields: [makerEmployeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
+  auditor       Employee        @relation("CapaAuditor", fields: [auditorEmployeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
+  auditee       Employee        @relation("CapaAuditee", fields: [auditeeEmployeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
+  knownBy       Employee?       @relation("CapaKnownBy", fields: [knownByEmployeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
+  reissuedFrom  CapaDocument?   @relation("CapaReissueChain", fields: [reissuedFromId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  reissuedChild CapaDocument?   @relation("CapaReissueChain")
+  items         CapaItem[]
+  histories     CapaHistory[]
+  reminderLogs  CapaReminderLog[]
+
+  @@index([status], map: "idx_capa_doc_status")
+  @@index([makerEmployeeId], map: "idx_capa_doc_maker")
+  @@index([auditorEmployeeId], map: "idx_capa_doc_auditor")
+  @@index([auditeeEmployeeId], map: "idx_capa_doc_auditee")
+  @@index([knownByEmployeeId], map: "idx_capa_doc_known_by")
+  @@index([dueAt], map: "idx_capa_doc_due_at")
+  @@index([kind, status], map: "idx_capa_doc_kind_status")
+  @@map("capa_documents")
+}
+
+model CapaItem {
+  id                   String              @id @default(uuid())
+  capaId               String              @map("capa_id")
+  itemNo               Int                 @map("item_no")
+  finding              String              @db.Text
+  category             CapaFindingCategory
+  requirement          String              @db.Text
+  rootCauseAnalysis    String?             @map("root_cause_analysis") @db.Text
+  correctiveAction     String?             @map("corrective_action") @db.Text
+  preventiveAction     String?             @map("preventive_action") @db.Text
+  picEmployeeId        String?             @map("pic_employee_id")
+  dueDateWib           String?             @map("due_date_wib") @db.VarChar(10)
+  dueAt                DateTime?           @map("due_at")
+  status               CapaItemStatus      @default(PENDING_MATRIX)
+  meetingTaskId        String?             @unique(map: "uq_capa_item_meeting_task") @map("meeting_task_id")
+  completedAt          DateTime?           @map("completed_at")
+  verifiedByEmployeeId String?             @map("verified_by_employee_id")
+  createdAt            DateTime            @default(now()) @map("created_at")
+  updatedAt            DateTime            @updatedAt @map("updated_at")
+
+  capa        CapaDocument @relation(fields: [capaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  pic         Employee?    @relation("CapaItemPic", fields: [picEmployeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
+  meetingTask MeetingTask? @relation("CapaItemActiveTask", fields: [meetingTaskId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([capaId, itemNo], map: "uq_capa_item_no")
+  @@index([picEmployeeId], map: "idx_capa_item_pic")
+  @@map("capa_items")
+}
+
+model CapaHistory {
+  id              String   @id @default(uuid())
+  capaId          String   @map("capa_id")
+  action          String   @db.VarChar(60)
+  fromStatus      String?  @map("from_status") @db.VarChar(40)
+  toStatus        String?  @map("to_status") @db.VarChar(40)
+  actorEmployeeId String?  @map("actor_employee_id")
+  actorName       String   @map("actor_name") @db.VarChar(191)
+  note            String?  @db.Text
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  capa CapaDocument @relation(fields: [capaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([capaId, createdAt], map: "idx_capa_history_capa_time")
+  @@map("capa_histories")
+}
+
+model CapaReminderLog {
+  id         String   @id @default(uuid())
+  capaId     String   @map("capa_id")
+  employeeId String   @map("employee_id")
+  milestone  String   @db.VarChar(40)
+  sentAt     DateTime @default(now()) @map("sent_at")
+
+  capa CapaDocument @relation(fields: [capaId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([capaId, employeeId, milestone], map: "uq_capa_reminder_unique")
+  @@map("capa_reminder_logs")
 }
