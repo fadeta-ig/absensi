@@ -4,7 +4,7 @@
 > **Source of Truth**: `prisma/schema.prisma` and live database tables.  
 > **Last Verified**: 2026-12-22
 
-Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **110 model Prisma** dan **37 enum**; setiap model dipetakan ke tabel fisik.
+Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **116 model Prisma** dan **38 enum**; setiap model dipetakan ke tabel fisik.
 
 
 ---
@@ -15,13 +15,13 @@ Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Pr
 - **ORM / Schema Tool**: Prisma ORM 6.19.2 (`provider = "mysql"`)
 - **Connection URI**: Dikonfigurasi via environment variable `DATABASE_URL` (`mysql://USER:PASSWORD@HOST:3306/DATABASE`).
 - **Penyimpanan Berkas BAST (Disk + Fallback MediumBlob)**: Upload BAST baru disimpan ke disk lokal `/storage/bast-documents/` melalui kolom `file_path` (batas default 5MB via `AppSetting` `upload.bast.maxMb`), sementara data historis pada kolom `file_data` (`MediumBlob`, maksimal 16MB) di tabel `asset_bast_documents` tetap didukung sebagai fallback baca.
-- **Penyimpanan Berkas Disk Fisik**: Seluruh unggahan file modern disimpan di direktori filesystem lokal `/storage/` (`visit-photos/`, `bast-documents/`, `cleaning-evidence/`, `equipment-evidence/`, `equipment-qc-evidence/`, `task-submissions/`, `attendance-photos/`, `avatars/`, `leave-attachments/`, `signatures/`, `capa-signatures/`) dan berkas unggahan umum di `/public/uploads/`.
+- **Penyimpanan Berkas Disk Fisik**: Seluruh unggahan file modern disimpan di direktori filesystem lokal `/storage/` (`visit-photos/`, `bast-documents/`, `cleaning-evidence/`, `equipment-evidence/`, `equipment-qc-evidence/`, `task-submissions/`, `attendance-photos/`, `avatars/`, `leave-attachments/`, `signatures/`, `capa-signatures/`, `spt-scans/`) dan berkas unggahan umum di `/public/uploads/`.
 
 ---
 
 ## 2. Comprehensive Model & Table Catalog
 
-Basis data terdiri dari **110 model Prisma** yang dipetakan ke tabel fisik melalui deklarasi `@@map` pada schema Prisma:
+Basis data terdiri dari **116 model Prisma** yang dipetakan ke tabel fisik melalui deklarasi `@@map` pada schema Prisma:
 
 ### A. Autentikasi & RBAC (7 Model)
 1. `UserAccount` (`user_accounts`): Akun pengguna aplikasi. Kolom penting: `id`, `username`, `email`, `password_hash`, `session_version`, `is_active`, `employee_id`, `home_quick_actions` (JSON array ID modul kustom 1–7 item untuk Menu Cepat `/employee`; `NULL` = bawaan sistem).
@@ -213,6 +213,19 @@ RBAC: tanpa permission baru. Karyawan internal memakai `employee.self` + `employ
 5. `CapaReminderLog` (`capa_reminder_logs`): Idempotensi reminder cron 30 HK per `(capaId, employeeId, milestone)` (`H-7`, `H-3`, `H-1`, `H-0`, `OVERDUE-YYYY-MM-DD`).
 6. Enum: `CapaKind` (`INTERNAL`, `EXTERNAL`), `CapaDocumentStatus` (`PENDING_QA_RELEASE`, `RETURNED_TO_MAKER`, `AWAITING_MATRIX`, `MATRIX_UNDER_REVIEW`, `MATRIX_REVISION`, `IN_PROGRESS`, `AWAITING_QA_FINAL`, `CLOSED`, `REISSUED`, `CANCELLED`), `CapaFindingCategory` (`OBSERVASI`, `MINOR`, `MAJOR`, `KRITIKAL`), `CapaItemStatus` (`PENDING_MATRIX`, `MATRIX_SUBMITTED`, `IN_PROGRESS`, `SUBMITTED`, `COMPLETED`, `CANCELLED`).
 7. Config & Storage: `AppSetting` `capa.qaOfficers` (JSON array maks 20 `employeeId`) dan `capa.qualityHeads` (JSON array maks 10 `employeeId`, cache 60 detik); tanda tangan pengesahan akhir disimpan sebagai berkas PNG tervalidasi magic-byte di `storage/capa-signatures/<capaId>/quality-head-<uuid>.png` (maks 512 KB).
+
+## 9. Surat Perintah Tugas / SPT & Lampiran Biaya Perjalanan Dinas (6 Model + 1 Enum, 2026-12-22)
+
+> **Catatan Skema Aditif**: Keenam tabel SPT di bawah ini 100% aditif (tidak mengubah kolom fisik pada `employees` maupun `positions`; relasi balik di Prisma bersifat virtual).
+
+1. `SptAllowanceTier` (`spt_allowance_tiers`): Master golongan tarif harian perjalanan dinas (`name` unik, `shortLabel`, `incentiveAmount`, `mealBreakfast`, `mealLunch`, `mealDinner`, `sortOrder`, `isActive`). Diisi otomatis (idempoten) oleh `ensureDefaultSptTiers()` pada pemakaian pertama (7 golongan default sesuai tabel tarif fisik WIG: Direksi, General Manager `275k/75k×3`, Deputy General Manager `200k/50k×3`, Manager, Assistant Manager, Supervisor `140k/40k×3`, Staff/Pelaksana).
+2. `SptPositionTierMapping` (`spt_position_tier_mappings`): Pemetaan 1:1 `positionId` (`@unique`, FK ke `Position.id` `onDelete: Cascade`) → `tierId` (FK ke `SptAllowanceTier.id` `onDelete: Cascade`). Memisahkan struktur tarif SPT dari tabel `positions` (yang tidak memiliki kolom grade/level).
+3. `SptSequence` (`spt_sequences`): Counter nomor surat tahunan per perusahaan (`[companyCode, year]` unik; `lastValue Int`), dikunci atomik via `INSERT IGNORE` + `SELECT ... FOR UPDATE` + `increment: 1` saat penerbitan SPT, dan nilai awalnya dapat dikonfigurasi oleh `WIG001` agar meneruskan nomor arsip kertas manual.
+4. `SptDocument` (`spt_documents`): Dokumen induk SPT (`companyCode`: `"WIG"` | `"MKI"`, `sequenceNumber?`, `letterNumber? @unique` format `<SEQ2>/SPT/HR/<WIG|MKI>/<ROMAWI>/<TAHUN>`, `isManualNumber`, `status: SptStatus`, `issueCity`, `issueDateWib`, `consideringText`, `purpose`, `destination`, `startDateWib`, `endDateWib`, `purposeDisplayText?`, snapshot penanda tangan `signerEmployeeId?`/`signerNameFull`/`signerNameSignature`/`signerNip`/`signerPosition`, pengaturan kotak paraf `showParafBox`/`parafRolesJson`, opsi lampiran biaya `includeCostAttachment`/`attachmentTitle?`/`grandTotal`, metadata scan TTD basah `signedScanPath?`/`signedScanFileName?`/`signedScanMimeType?`/`signedScanUploadedAt?`, `issuedAt?`/`completedAt?`/`cancelledAt?`/`cancelReason?`/`notes?`, `createdByUserId`).
+5. `SptAssignee` (`spt_assignees`): Daftar penerima tugas per dokumen (`[sptId, employeeId]` unik; `sortOrder`, snapshot `displayName`, `shortName`, `positionName`, `componentRoleLabel`, `tierId?`, `tierNameSnapshot?`, `subtotal`). Nilai snapshot tidak berubah saat master `Employee`/`Position` atau golongan tarif diubah di kemudian hari.
+6. `SptDailyCost` (`spt_daily_costs`): Rincian biaya harian per penerima per tanggal WIB (`[sptId, assigneeId, costDateWib]` unik; `incentive`, `mealBreakfast`, `mealLunch`, `mealDinner`, `rowTotal` — seluruh `rowTotal`, `assignee.subtotal`, dan `document.grandTotal` dihitung ulang secara otoritatif di server).
+7. Enum: `SptStatus` (`DRAFT`, `ISSUED`, `COMPLETED`, `CANCELLED`).
+8. Config & Storage: `AppSetting` `spt.companySettings` (JSON konfigurasi per perusahaan `WIG` & `MKI`: nama perusahaan, alamat kop, telepon, kota default, kalimat `Menimbang`, default penanda tangan, dan default daftar jabatan Kotak Paraf); scan berkas TTD basah tersimpan privat di `storage/spt-scans/<sptId>/scan-<uuid>.<ext>` (PDF/JPG/PNG/WEBP, maks 10 MB, tervalidasi magic-byte via `@/lib/fileMagic`).
 
 ---
 

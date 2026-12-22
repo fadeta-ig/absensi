@@ -40,7 +40,7 @@ Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragi
 ## 4. Prasyarat Pengujian API (`tests/api/`)
 
 - **Gotcha**: Menjalankan `npm test` atau `npx vitest run tests/api/` saat server lokal offline akan menyebabkan **7 suite live-HTTP** di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) gagal dengan error `ECONNREFUSED ::1:3000`.
-- **Alasan**: Ke-7 suite tersebut menggunakan `tests/utils/apiTestHelper.ts` yang melakukan panggilan `fetch()` nyata ke `http://localhost:3000/api`, sedangkan 35 suite lainnya di `tests/api/` menggunakan mock in-process (`vi.mock`).
+- **Alasan**: Ke-7 suite tersebut menggunakan `tests/utils/apiTestHelper.ts` yang melakukan panggilan `fetch()` nyata ke `http://localhost:3000/api`, sedangkan 36 suite lainnya di `tests/api/` menggunakan mock in-process (`vi.mock`).
 - **Solusi**: Jika ingin menjalankan seluruh test suite termasuk live-HTTP API tests, pastikan server dev `npm run dev` sudah aktif di port 3000 terlebih dahulu. Untuk unit/mock test backend tanpa server, jalankan `npx vitest run tests/services/` atau `npx vitest run tests/utils/`.
 
 ---

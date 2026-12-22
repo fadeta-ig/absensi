@@ -124,7 +124,7 @@ Berikut daftar perintah yang terkonfigurasi pada `package.json`:
    ```
 3. **Menjalankan Test API Endpoint (`tests/api/`)**:
    > [!IMPORTANT]
-   > 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) melakukan panggilan HTTP `fetch` nyata ke `http://localhost:3000/api` (via `apiTestHelper.ts`). Pastikan server Next.js aktif pada terminal terpisah (`npm run dev` atau `npm start`) sebelum mengeksekusi ke-7 suite tersebut; 35 suite lainnya di `tests/api/` menggunakan mock in-process.
+   > 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) melakukan panggilan HTTP `fetch` nyata ke `http://localhost:3000/api` (via `apiTestHelper.ts`). Pastikan server Next.js aktif pada terminal terpisah (`npm run dev` atau `npm start`) sebelum mengeksekusi ke-7 suite tersebut; 36 suite lainnya di `tests/api/` menggunakan mock in-process.
 
 ---
 

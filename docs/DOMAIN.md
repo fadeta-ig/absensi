@@ -2,7 +2,7 @@
 
 > **Purpose**: Business/domain knowledge.  
 > **Source of Truth**: Business services logic, calculations, and domain workflows.  
-> **Last Verified**: 2026-12-15
+> **Last Verified**: 2026-12-22
 
 Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan relasi utama dalam ekosistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -148,6 +148,12 @@ Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan
 - **CAPA Ulang Overdue**: Jika melewati `dueDateWib` (> 30 HK), cron harian mengirim peringatan ke Auditee/Auditor/PIC & QA, dan `Tim QA/APJ` dapat mengklik *Terbitkan CAPA Ulang* untuk membuat dokumen turunan dengan nomor urut baru + tenggat 30 HK baru sambil membatalkan task terbuka pada dokumen lama (`REISSUED`).
 - **Monitoring & Integrasi**: Item `CAPA_INTERNAL` otomatis masuk ke *Pantau Tugas* (`/employee/my-tasks/monitoring`) serta reminder harian 07:00 WIB (`/api/cron/meeting-task-reminder`) dan bell notifikasi karyawan (`/api/notifications/employee`).
 
+### N. Surat Perintah Tugas (SPT) & Lampiran Biaya Perjalanan Dinas (`WIG001`-only)
+- **Format Penomoran & Counter Tahunan**: Nomor surat resmi berformat `<SEQ2>/SPT/HR/<WIG|MKI>/<ROMAWI>/<TAHUN>` (contoh `22/SPT/HR/WIG/XII/2026`, `<SEQ2>` minimal 2 digit nol-kiri) menggunakan counter atomik `SptSequence` per kombinasi `(companyCode, year)` yang mereset otomatis setiap pergantian tahun. Nilai counter terakhir dapat diatur manual oleh `WIG001` agar meneruskan nomor arsip fisik; opsi nomor manual (`isManualNumber: true`) juga didukung dengan jaminan keunikan global `letterNumber`.
+- **Golongan Tarif & Snapshot**: Karena master `positions` tidak memiliki kolom grade/level, pemetaan tarif memakai `SptAllowanceTier` (4 komponen: `incentive`, `mealBreakfast`, `mealLunch`, `mealDinner`) dan `SptPositionTierMapping` (`positionId` → `tierId`). Saat SPT disimpan, seluruh nama tampil, nama ringkas (`stripGelar`), jabatan, label komponen, golongan, dan nominal harian disalin sebagai snapshot ke `SptAssignee` & `SptDailyCost` agar arsip historis tidak berubah saat master data diperbarui.
+- **Kalkulasi Biaya Otoritatif**: Server selalu menghitung ulang `rowTotal = incentive + mealBreakfast + mealLunch + mealDinner`, `assignee.subtotal = Σ rowTotal`, `columnTotals`, dan `document.grandTotal = Σ rowTotal` (mencegah ketidaksesuaian jumlah manual antar baris/kolom).
+- **Siklus & Integritas Audit**: Status `DRAFT` (boleh diubah/dihapus permanen) → `ISSUED` (memperoleh nomor surat resmi, ruang cetak TTD manual/basah + Kotak Paraf) → `COMPLETED` (otomatis ketika scan TTD basah diunggah ke `storage/spt-scans/`) atau `CANCELLED` (wajib alasan ≥5 karakter). Dokumen selain `DRAFT` tidak pernah dihapus permanen (`409`).
+
 ---
 
 ## 2. Important Business Relationships & Cardinality
@@ -164,3 +170,4 @@ Dokumen ini memetakan konsep domain, terminologi bisnis, aturan operasional, dan
 10. `UserAccount` * ── * `Role` * ── * `Permission` [RBAC Many-to-Many]
 11. `EquipmentTemplate` 1 ── * `EquipmentUnit` 1 ── * `EquipmentInspection` 1 ── * `EquipmentInspectionItem`
 12. `CapaDocument` 1 ── * `CapaItem` 1 ── 0..1 `MeetingTask` (`sourceType: "CAPA_INTERNAL"`); `CapaDocument` 0..1 ── 0..1 `CapaDocument` (rantai `REISSUED`)
+13. `SptAllowanceTier` 1 ── * `SptPositionTierMapping` 0..1 ── 1 `Position`; `SptDocument` 1 ── * `SptAssignee` 1 ── * `SptDailyCost` (`Employee` sebagai penanda tangan & penerima tugas)

@@ -2,7 +2,7 @@
 
 > **Purpose**: Alur sistem end-to-end utama (Data & Request Flows).  
 > **Source of Truth**: Alur navigasi UI, route handler API, dan service bisnis terpadu.  
-> **Last Verified**: 2026-12-15
+> **Last Verified**: 2026-12-22
 
 Dokumen ini memetakan alur kerja utama (*end-to-end user & data flows*) yang melintasi berbagai lapisan arsitektur platform dari interaksi pengguna, transport API, logika bisnis, hingga persistensi database.
 
@@ -348,3 +348,29 @@ Rujukan: `src/lib/services/stressmeterService.ts`, `src/lib/services/greetingSet
 4. **Tahap 4 (Verifikasi Akhir Kepala Quality & Ekspor PDF)**: Ketika semua item selesai, anggota `capa.qualityHeads` mengesahkan dokumen dengan tanda tangan digital (tersimpan di `storage/capa-signatures/`) untuk menutup dokumen (`CLOSED`), lalu dokumen resmi ≥2 halaman format `MKI/QA/R/011` atau `WIG/QA/R/011` dapat diunduh melalui `exportCapaPdf.ts`. Apabila dokumen aktif melewati 30 HK, QA mengklik **Terbitkan CAPA Ulang** (`POST /api/capa/[id]/reissue`).
 
 Rujukan: `src/lib/services/capa/`, `src/lib/exportCapaPdf.ts`, `src/app/employee/capa/`, `src/features/employee/components/capa/`, `tests/capa-working-days.test.ts`, `tests/capa-workflow-service.test.ts`, `tests/capa-pdf.test.ts`.
+
+---
+
+## 13. Flow: Surat Perintah Tugas (SPT), Cetak PDF TTD Basah, & Arsip Scan (`WIG001`-only)
+
+```text
+[ WIG001 (HR) ]                   [ /dashboard/surat-tugas ]              [ /api/surat-tugas/* & service.ts ]
+       │                                      │                                        │
+       │── 1. Buka /create ──────────────────>│── GET /api/surat-tugas/bootstrap ─────>│── Auto-seed tier default + master karyawan/jabatan
+       │── 2. Pilih PT (WIG/MKI), penerima,  │                                        │
+       │      tanggal, & rincian biaya harian │                                        │
+       │── 3. Simpan Draft / Terbitkan ──────>│── POST /api/surat-tugas ──────────────>│── Validasi Zod + lock SptSequence (jika ISSUED)
+       │                                      │                                        │── Hitung ulang total server + simpan snapshot
+       │<── 4. Detail SPT (/surat-tugas/[id])─│<── Detail DTO + columnTotals ──────────│
+       │── 5. Klik "Unduh PDF Siap Cetak" ───>│── exportSptPdf.ts (client jsPDF) ─────>│── PDF A4 2+ Hal. (Kop + SPT + Paraf + Lampiran)
+       │── 6. Cetak fisik & TTD/Paraf basah   │                                        │
+       │── 7. Unggah Scan TTD Basah (ops.) ──>│── POST /api/surat-tugas/[id]/scan ────>│── Cek magic-byte (≤10MB) -> storage/spt-scans/
+       │                                      │                                        │── Status otomatis ISSUED -> COMPLETED + AuditLog
+```
+
+1. **Inisialisasi & Auto-Mapping Master Data**: Saat `WIG001` membuka `/dashboard/surat-tugas/create`, endpoint `bootstrap` memastikan 7 golongan tarif bawaan & pemetaan jabatan awal tersedia (`ensureDefaultSptTiers`) lalu menyuplai karyawan aktif, jabatan, profil kop `WIG`/`MKI`, dan nomor urut berikutnya.
+2. **Penyusunan & Kalkulasi Biaya Harian**: Pemilihan karyawan otomatis mengisi nama lengkap, nama ringkas (`stripGelar`), jabatan, label komponen, serta tarif golongan; rentang tanggal surat otomatis menghasilkan matriks harian (`Insentif`, `Makan Pagi`, `Siang`, `Malam`) yang dapat dicentang/diubah per baris atau dinonaktifkan seluruhnya (`includeCostAttachment: false`).
+3. **Penerbitan Atomik & Cetak PDF Fisik**: Menyimpan sebagai `ISSUED` (langsung saat buat atau via `PATCH action: "ISSUE"` dari `DRAFT`) mengunci baris `SptSequence` dengan `SELECT ... FOR UPDATE`, menerbitkan nomor `<SEQ2>/SPT/HR/<WIG|MKI>/<ROMAWI>/<TAHUN>`, dan menyimpan seluruh snapshot & total otoritatif server. Dari halaman detail atau daftar, `exportSptPdf.ts` mencetak PDF A4 Portrait siap tanda tangan basah (ruang TTD kosong + tabel Kotak Paraf berbingkai di Hal. 1, Lampiran Biaya + Rekapitulasi di Hal. 2+).
+4. **Arsip Scan TTD Basah & Audit Trail**: Setelah surat dicetak dan ditandatangani secara fisik, `WIG001` dapat mengunggah hasil pindaian (PDF/JPG/PNG/WEBP ≤10MB) melalui `POST /api/surat-tugas/[id]/scan` untuk menyimpannya di `storage/spt-scans/` dan menaikkan status menjadi `COMPLETED`. Pembatalan surat terbit wajib menyertakan alasan (`CANCELLED`), tanpa penghapusan fisik agar riwayat penomoran tetap utuh.
+
+Rujukan: `src/lib/services/spt/`, `src/lib/validations/sptSchemas.ts`, `src/lib/exportSptPdf.ts`, `src/app/api/surat-tugas/`, `src/app/dashboard/surat-tugas/`, `tests/services/sptService.test.ts`, `tests/api/sptRoutesRbac.test.ts`, `tests/spt-pdf.test.ts`.

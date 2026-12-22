@@ -2,7 +2,7 @@
 
 > **Purpose**: What this project is and what it does.  
 > **Source of Truth**: Repository scope, `package.json`, and business capabilities.  
-> **Last Verified**: 2026-12-15  
+> **Last Verified**: 2026-12-22  
 
 ## 1. Project Purpose
 
@@ -50,6 +50,7 @@ Aplikasi melayani 5 kelompok peran utama:
 - **Kalkulator BPJS**: Simulasi dan pemotongan otomatis iuran BPJS Kesehatan (4% pemberi kerja, 1% pekerja) & Ketenagakerjaan (JKK, JKM, JHT, JP).
 - **Perhitungan PPh 21 Modern**: Mengimplementasikan Tarif Efektif Rata-rata (TER) kategori A, B, C dan tarif Pasal 17 UU HPP per 2024.
 - **Penerbitan Slip Gaji PDF**: Generator slip gaji otomatis yang dapat diunduh langsung oleh karyawan.
+- **Surat Perintah Tugas (SPT) & Lampiran Biaya Perjalanan Dinas**: Modul khusus `WIG001` (`/dashboard/surat-tugas`) untuk menyusun SPT resmi kop WIG/MKI, menghitung biaya insentif & uang makan harian berbasis golongan tarif, mencetak PDF 2+ halaman siap TTD basah + Kotak Paraf, serta mengarsipkan scan TTD basah.
 
 ### D. Field Client Visits (Kunjungan Klien)
 - **Pelaporan Kunjungan**: Pencatatan lokasi target, alamat klien, koordinat GPS saat clock-in/out, serta ringkasan hasil kunjungan.
@@ -79,4 +80,4 @@ Aplikasi melayani 5 kelompok peran utama:
 
 - **Status Rilis**: Fase Produksi Aktif / Internal Enterprise (Versi `0.1.0`).
 - **Framework Utama**: Next.js 16.1.6 (Webpack runtime), React 19.2.3, Prisma 6.19.2, MariaDB 10.11.
-- **Kelengkapan Fitur**: Modul HR, GA, Outsource, Cleaning, dan Portal Karyawan aktif beroperasi pada 5 portal terproteksi (`/dashboard`, `/ga`, `/employee`, `/outsource`, `/cleaning`) dengan **110 model Prisma**, **37 enum**, dan **110 tabel basis data**.
+- **Kelengkapan Fitur**: Modul HR, GA, Outsource, Cleaning, dan Portal Karyawan aktif beroperasi pada 5 portal terproteksi (`/dashboard`, `/ga`, `/employee`, `/outsource`, `/cleaning`) dengan **116 model Prisma**, **38 enum**, dan **116 tabel basis data**.

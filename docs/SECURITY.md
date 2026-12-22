@@ -2,7 +2,7 @@
 
 > **Purpose**: Security architecture and rules.  
 > **Source of Truth**: Authentication, authorization, PII encryption, and security middleware in `src/lib/`.  
-> **Last Verified**: 2026-12-15
+> **Last Verified**: 2026-12-22
 
 Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penanganan rahasia (*secrets handling*), dan praktik yang dilarang pada sistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -90,6 +90,10 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
   - **Pemisahan Peran (*Separation of Duties*)**: Daftar **Tim QA/APJ** (`AppSetting` `capa.qaOfficers`, maks 20) terpisah secara struktural dari daftar **Kepala Bagian Quality** (`AppSetting` `capa.qualityHeads`, maks 10). QA/APJ memverifikasi awal & merilis Nomor CAPA serta menerbitkan CAPA Ulang, namun **ditolak `403`** jika mencoba menandatangani verifikasi akhir Halaman 2 kecuali terdaftar pula di `capa.qualityHeads`. Penunjukan kedua daftar peran dibatasi eksklusif untuk `WIG001` (`hr.manage`), `WIG002` (`ga.manage`), atau `SUPER_ADMIN`.
   - **Integritas Auditor–PIC**: `Auditee` tidak dapat menunjuk `Auditor` dokumen menjadi `PIC` pelaksana (`422`) maupun melebihi batas 30 HK dokumen (`422`), sehingga Auditor tidak memverifikasi hasil pekerjaannya sendiri.
   - **Tanda Tangan & Lampiran**: Tanda tangan akhir Kepala Bagian Quality diverifikasi PNG magic-byte, ukuran ≤ 512 KB, dan disimpan dengan path traversal guard di `storage/capa-signatures/`; akses dokumen & lampiran `CAPA_INTERNAL` dibatasi hanya kepada Maker, Auditor, Auditee, Mengetahui, PIC terkait, Tim QA/APJ, Kepala Bagian Quality, Pemantau Tugas (`meeting.topViewers`), dan admin pengaturan.
+- **Boundary Surat Perintah Tugas / SPT (`/dashboard/surat-tugas` & `/api/surat-tugas/**`)**:
+  - **Eksklusif `WIG001`**: Seluruh 8 endpoint `/api/surat-tugas/**` dan tampilan UI/sidebar `/dashboard/surat-tugas` hanya mengizinkan `session.username === "WIG001"` **dan** `session.permissions.includes("hr.manage")` (`isSptManager` di `src/lib/services/spt/types.ts`). Akun `HR_ADMIN`/`SUPER_ADMIN` lain maupun karyawan menerima `403 Forbidden`.
+  - **Penyimpanan Privat Scan TTD Basah**: Berkas pindaian SPT bertanda tangan basah disimpan di luar `public/` pada `storage/spt-scans/<sptId>/scan-<uuid>.<ext>`, dijaga pre-check `Content-Length` (`413`) sebelum parsing multipart, diverifikasi ukuran ≤ 10 MB & magic-byte via `@/lib/fileMagic` (`hasExpectedSignature`: PDF/JPG/PNG/WEBP), dilindungi path traversal guard (`resolveSptScanPath`) dengan pemetaan `ENOENT → 404`, dan disajikan melalui `GET /api/surat-tugas/[id]/scan` ber-header `Content-Disposition` aman RFC 5987, `Cache-Control: private, no-store`, serta `X-Content-Type-Options: nosniff`.
+  - **Integritas Audit Nomor Surat & Konkurensi**: Penghapusan permanen (`DELETE`) hanya diizinkan pada dokumen `DRAFT`; dokumen `ISSUED`/`COMPLETED`/`CANCELLED` ditolak `409` agar nomor surat yang pernah diterbitkan tetap terjaga untuk audit; penerbitan ulang (`action: "ISSUE"` ganda) ditolak `409 ALREADY_ISSUED`, pengosongan `letterNumber` pada surat terbit ditolak `400`, dan bentrok konkurensi `P2002` dipetakan deterministik ke `409`. Cache pengaturan kop `spt.companySettings` di memori ber-TTL 60 detik dan langsung diinvalidasi saat `updateSptSettings`.
 
 ---
 

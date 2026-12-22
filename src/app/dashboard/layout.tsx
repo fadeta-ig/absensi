@@ -20,6 +20,7 @@ import {
     HeartPulse,
     MessageSquareText,
     ShieldCheck,
+    Briefcase,
 } from "lucide-react";
 import NotificationCenter from "@/components/NotificationCenter";
 import PushNotificationManager from "@/components/PushNotificationManager";
@@ -179,6 +180,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             icon: CalendarCheck,
             label: "Green Meeting (GA)",
         },
+        ...(user.username === "WIG001" ? [{
+            href: "/dashboard/surat-tugas",
+            icon: Briefcase,
+            label: "Surat Tugas",
+            alsoMatchPaths: ["/dashboard/surat-tugas"],
+        }] : []),
         ...(user.username === "WIG001" ? [{
             icon: MessageSquareText,
             label: "Sapaan Beranda",

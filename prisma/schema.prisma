@@ -99,6 +99,8 @@ model Employee {
   capaAuditee                  CapaDocument[]                     @relation("CapaAuditee")
   capaKnownBy                  CapaDocument[]                     @relation("CapaKnownBy")
   capaPicItems                 CapaItem[]                         @relation("CapaItemPic")
+  sptSignedDocs                SptDocument[]                      @relation("SptSigner")
+  sptAssignments               SptAssignee[]                      @relation("SptAssigneeEmployee")
 
   @@index([managerId], map: "employees_manager_id_fkey")
   @@index([shiftId], map: "employees_shift_id_fkey")
@@ -936,9 +938,10 @@ model Division {
 model Position {
   id        String     @id @default(uuid())
   name      String     @unique
-  isActive  Boolean    @default(true) @map("is_active")
-  createdAt DateTime   @default(now()) @map("created_at")
-  employees Employee[] @relation("EmployeePosition")
+  isActive        Boolean                 @default(true) @map("is_active")
+  createdAt       DateTime                @default(now()) @map("created_at")
+  employees       Employee[]              @relation("EmployeePosition")
+  sptTierMapping  SptPositionTierMapping?
 
   @@map("positions")
 }
@@ -2613,4 +2616,148 @@ model CapaReminderLog {
 
   @@unique([capaId, employeeId, milestone], map: "uq_capa_reminder_unique")
   @@map("capa_reminder_logs")
+}
+
+// ─── Surat Perintah Tugas (SPT) & Lampiran Biaya Dinas ──────────
+// Eksklusif HR WIG001 (hr.manage); paraf & tanda tangan manual/basah.
+enum SptStatus {
+  DRAFT
+  ISSUED
+  COMPLETED
+  CANCELLED
+}
+
+model SptAllowanceTier {
+  id              String                   @id @default(uuid())
+  name            String                   @unique @db.VarChar(120)
+  shortLabel      String                   @map("short_label") @db.VarChar(100)
+  incentiveAmount Int                      @default(0) @map("incentive_amount")
+  mealBreakfast   Int                      @default(0) @map("meal_breakfast")
+  mealLunch       Int                      @default(0) @map("meal_lunch")
+  mealDinner      Int                      @default(0) @map("meal_dinner")
+  sortOrder       Int                      @default(0) @map("sort_order")
+  isActive        Boolean                  @default(true) @map("is_active")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @updatedAt @map("updated_at")
+
+  positionMappings SptPositionTierMapping[]
+
+  @@index([isActive, sortOrder], map: "idx_spt_tier_active_order")
+  @@map("spt_allowance_tiers")
+}
+
+model SptPositionTierMapping {
+  id         String           @id @default(uuid())
+  positionId String           @unique(map: "uq_spt_pos_tier_position") @map("position_id")
+  tierId     String           @map("tier_id")
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  position Position         @relation(fields: [positionId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  tier     SptAllowanceTier @relation(fields: [tierId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([tierId], map: "idx_spt_pos_tier_tier")
+  @@map("spt_position_tier_mappings")
+}
+
+model SptSequence {
+  id          String   @id @default(uuid())
+  companyCode String   @map("company_code") @db.VarChar(10)
+  year        Int
+  lastValue   Int      @default(0) @map("last_value")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyCode, year], map: "uq_spt_seq_company_year")
+  @@map("spt_sequences")
+}
+
+model SptDocument {
+  id                    String    @id @default(uuid())
+  companyCode           String    @default("WIG") @map("company_code") @db.VarChar(10)
+  sequenceNumber        Int?      @map("sequence_number")
+  letterNumber          String?   @unique(map: "uq_spt_letter_number") @map("letter_number") @db.VarChar(100)
+  isManualNumber        Boolean   @default(false) @map("is_manual_number")
+  status                SptStatus @default(DRAFT)
+  issueCity             String    @default("Sleman") @map("issue_city") @db.VarChar(80)
+  issueDateWib          String    @map("issue_date_wib") @db.VarChar(10)
+  consideringText       String    @map("considering_text") @db.Text
+  purpose               String    @db.Text
+  destination           String    @db.VarChar(150)
+  startDateWib          String    @map("start_date_wib") @db.VarChar(10)
+  endDateWib            String    @map("end_date_wib") @db.VarChar(10)
+  purposeDisplayText    String?   @map("purpose_display_text") @db.Text
+  signerEmployeeId      String?   @map("signer_employee_id")
+  signerNameFull        String    @map("signer_name_full") @db.VarChar(255)
+  signerNameSignature   String    @map("signer_name_signature") @db.VarChar(255)
+  signerNip             String    @map("signer_nip") @db.VarChar(50)
+  signerPosition        String    @map("signer_position") @db.VarChar(191)
+  showParafBox          Boolean   @default(true) @map("show_paraf_box")
+  parafRolesJson        String    @map("paraf_roles_json") @db.Text
+  includeCostAttachment Boolean   @default(true) @map("include_cost_attachment")
+  attachmentTitle       String?   @map("attachment_title") @db.VarChar(255)
+  grandTotal            Int       @default(0) @map("grand_total")
+  signedScanPath        String?   @map("signed_scan_path") @db.VarChar(255)
+  signedScanFileName    String?   @map("signed_scan_file_name") @db.VarChar(255)
+  signedScanMimeType    String?   @map("signed_scan_mime_type") @db.VarChar(100)
+  signedScanUploadedAt  DateTime? @map("signed_scan_uploaded_at")
+  issuedAt              DateTime? @map("issued_at")
+  completedAt           DateTime? @map("completed_at")
+  cancelledAt           DateTime? @map("cancelled_at")
+  cancelReason          String?   @map("cancel_reason") @db.Text
+  notes                 String?   @db.Text
+  createdByUserId       String?   @map("created_by_user_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  signer     Employee?      @relation("SptSigner", fields: [signerEmployeeId], references: [employeeId], onDelete: SetNull, onUpdate: Cascade)
+  assignees  SptAssignee[]
+  dailyCosts SptDailyCost[]
+
+  @@index([status], map: "idx_spt_doc_status")
+  @@index([companyCode, issueDateWib], map: "idx_spt_doc_company_date")
+  @@index([startDateWib, endDateWib], map: "idx_spt_doc_trip_dates")
+  @@map("spt_documents")
+}
+
+model SptAssignee {
+  id                 String   @id @default(uuid())
+  sptId              String   @map("spt_id")
+  sortOrder          Int      @default(0) @map("sort_order")
+  employeeId         String   @map("employee_id")
+  displayName        String   @map("display_name") @db.VarChar(255)
+  shortName          String   @map("short_name") @db.VarChar(150)
+  positionName       String   @map("position_name") @db.VarChar(191)
+  componentRoleLabel String   @map("component_role_label") @db.VarChar(120)
+  tierId             String?  @map("tier_id")
+  tierNameSnapshot   String?  @map("tier_name_snapshot") @db.VarChar(120)
+  subtotal           Int      @default(0)
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  spt        SptDocument    @relation(fields: [sptId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  employee   Employee       @relation("SptAssigneeEmployee", fields: [employeeId], references: [employeeId], onDelete: Restrict, onUpdate: Cascade)
+  dailyCosts SptDailyCost[]
+
+  @@unique([sptId, employeeId], map: "uq_spt_assignee_emp")
+  @@index([sptId, sortOrder], map: "idx_spt_assignee_order")
+  @@map("spt_assignees")
+}
+
+model SptDailyCost {
+  id            String   @id @default(uuid())
+  sptId         String   @map("spt_id")
+  assigneeId    String   @map("assignee_id")
+  costDateWib   String   @map("cost_date_wib") @db.VarChar(10)
+  incentive     Int      @default(0)
+  mealBreakfast Int      @default(0) @map("meal_breakfast")
+  mealLunch     Int      @default(0) @map("meal_lunch")
+  mealDinner    Int      @default(0) @map("meal_dinner")
+  rowTotal      Int      @default(0) @map("row_total")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  spt      SptDocument @relation(fields: [sptId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  assignee SptAssignee @relation(fields: [assigneeId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([sptId, assigneeId, costDateWib], map: "uq_spt_daily_cost_row")
+  @@index([sptId, costDateWib], map: "idx_spt_daily_cost_date")
+  @@map("spt_daily_costs")
 }
