@@ -5,9 +5,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AttendanceCorrectionTab } from "@/app/dashboard/attendance/components/AttendanceCorrectionTab";
+import { exportToExcel, exportToPdfTable } from "@/lib/export";
 
 vi.mock("@/components/Toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/components/ConfirmModal", () => ({ useConfirm: () => vi.fn() }));
+vi.mock("@/lib/export", () => ({ exportToExcel: vi.fn(), exportToPdfTable: vi.fn() }));
 vi.mock("@/hooks/useTablePagination", () => ({
     useTablePagination: () => ({
         currentPage: 1,
@@ -65,5 +67,47 @@ describe("AttendanceCorrectionTab", () => {
             />
         );
         expect(screen.getByTitle("Terima Langsung")).toBeDisabled();
+    });
+
+    it("exports selected attendance corrections to PDF and Excel via BulkActionBar", async () => {
+        const user = userEvent.setup();
+        render(
+            <AttendanceCorrectionTab
+                {...props}
+                exportDateWib="2026-09-28"
+                handleCorrectionAction={vi.fn(async () => true)}
+            />
+        );
+
+        const selectAllHeaderButton = screen.getByTitle("Pilih halaman ini");
+        const table = selectAllHeaderButton.closest("table");
+        const firstBodyRowCheckbox = table?.querySelector("tbody tr button");
+        expect(firstBodyRowCheckbox).toBeTruthy();
+        await user.click(firstBodyRowCheckbox as HTMLElement);
+
+        const pdfButton = screen.getByRole("button", { name: /Ekspor PDF \(1\)/ });
+        const excelButton = screen.getByRole("button", { name: /Ekspor Excel \(1\)/ });
+        expect(pdfButton).toBeInTheDocument();
+        expect(excelButton).toBeInTheDocument();
+
+        await user.click(pdfButton);
+        await waitFor(() => expect(exportToPdfTable).toHaveBeenCalledTimes(1));
+        expect(exportToPdfTable).toHaveBeenCalledWith(
+            [expect.arrayContaining(["ID-001", "Budi", "IT", "2026-09-27", "Lupa clock-out", "Menunggu"])],
+            ["NIP", "Nama", "Departemen", "Target Tanggal", "Jam Usulan (WIB)", "Diajukan (WIB)", "Alasan", "Status"],
+            "Daftar Pengajuan Koreksi Presensi",
+            "Laporan_Koreksi_Presensi_Terpilih_2026-09-28",
+            "Data Terpilih: 1 pengajuan koreksi",
+            expect.objectContaining({ orientation: "l" })
+        );
+
+        await user.click(excelButton);
+        await waitFor(() => expect(exportToExcel).toHaveBeenCalledTimes(1));
+        expect(exportToExcel).toHaveBeenCalledWith(
+            [expect.objectContaining({ employeeId: "ID-001", name: "Budi", targetDate: "2026-09-27", status: "Menunggu" })],
+            expect.any(Array),
+            "Koreksi_Presensi_Terpilih_2026-09-28",
+            "Koreksi Presensi"
+        );
     });
 });

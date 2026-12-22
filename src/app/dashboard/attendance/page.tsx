@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { AlertCircle, ClipboardList, Download, FileSpreadsheet, Loader2, X } from "lucide-react";
-import { exportToExcel, exportToPdfTable } from "@/lib/export";
 import { useToast } from "@/components/Toast";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { exportAttendanceLogs, type AttendanceExportFormat } from "./exportAttendance";
 
 import { AttendanceSummary } from "./components/AttendanceSummary";
 import { AttendanceFilters } from "./components/AttendanceFilters";
@@ -30,6 +30,7 @@ export default function AttendanceMonitorPage() {
     const [authoritativeDate, setAuthoritativeDate] = useState("");
     const [authoritativeNow, setAuthoritativeNow] = useState<Date | null>(null);
     const [absentRefreshing, setAbsentRefreshing] = useState(false);
+    const [exportingFormat, setExportingFormat] = useState<AttendanceExportFormat | null>(null);
 
     // Filter states
     const [startDate, setStartDate] = useState("");
@@ -93,7 +94,13 @@ export default function AttendanceMonitorPage() {
     }, []);
 
     const loadAbsentDependencies = useCallback(async (initializeDates = false) => {
-        const contextRes = await fetch("/api/attendance/network", { cache: "no-store" });
+        const [contextRes, attendanceRes, leaveRes, shiftRes, smartRotationRes] = await Promise.all([
+            fetch("/api/attendance/network", { cache: "no-store" }),
+            fetch("/api/attendance", { cache: "no-store" }),
+            fetch("/api/leave", { cache: "no-store" }),
+            fetch("/api/shifts", { cache: "no-store" }),
+            fetch("/api/shifts/smart-rotation", { cache: "no-store" }).catch(() => null),
+        ]);
         if (!contextRes.ok) throw new Error(await getResponseErrorMessage(contextRes, "Gagal memuat waktu server."));
         const context = await contextRes.json();
         if (typeof context.serverWibDate !== "string" || typeof context.serverWibNow !== "string") {
@@ -104,13 +111,7 @@ export default function AttendanceMonitorPage() {
         if (Number.isNaN(serverNow.getTime())) throw new Error("Waktu server tidak valid.");
         const serverDate = context.serverWibDate;
         const currentYear = Number(serverDate.slice(0, 4));
-        const [attendanceRes, leaveRes, shiftRes, holidayRes, smartRotationRes] = await Promise.all([
-            fetch("/api/attendance", { cache: "no-store" }),
-            fetch("/api/leave", { cache: "no-store" }),
-            fetch("/api/shifts", { cache: "no-store" }),
-            fetch(`/api/calendar/holidays?year=${currentYear}`, { cache: "no-store" }),
-            fetch("/api/shifts/smart-rotation", { cache: "no-store" }).catch(() => null),
-        ]);
+        const holidayRes = await fetch(`/api/calendar/holidays?year=${currentYear}`, { cache: "no-store" });
         const failedResponse = [attendanceRes, leaveRes, shiftRes, holidayRes].find((res) => !res.ok);
         if (failedResponse) throw new Error(await getResponseErrorMessage(failedResponse, "Gagal memuat data evaluasi presensi."));
 
@@ -184,11 +185,15 @@ export default function AttendanceMonitorPage() {
             setInitialLoading(true);
             setLoadError("");
             try {
-                const [employeeRes, departmentRes, divisionRes] = await Promise.all([
-                    fetch("/api/employees"),
-                    fetch("/api/master/departments"),
-                    fetch("/api/master/divisions"),
+                const [masterResult] = await Promise.all([
+                    Promise.all([
+                        fetch("/api/employees"),
+                        fetch("/api/master/departments"),
+                        fetch("/api/master/divisions"),
+                    ]),
+                    loadAbsentDependencies(true),
                 ]);
+                const [employeeRes, departmentRes, divisionRes] = masterResult;
 
                 const failedResponse = [employeeRes, departmentRes, divisionRes].find((res) => !res.ok);
                 if (failedResponse) throw new Error(await getResponseErrorMessage(failedResponse, "Gagal memuat data presensi."));
@@ -202,7 +207,6 @@ export default function AttendanceMonitorPage() {
                 if (Array.isArray(employeeData)) setEmployees(employeeData);
                 if (Array.isArray(departmentData)) setDepartments(departmentData);
                 if (Array.isArray(divisionData)) setDivisions(divisionData);
-                await loadAbsentDependencies(true);
             } catch (error) {
                 reportClientError("AttendanceMonitorPage", "Gagal memuat data presensi awal", error);
                 const message = error instanceof Error ? error.message : "Gagal memuat data presensi.";
@@ -222,14 +226,25 @@ export default function AttendanceMonitorPage() {
         setCurrentPage(1);
     }, [startDate, endDate, statusFilter, typeFilter, deptFilter, divFilter, search]);
 
-    const getEmpInfo = useCallback((empId: string) => {
-        const emp = employees.find((e) => e.employeeId === empId);
-        return {
-            name: emp?.name || empId,
-            department: emp?.department || "-",
-            division: emp?.division || "-",
-        };
+    const employeeInfoMap = useMemo(() => {
+        const map = new Map<string, { name: string; department: string; division: string }>();
+        for (const emp of employees) {
+            map.set(emp.employeeId, {
+                name: emp.name || emp.employeeId,
+                department: emp.department || "-",
+                division: emp.division || "-",
+            });
+        }
+        return map;
     }, [employees]);
+
+    const getEmpInfo = useCallback((empId: string) => {
+        return employeeInfoMap.get(empId) ?? {
+            name: empId,
+            department: "-",
+            division: "-",
+        };
+    }, [employeeInfoMap]);
 
     const formatTime = (timeStr?: string) => {
         if (!timeStr) return "--:--";
@@ -259,6 +274,7 @@ export default function AttendanceMonitorPage() {
     };
 
     const filtered = useMemo(() => {
+        const normalizedSearch = search.trim().toLowerCase();
         return records.filter((r) => {
             const empInfo = getEmpInfo(r.employeeId);
 
@@ -270,8 +286,10 @@ export default function AttendanceMonitorPage() {
             const matchDept = deptFilter === "all" || empInfo.department === deptFilter;
             const matchDiv = divFilter === "all" || empInfo.division === divFilter;
 
-            const matchSearch = r.employeeId.toLowerCase().includes(search.toLowerCase()) ||
-                empInfo.name.toLowerCase().includes(search.toLowerCase());
+            const matchSearch =
+                !normalizedSearch ||
+                r.employeeId.toLowerCase().includes(normalizedSearch) ||
+                empInfo.name.toLowerCase().includes(normalizedSearch);
 
             return withinDate && matchStatus && matchType && matchDept && matchDiv && matchSearch;
         });
@@ -285,12 +303,18 @@ export default function AttendanceMonitorPage() {
 
     const totalPages = Math.ceil(filtered.length / itemsPerPage);
 
-    // Summary counts based on filtered date range (but not other filters for global stats)
+    // Summary counts based on filtered records (single pass)
     const summaryData = useMemo(() => {
+        let present = 0;
+        let late = 0;
+        for (const r of filtered) {
+            if (r.status === "present") present += 1;
+            else if (r.status === "late") late += 1;
+        }
         return {
-            present: filtered.filter(r => r.status === "present").length,
-            late: filtered.filter(r => r.status === "late").length,
-            total: filtered.length
+            present,
+            late,
+            total: filtered.length,
         };
     }, [filtered]);
 
@@ -376,55 +400,28 @@ export default function AttendanceMonitorPage() {
         return absentEmployeesList.filter(e => e.statusType === "unpresent").length;
     }, [absentEmployeesList]);
 
-    const handleExportExcel = () => {
-        const data = filtered.map((r) => {
-            const info = getEmpInfo(r.employeeId);
-            return {
-                employeeId: r.employeeId,
-                name: info.name,
-                department: info.department,
-                division: info.division,
-                date: r.date,
-                clockIn: formatTime(r.clockIn),
-                clockOut: formatTime(r.clockOut),
-                attendanceType: r.isOffDay ? (r.offDayReason ? `Hari Libur (${r.offDayReason})` : "Hari Libur") : "Normal",
-                status: statusLabel(r.status),
-            };
-        });
-        exportToExcel(data, [
-            { key: "employeeId", label: "ID Karyawan" },
-            { key: "name", label: "Nama" },
-            { key: "department", label: "Departemen" },
-            { key: "division", label: "Divisi" },
-            { key: "date", label: "Tanggal" },
-            { key: "clockIn", label: "Clock In (WIB)" },
-            { key: "clockOut", label: "Clock Out (WIB)" },
-            { key: "attendanceType", label: "Tipe Kehadiran" },
-            { key: "status", label: "Status" },
-        ], `Laporan_Presensi_${startDate}_to_${endDate}`, "Presensi");
-    };
-
-    const handleExportPdf = () => {
-        const data = filtered.map((r) => {
-            const info = getEmpInfo(r.employeeId);
-            return [
-                r.employeeId,
-                info.name,
-                info.department,
-                r.date,
-                formatTime(r.clockIn),
-                formatTime(r.clockOut),
-                r.isOffDay ? (r.offDayReason ? `Hari Libur (${r.offDayReason})` : "Hari Libur") : "Normal",
-                statusLabel(r.status),
-            ];
-        });
-        exportToPdfTable(
-            data,
-            ["ID", "Nama", "Dept", "Tanggal", "In (WIB)", "Out (WIB)", "Tipe Kehadiran", "Status"],
-            "Laporan Presensi Karyawan",
-            `Laporan_Presensi_${startDate}_to_${endDate}`,
-            `Periode: ${startDate} s/d ${endDate} • Total: ${filtered.length} baris`
-        );
+    const handleExportLogs = async (format: AttendanceExportFormat) => {
+        if (exportingFormat || filtered.length === 0) return;
+        setExportingFormat(format);
+        try {
+            await exportAttendanceLogs(format, filtered, {
+                getEmpInfo,
+                formatTime,
+                statusLabel,
+                title: "Laporan Presensi Karyawan",
+                filename: `Laporan_Presensi_${startDate}_to_${endDate}`,
+                subtitle: `Periode: ${startDate} s/d ${endDate} • Total: ${filtered.length} baris`,
+            });
+            toast(
+                `${filtered.length} data presensi berhasil diekspor ke ${format === "pdf" ? "PDF" : "Excel"}.`,
+                "success"
+            );
+        } catch (err) {
+            reportClientError("AttendanceMonitorPage", `Gagal ekspor ${format} presensi`, err);
+            toast(`Gagal mengekspor data presensi ke ${format === "pdf" ? "PDF" : "Excel"}.`, "error");
+        } finally {
+            setExportingFormat(null);
+        }
     };
 
     const handleCorrectionAction = async (id: string, s: "APPROVED" | "REJECTED", options?: { silent?: boolean }): Promise<boolean> => {
@@ -470,14 +467,28 @@ export default function AttendanceMonitorPage() {
                     </h1>
                     <p className="text-sm text-[var(--text-muted)] mt-1">Pantau kehadiran karyawan</p>
                 </div>
-                <div className="flex items-center gap-2">
-                    <button onClick={handleExportExcel} className="btn btn-secondary btn-sm" disabled={filtered.length === 0}>
-                        <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
-                    </button>
-                    <button onClick={handleExportPdf} className="btn btn-secondary btn-sm" disabled={filtered.length === 0}>
-                        <Download className="w-3.5 h-3.5" /> PDF
-                    </button>
-                </div>
+                {activeTab === "log" && (
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => void handleExportLogs("excel")}
+                            className="btn btn-secondary btn-sm"
+                            disabled={filtered.length === 0 || exportingFormat !== null}
+                        >
+                            {exportingFormat === "excel" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+                            Excel
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => void handleExportLogs("pdf")}
+                            className="btn btn-secondary btn-sm"
+                            disabled={filtered.length === 0 || exportingFormat !== null}
+                        >
+                            {exportingFormat === "pdf" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                            PDF
+                        </button>
+                    </div>
+                )}
             </div>
 
             {loadError && (
@@ -571,6 +582,9 @@ export default function AttendanceMonitorPage() {
                                 formatTime={formatTime}
                                 statusLabel={statusLabel}
                                 setPhotoPreview={setPhotoPreview}
+                                startDate={startDate}
+                                endDate={endDate}
+                                authoritativeDate={authoritativeDate}
                             />
                         </>
                     )}
@@ -596,6 +610,7 @@ export default function AttendanceMonitorPage() {
                             processingIds={processingIds}
                             getEmpInfo={getEmpInfo}
                             handleCorrectionAction={handleCorrectionAction}
+                            exportDateWib={authoritativeDate}
                         />
                     )}
                 </>

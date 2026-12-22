@@ -5,7 +5,7 @@ import { getUploadLimit } from "@/lib/services/appSettingsService";
 import { prisma } from "@/lib/prisma";
 import { extractClientIp, isOfficeWifiNetwork } from "@/lib/networkValidator";
 import { calculateDistance } from "@/lib/utils";
-import { toWIBDateString, toWIBISOString } from "@/lib/timezone";
+import { isValidCalendarDate, toWIBDateString, toWIBISOString } from "@/lib/timezone";
 import logger from "@/lib/logger";
 import { PERMISSIONS } from "@/lib/permissions";
 
@@ -19,14 +19,24 @@ export async function GET(request: NextRequest) {
     try {
         const { searchParams } = new URL(request.url);
         const employeeId = searchParams.get("employeeId");
+        const startDate = searchParams.get("startDate") || undefined;
+        const endDate = searchParams.get("endDate") || undefined;
+
+        if ((startDate && !isValidCalendarDate(startDate)) || (endDate && !isValidCalendarDate(endDate))) {
+            return NextResponse.json({ error: "Format tanggal harus YYYY-MM-DD yang valid." }, { status: 400 });
+        }
+        if (startDate && endDate && startDate > endDate) {
+            return NextResponse.json({ error: "Tanggal mulai tidak boleh melebihi tanggal selesai." }, { status: 400 });
+        }
+        const dateRange = startDate || endDate ? { startDate, endDate } : undefined;
 
         if (session.permissions.includes(PERMISSIONS.HR_MANAGE)) {
-            const records = await getAttendanceRecords(employeeId || undefined);
+            const records = await getAttendanceRecords(employeeId || undefined, dateRange);
             return NextResponse.json(records, { headers: { "Cache-Control": "no-store" } });
         }
         if (!session.employeeId) return forbiddenResponse();
 
-        const records = await getAttendanceRecords(session.employeeId);
+        const records = await getAttendanceRecords(session.employeeId, dateRange);
         return NextResponse.json(records, { headers: { "Cache-Control": "no-store" } });
     } catch (err) {
         return serverErrorResponse("AttendanceGET", err);

@@ -93,4 +93,69 @@ describe("attendance list shift metadata", () => {
         expect(mocks.employeeFindMany).toHaveBeenCalledOnce();
         expect(mocks.shiftFindMany).toHaveBeenCalledOnce();
     });
+
+    it("pushes optional dateRange into Prisma where clause and reads disk photo paths without legacy base64 rows", async () => {
+        mocks.attendanceFindMany.mockImplementation(async (args: { omit?: object }) => {
+            if (args.omit) {
+                return [{
+                    id: "attendance-disk-photo",
+                    employeeId: "EMP001",
+                    date: new Date("2026-09-28T00:00:00.000Z"),
+                    clockIn: new Date("2026-09-28T00:00:00.000Z"),
+                    clockOut: null,
+                    clockInLocation: null,
+                    clockOutLocation: null,
+                    clockInPhotoPath: "EMP001/photo-in.jpg",
+                    clockOutPhotoPath: null,
+                    status: "present",
+                    notes: null,
+                    isOffDay: false,
+                    offDayReason: null,
+                }];
+            }
+            return [];
+        });
+
+        const records = await getAttendanceRecords("EMP001", {
+            startDate: "2026-09-01",
+            endDate: "2026-09-30",
+        });
+
+        expect(records).toHaveLength(1);
+        expect(records[0].hasClockInPhoto).toBe(true);
+        expect(records[0].hasClockOutPhoto).toBe(false);
+
+        const expectedDateFilter = {
+            gte: new Date("2026-09-01T00:00:00.000Z"),
+            lte: new Date("2026-09-30T00:00:00.000Z"),
+        };
+        expect(mocks.attendanceFindMany).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({
+                where: { employeeId: "EMP001", date: expectedDateFilter },
+            })
+        );
+        expect(mocks.attendanceFindMany).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({
+                where: {
+                    employeeId: "EMP001",
+                    date: expectedDateFilter,
+                    clockInPhotoPath: null,
+                    clockInPhoto: { not: null },
+                },
+            })
+        );
+        expect(mocks.attendanceFindMany).toHaveBeenNthCalledWith(
+            3,
+            expect.objectContaining({
+                where: {
+                    employeeId: "EMP001",
+                    date: expectedDateFilter,
+                    clockOutPhotoPath: null,
+                    clockOutPhoto: { not: null },
+                },
+            })
+        );
+    });
 });

@@ -96,7 +96,7 @@ hriswig/
 - **Responsibility**: Pengelolaan data master pegawai, persetujuan cuti & lembur, monitoring presensi harian, kalkulator penggajian (payroll), penghitungan pajak PPh 21 TER, rekapitulasi iuran BPJS, dan manajemen akun pengguna.
 - **Important Files**:
   - `src/app/dashboard/employees/page.tsx`: Katalog dan tabel direktori karyawan.
-  - `src/app/dashboard/attendance/page.tsx`: Monitoring presensi harian dan rekap kehadiran.
+  - `src/app/dashboard/attendance/page.tsx` & `exportAttendance.ts`: Monitoring presensi harian, rekap kehadiran, dan helper ekspor Excel/PDF lazy-loaded terpusat (termasuk bulk export `BulkActionBar` di tab Log, Belum Hadir, dan Koreksi).
   - `src/app/dashboard/payroll/page.tsx`: Pemrosesan dan penerbitan slip gaji bulanan.
   - `src/app/dashboard/users/page.tsx`: Manajemen akun login sistem dan role RBAC.
   - `src/app/dashboard/capa-settings/page.tsx`: Pengaturan daftar akun Tim QA/APJ & Kepala Bagian Quality untuk modul CAPA Internal (`WIG001` / `user.manage`) — saat ini terkunci (`CapaComingSoonCard`) oleh `CAPA_INTERNAL_ENABLED = false`.

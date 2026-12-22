@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import { Camera, CheckSquare, Square, FileSpreadsheet, Wifi, ShieldCheck, MapPin, CalendarClock } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Camera, CheckSquare, Download, Square, FileSpreadsheet, Loader2, Wifi, ShieldCheck, MapPin, CalendarClock } from "lucide-react";
 import { AttendanceRecord, calculateAttendanceDuration } from "../types";
+import { exportAttendanceLogs, type AttendanceExportFormat } from "../exportAttendance";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import BulkActionBar from "@/components/ui/BulkActionBar";
-import { exportToExcel } from "@/lib/export";
 import { useToast } from "@/components/Toast";
+import { reportClientError } from "@/lib/clientErrors";
+import { toWIBDateString } from "@/lib/timezone";
 
 interface Props {
     paginatedRecords: AttendanceRecord[];
@@ -22,31 +24,46 @@ interface Props {
     formatTime: (time?: string) => string;
     statusLabel: (status: string) => string;
     setPhotoPreview: (val: { url: string; label: string } | null) => void;
+    startDate?: string;
+    endDate?: string;
+    authoritativeDate?: string;
 }
 
 export function AttendanceLogTab({
     paginatedRecords, filteredRecords = [], filteredLength, currentPage, itemsPerPage, totalPages,
-    setCurrentPage, setItemsPerPage, getEmpInfo, formatTime, statusLabel, setPhotoPreview
+    setCurrentPage, setItemsPerPage, getEmpInfo, formatTime, statusLabel, setPhotoPreview,
+    startDate, endDate, authoritativeDate,
 }: Props) {
     const toast = useToast();
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const [exportingFormat, setExportingFormat] = useState<AttendanceExportFormat | null>(null);
 
-    const isAllCurrentPageSelected = paginatedRecords.length > 0 && paginatedRecords.every(r => selectedIds.has(r.id));
-    const isAllFilteredSelected = filteredRecords.length > 0 && filteredRecords.every(r => selectedIds.has(r.id));
+    const selectableRecords = useMemo(
+        () => (filteredRecords.length > 0 ? filteredRecords : paginatedRecords),
+        [filteredRecords, paginatedRecords]
+    );
+    const selectedRecords = useMemo(
+        () => selectableRecords.filter((r) => selectedIds.has(r.id)),
+        [selectableRecords, selectedIds]
+    );
+    const activeSelectedCount = selectedRecords.length;
+
+    const isAllCurrentPageSelected = paginatedRecords.length > 0 && paginatedRecords.every((r) => selectedIds.has(r.id));
+    const isAllFilteredSelected = selectableRecords.length > 0 && activeSelectedCount === selectableRecords.length;
 
     const toggleSelectAllCurrentPage = () => {
         const next = new Set(selectedIds);
         if (isAllCurrentPageSelected) {
-            paginatedRecords.forEach(r => next.delete(r.id));
+            paginatedRecords.forEach((r) => next.delete(r.id));
         } else {
-            paginatedRecords.forEach(r => next.add(r.id));
+            paginatedRecords.forEach((r) => next.add(r.id));
         }
         setSelectedIds(next);
     };
 
     const selectAllFiltered = () => {
-        const next = new Set(selectedIds);
-        (filteredRecords.length > 0 ? filteredRecords : paginatedRecords).forEach(r => next.add(r.id));
+        const next = new Set<string>();
+        selectableRecords.forEach((r) => next.add(r.id));
         setSelectedIds(next);
     };
 
@@ -62,49 +79,30 @@ export function AttendanceLogTab({
 
     const clearSelection = () => setSelectedIds(new Set());
 
-    const handleBulkExportExcel = () => {
-        const targetList = (filteredRecords.length > 0 ? filteredRecords : paginatedRecords).filter(r => selectedIds.has(r.id));
-        if (targetList.length === 0) return;
-
-        const data = targetList.map(r => {
-            const info = getEmpInfo(r.employeeId);
-            const loc = (typeof r.clockInLocation === "object" ? r.clockInLocation : null) ||
-                        (typeof r.clockOutLocation === "object" ? r.clockOutLocation : null);
-            const verification = loc?.isOfficeWifi ? `Wi-Fi Kantor (${loc.clientIp || "192.168.20.1"})` :
-                                 loc?.networkName ? loc.networkName :
-                                 loc?.lat ? `GPS (${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)})` : "-";
-            return {
-                employeeId: r.employeeId,
-                name: info.name,
-                department: info.department,
-                division: info.division,
-                date: r.date,
-                clockIn: r.clockIn ? formatTime(r.clockIn) : "-",
-                clockOut: r.clockOut ? formatTime(r.clockOut) : "-",
-                attendanceType: r.isOffDay ? (r.offDayReason ? `Hari Libur (${r.offDayReason})` : "Hari Libur") : "Normal",
-                verification,
-                status: statusLabel(r.status),
-            };
-        });
-
-        exportToExcel(
-            data,
-            [
-                { key: "employeeId", label: "NIP" },
-                { key: "name", label: "Nama Karyawan" },
-                { key: "department", label: "Departemen" },
-                { key: "division", label: "Divisi" },
-                { key: "date", label: "Tanggal" },
-                { key: "clockIn", label: "Jam Masuk (WIB)" },
-                { key: "clockOut", label: "Jam Pulang (WIB)" },
-                { key: "attendanceType", label: "Tipe Kehadiran" },
-                { key: "verification", label: "Verifikasi Jaringan" },
-                { key: "status", label: "Status" },
-            ],
-            `Log_Presensi_Terpilih_${new Date().toISOString().slice(0, 10)}`,
-            "Presensi"
-        );
-        toast(`${targetList.length} data presensi berhasil diekspor ke Excel.`, "success");
+    const handleBulkExport = async (format: AttendanceExportFormat) => {
+        if (exportingFormat || selectedRecords.length === 0) return;
+        setExportingFormat(format);
+        try {
+            const dateStamp = authoritativeDate || toWIBDateString(new Date());
+            const periodLabel = startDate && endDate ? `Periode: ${startDate} s/d ${endDate} • ` : "";
+            await exportAttendanceLogs(format, selectedRecords, {
+                getEmpInfo,
+                formatTime,
+                statusLabel,
+                title: "Laporan Presensi Karyawan (Data Terpilih)",
+                filename: `Log_Presensi_Terpilih_${dateStamp}`,
+                subtitle: `${periodLabel}Data Terpilih: ${selectedRecords.length} catatan presensi`,
+            });
+            toast(
+                `${selectedRecords.length} data presensi berhasil diekspor ke ${format === "pdf" ? "PDF" : "Excel"}.`,
+                "success"
+            );
+        } catch (err) {
+            reportClientError("AttendanceLogTab", `Gagal ekspor ${format} presensi terpilih`, err);
+            toast(`Gagal mengekspor data presensi ke ${format === "pdf" ? "PDF" : "Excel"}.`, "error");
+        } finally {
+            setExportingFormat(null);
+        }
     };
 
     return (
@@ -306,7 +304,7 @@ export function AttendanceLogTab({
 
             {/* Bulk Action Bar */}
             <BulkActionBar
-                selectedCount={selectedIds.size}
+                selectedCount={activeSelectedCount}
                 totalCount={filteredLength}
                 allSelected={isAllFilteredSelected}
                 onSelectAll={selectAllFiltered}
@@ -315,11 +313,29 @@ export function AttendanceLogTab({
             >
                 <button
                     type="button"
-                    onClick={handleBulkExportExcel}
-                    className="btn btn-primary btn-sm flex items-center gap-1.5"
+                    onClick={() => void handleBulkExport("pdf")}
+                    disabled={exportingFormat !== null}
+                    className="btn btn-primary btn-sm flex items-center gap-1.5 disabled:opacity-60"
                 >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    Ekspor Excel ({selectedIds.size})
+                    {exportingFormat === "pdf" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                        <Download className="w-3.5 h-3.5" />
+                    )}
+                    Ekspor PDF ({activeSelectedCount})
+                </button>
+                <button
+                    type="button"
+                    onClick={() => void handleBulkExport("excel")}
+                    disabled={exportingFormat !== null}
+                    className="btn btn-secondary btn-sm flex items-center gap-1.5 border border-[var(--border)] disabled:opacity-60"
+                >
+                    {exportingFormat === "excel" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                    )}
+                    Ekspor Excel ({activeSelectedCount})
                 </button>
             </BulkActionBar>
         </div>

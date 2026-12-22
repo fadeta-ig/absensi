@@ -35,14 +35,26 @@ export function exportToExcel(
 }
 
 // ============== PDF Table Export ==============
+export interface ExportPdfTableOptions {
+    orientation?: "l" | "p";
+    columnStyles?: Record<
+        number,
+        {
+            cellWidth?: number | "auto" | "wrap";
+            halign?: "left" | "center" | "right";
+        }
+    >;
+}
+
 export function exportToPdfTable(
     data: (string | number)[][],
     headers: string[],
     title: string,
     filename: string,
-    subtitle?: string
+    subtitle?: string,
+    options?: ExportPdfTableOptions
 ) {
-    const doc = new jsPDF("l", "mm", "a4");
+    const doc = new jsPDF(options?.orientation ?? "l", "mm", "a4");
     const pageWidth = doc.internal.pageSize.getWidth();
 
     // Header
@@ -63,18 +75,26 @@ export function exportToPdfTable(
         head: [headers],
         body: data,
         startY: subtitle ? 33 : 28,
-        styles: { fontSize: 8, cellPadding: 2 },
+        margin: { left: 10, right: 10 },
+        styles: { fontSize: 8, cellPadding: 2, overflow: "linebreak", valign: "middle" },
         headStyles: {
             fillColor: [128, 0, 32], // maroon
             textColor: [255, 255, 255],
             fontStyle: "bold",
             fontSize: 8,
         },
+        ...(options?.columnStyles ? { columnStyles: options.columnStyles } : {}),
         alternateRowStyles: { fillColor: [250, 245, 245] },
         theme: "grid",
     });
 
     // Footer
+    const printedAt = new Date().toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Asia/Jakarta",
+    });
     const pageCount = doc.getNumberOfPages();
     for (let i = 1; i <= pageCount; i++) {
         doc.setPage(i);
@@ -82,7 +102,7 @@ export function exportToPdfTable(
         doc.setFont("helvetica", "normal");
         const pageHeight = doc.internal.pageSize.getHeight();
         doc.text(
-            `Dicetak: ${new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })} | Halaman ${i} / ${pageCount}`,
+            `Dicetak: ${printedAt} WIB | Halaman ${i} / ${pageCount}`,
             pageWidth / 2,
             pageHeight - 8,
             { align: "center" }

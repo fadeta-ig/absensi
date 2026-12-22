@@ -159,31 +159,63 @@ export async function deleteAttendancePhotoFile(relativePath: string): Promise<v
 
 // ─── Service Functions ────────────────────────────────────────
 
-export async function getAttendanceRecords(employeeId?: string): Promise<AttendanceRecord[]> {
-    const where = employeeId ? { employeeId } : undefined;
-    const [rows, clockInPhotoRows, clockOutPhotoRows] = await Promise.all([
+export interface AttendanceDateRangeFilter {
+    startDate?: string;
+    endDate?: string;
+}
+
+export async function getAttendanceRecords(
+    employeeId?: string,
+    dateRange?: AttendanceDateRangeFilter,
+): Promise<AttendanceRecord[]> {
+    const where: Prisma.AttendanceRecordWhereInput = {};
+    if (employeeId) where.employeeId = employeeId;
+    if (dateRange?.startDate || dateRange?.endDate) {
+        where.date = {
+            ...(dateRange.startDate ? { gte: toUTCDateKey(dateRange.startDate) } : {}),
+            ...(dateRange.endDate ? { lte: toUTCDateKey(dateRange.endDate) } : {}),
+        };
+    }
+    const baseWhere = Object.keys(where).length > 0 ? where : undefined;
+
+    // Foto baru memakai kolom disk path (sudah ikut terbaca pada rows);
+    // query sekunder hanya mengecek baris legacy base64 tanpa path agar scan tetap ringan.
+    const [rows, legacyClockInRows, legacyClockOutRows] = await Promise.all([
         prisma.attendanceRecord.findMany({
-            where,
+            where: baseWhere,
             orderBy: { date: "desc" },
             omit: { clockInPhoto: true, clockOutPhoto: true },
         }),
         prisma.attendanceRecord.findMany({
-            where: { ...where, OR: [{ clockInPhoto: { not: null } }, { clockInPhotoPath: { not: null } }] },
+            where: { ...where, clockInPhotoPath: null, clockInPhoto: { not: null } },
             select: { id: true },
         }),
         prisma.attendanceRecord.findMany({
-            where: { ...where, OR: [{ clockOutPhoto: { not: null } }, { clockOutPhotoPath: { not: null } }] },
+            where: { ...where, clockOutPhotoPath: null, clockOutPhoto: { not: null } },
             select: { id: true },
         }),
     ]);
-    const clockInPhotoIds = new Set(clockInPhotoRows.map((row) => row.id));
-    const clockOutPhotoIds = new Set(clockOutPhotoRows.map((row) => row.id));
     if (rows.length === 0) return [];
 
-    const employeeIds = [...new Set(rows.map((row) => row.employeeId))];
-    const recordDates = rows.map((row) => toDateString(row.date)).sort();
-    const minDate = toUTCDateKey(recordDates[0]);
-    const maxDate = toUTCDateKey(recordDates[recordDates.length - 1]);
+    const legacyClockInPhotoIds = new Set(legacyClockInRows.map((row) => row.id));
+    const legacyClockOutPhotoIds = new Set(legacyClockOutRows.map((row) => row.id));
+
+    const employeeIdSet = new Set<string>();
+    const rowShiftDates = new Array<string>(rows.length);
+    let minDateStr = "";
+    let maxDateStr = "";
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        employeeIdSet.add(row.employeeId);
+        const dateStr = toDateString(row.date);
+        rowShiftDates[i] = dateStr;
+        if (!minDateStr || dateStr < minDateStr) minDateStr = dateStr;
+        if (!maxDateStr || dateStr > maxDateStr) maxDateStr = dateStr;
+    }
+
+    const employeeIds = [...employeeIdSet];
+    const minDate = toUTCDateKey(minDateStr);
+    const maxDate = toUTCDateKey(maxDateStr);
     const [assignments, employees, shifts, smartShiftIdsList] = await Promise.all([
         prisma.shiftAssignment.findMany({
             where: {
@@ -213,11 +245,16 @@ export async function getAttendanceRecords(employeeId?: string): Promise<Attenda
     }
     const fallbackByEmployee = new Map(employees.map((employee) => [employee.employeeId, employee.shiftId]));
     const shiftById = new Map(shifts.map((shift) => [shift.id, shift]));
+    const shiftDaysByShiftId = new Map(
+        shifts.map((shift) => [shift.id, new Map(shift.days.map((day) => [day.dayOfWeek, day]))]),
+    );
     const defaultShift = shifts.find((shift) => shift.isDefault) ?? null;
 
-    return rows.map((row) => {
-        const shiftDate = toDateString(row.date);
+    return rows.map((row, index) => {
+        const shiftDate = rowShiftDates[index];
         const dateKey = toUTCDateKey(shiftDate);
+        const hasClockInPhoto = Boolean(row.clockInPhotoPath || legacyClockInPhotoIds.has(row.id));
+        const hasClockOutPhoto = Boolean(row.clockOutPhotoPath || legacyClockOutPhotoIds.has(row.id));
         const assignment = assignmentsByEmployee.get(row.employeeId)?.find((candidate) =>
             candidate.effectiveFrom <= dateKey && (!candidate.effectiveTo || dateKey < candidate.effectiveTo)
         );
@@ -227,8 +264,8 @@ export async function getAttendanceRecords(employeeId?: string): Promise<Attenda
             if (inferredSmart) {
                 return toAttendanceRecord({
                     ...row,
-                    hasClockInPhoto: clockInPhotoIds.has(row.id),
-                    hasClockOutPhoto: clockOutPhotoIds.has(row.id),
+                    hasClockInPhoto,
+                    hasClockOutPhoto,
                     shiftDate,
                     shiftId: inferredSmart.shift.id,
                     shiftName: inferredSmart.shift.name,
@@ -251,12 +288,12 @@ export async function getAttendanceRecords(employeeId?: string): Promise<Attenda
                 : defaultShift
                     ? "default"
                     : "none";
-        const scheduleDay = shift?.days.find((day) => day.dayOfWeek === dateKey.getUTCDay()) ?? null;
+        const scheduleDay = shift ? (shiftDaysByShiftId.get(shift.id)?.get(dateKey.getUTCDay()) ?? null) : null;
 
         return toAttendanceRecord({
             ...row,
-            hasClockInPhoto: clockInPhotoIds.has(row.id),
-            hasClockOutPhoto: clockOutPhotoIds.has(row.id),
+            hasClockInPhoto,
+            hasClockOutPhoto,
             shiftDate,
             shiftId: shift?.id ?? null,
             shiftName: shift?.name ?? null,
