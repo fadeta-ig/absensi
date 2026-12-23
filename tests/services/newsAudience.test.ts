@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     newsCreate: vi.fn(),
     newsFindUnique: vi.fn(),
     newsUpdate: vi.fn(),
+    newsCount: vi.fn(),
     employeeFindMany: vi.fn(),
 }));
 
@@ -15,6 +16,7 @@ vi.mock("@/lib/prisma", () => ({
             create: mocks.newsCreate,
             findUnique: mocks.newsFindUnique,
             update: mocks.newsUpdate,
+            count: mocks.newsCount,
         },
         employee: { findMany: mocks.employeeFindMany },
     },
@@ -101,6 +103,9 @@ describe("getNews", () => {
         expect(out[1].targetEmployees).toEqual([
             { employeeId: "EMP002", name: "Siti", department: "Produksi", position: "-" },
         ]);
+        expect(mocks.newsFindMany).toHaveBeenCalledWith({
+            orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+        });
     });
 });
 
@@ -147,6 +152,20 @@ describe("createNews", () => {
         );
         expect(out.audience).toBe("ALL");
         expect(mocks.employeeFindMany).not.toHaveBeenCalled();
+    });
+
+    it("menolak sematan baru saat batas maksimal 3 berita disematkan sudah tercapai", async () => {
+        mocks.newsCount.mockResolvedValue(3);
+        await expect(createNews({ ...base, isPinned: true })).rejects.toBeInstanceOf(NewsValidationError);
+        expect(mocks.newsCreate).not.toHaveBeenCalled();
+    });
+
+    it("mengizinkan sematan baru saat jumlah disematkan masih di bawah batas maksimal", async () => {
+        mocks.newsCount.mockResolvedValue(2);
+        mocks.newsCreate.mockResolvedValue(row({ isPinned: true }));
+        const out = await createNews({ ...base, isPinned: true });
+        expect(out.isPinned).toBe(true);
+        expect(mocks.newsCreate).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -233,6 +252,48 @@ describe("updateNews single-day agenda shift", () => {
         const updated = await updateNews("n1", { eventStartDate: "2026-12-20" });
         expect(updated?.eventStartDate).toBe("2026-12-20");
         expect(updated?.eventEndDate).toBe("2026-12-20");
+    });
+
+    it("menegakkan batas maksimal 3 sematan saat menyematkan berita biasa, tetapi tetap mengizinkan edit atau lepas sematan berita legacy", async () => {
+        // 1. Berita biasa -> disematkan saat sudah 3 disematkan: ditolak
+        mocks.newsFindUnique.mockResolvedValueOnce({
+            isPinned: false,
+            mediaUrl: null,
+            audience: "ALL",
+            targetEmployeeIds: null,
+            eventStartDate: null,
+            eventEndDate: null,
+        });
+        mocks.newsCount.mockResolvedValueOnce(3);
+        await expect(updateNews("n-reg", { isPinned: true })).rejects.toBeInstanceOf(NewsValidationError);
+        expect(mocks.newsUpdate).not.toHaveBeenCalled();
+
+        // 2. Edit konten berita yang memang sudah disematkan (bahkan saat legacy > 3): tetap diizinkan
+        mocks.newsFindUnique.mockResolvedValueOnce({
+            isPinned: true,
+            mediaUrl: null,
+            audience: "ALL",
+            targetEmployeeIds: null,
+            eventStartDate: null,
+            eventEndDate: null,
+        });
+        mocks.newsUpdate.mockResolvedValueOnce(row({ id: "n-legacy-pin", isPinned: true, title: "Judul Revisi" }));
+        const edited = await updateNews("n-legacy-pin", { title: "Judul Revisi", isPinned: true });
+        expect(edited?.title).toBe("Judul Revisi");
+        expect(mocks.newsCount).toHaveBeenCalledTimes(1); // tidak dipanggil ulang saat sudah isPinned
+
+        // 3. Melepas sematan (true -> false): selalu diizinkan
+        mocks.newsFindUnique.mockResolvedValueOnce({
+            isPinned: true,
+            mediaUrl: null,
+            audience: "ALL",
+            targetEmployeeIds: null,
+            eventStartDate: null,
+            eventEndDate: null,
+        });
+        mocks.newsUpdate.mockResolvedValueOnce(row({ id: "n-legacy-pin", isPinned: false }));
+        const unpinned = await updateNews("n-legacy-pin", { isPinned: false });
+        expect(unpinned?.isPinned).toBe(false);
     });
 });
 

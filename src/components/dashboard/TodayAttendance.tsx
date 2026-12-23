@@ -1,9 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ClipboardList, ArrowRight, Users, Megaphone } from "lucide-react";
+import { ClipboardList, ArrowRight, Users, Megaphone, Lock } from "lucide-react";
 import { Table, TableHeader, TableBody, TableRow, TableHead } from "@/components/ui/table";
-import { toTimeString } from "@/lib/utils";
+import { getNewsCategoryMeta, PinnedNewsBadge } from "@/components/news/NewsDetailSheet";
+import { sortNewsItems } from "@/lib/newsSort";
+import { formatDisplayDateTime, toTimeString } from "@/lib/utils";
 
 interface Employee {
     id: string;
@@ -27,6 +29,8 @@ interface NewsItem {
     title: string;
     category: string;
     createdAt: string;
+    isPinned?: boolean;
+    audience?: string;
 }
 
 interface TodayAttendanceProps {
@@ -38,6 +42,7 @@ interface TodayAttendanceProps {
 
 export default function TodayAttendance({ todayAttendance, employees, news, getEmployeeName }: TodayAttendanceProps) {
     const router = useRouter();
+    const orderedNews = sortNewsItems(news);
 
     return (
         <>
@@ -88,21 +93,39 @@ export default function TodayAttendance({ todayAttendance, employees, news, getE
             {/* News + Employee Table */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
                 <div className="flex flex-col gap-3">
-                    <h2 className="text-[12px] font-bold text-[#800020] uppercase tracking-wider flex items-center gap-2">
-                        <Megaphone className="w-4 h-4 text-[#800020]" /> Berita Terbaru
-                    </h2>
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-[12px] font-bold text-[#800020] uppercase tracking-wider flex items-center gap-2">
+                            <Megaphone className="w-4 h-4 text-[#800020]" /> Berita Terbaru
+                        </h2>
+                        <button onClick={() => router.push("/dashboard/news")} className="text-[10px] font-bold text-[#800020] flex items-center gap-1 hover:underline">
+                            Lihat Semua <ArrowRight className="w-3 h-3" />
+                        </button>
+                    </div>
                     <div className="card flex-1 divide-y divide-[var(--border)] flex flex-col overflow-hidden">
-                        {news.length === 0 ? (
+                        {orderedNews.length === 0 ? (
                             <div className="p-8 text-center flex-1 flex flex-col justify-center">
                                 <Megaphone className="w-8 h-8 text-[var(--text-muted)] opacity-30 mx-auto mb-2" />
                                 <p className="text-xs text-[var(--text-muted)]">Belum ada berita</p>
                             </div>
                         ) : (
-                            <div className="flex-1 overflow-y-auto min-h-[150px]">
-                                {news.slice(0, 3).map((n) => (
-                                    <div key={n.id} className="p-3">
+                            <div className="flex-1 overflow-y-auto min-h-[150px] divide-y divide-[var(--border)]">
+                                {orderedNews.slice(0, 5).map((n) => (
+                                    <div key={n.id} className="p-3 space-y-1">
+                                        {(n.isPinned || n.audience === "SELECTED") && (
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                {n.isPinned && <PinnedNewsBadge />}
+                                                {n.audience === "SELECTED" && (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-1.5 py-0.5 text-[10px] font-bold">
+                                                        <Lock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                                        Khusus
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
                                         <p className="text-sm font-medium text-[var(--text-primary)]">{n.title}</p>
-                                        <p className="text-[10px] text-[var(--text-muted)] mt-1">{n.category} • {new Date(n.createdAt).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta" })}</p>
+                                        <p className="text-[10px] text-[var(--text-muted)]">
+                                            {getNewsCategoryMeta(n.category).label} · {formatDisplayDateTime(n.createdAt)}
+                                        </p>
                                     </div>
                                 ))}
                             </div>

@@ -32,4 +32,47 @@ describe("TodayAttendance", () => {
         expect(screen.getByText(/17[.:]00 WIB/)).toBeInTheDocument();
         expect(screen.queryByText(/Belum Hadir Hari Ini/)).not.toBeInTheDocument();
     });
+
+    it("renders Berita Terbaru ordered pinned-first then newest-first with Disematkan badge and Indonesian category labels", () => {
+        render(
+            <TodayAttendance
+                todayAttendance={[]}
+                employees={[]}
+                news={[
+                    {
+                        id: "old-reg",
+                        title: "Berita Biasa Lama",
+                        category: "general",
+                        createdAt: "2026-11-01T02:00:00.000Z",
+                        isPinned: false,
+                    },
+                    {
+                        id: "new-reg",
+                        title: "Berita Biasa Terbaru",
+                        category: "announcement",
+                        createdAt: "2026-12-23T08:00:00.000Z",
+                        isPinned: false,
+                    },
+                    {
+                        id: "pinned-old",
+                        title: "Pengumuman Penting Disematkan",
+                        category: "policy",
+                        createdAt: "2026-12-01T02:00:00.000Z",
+                        isPinned: true,
+                    },
+                ]}
+                getEmployeeName={() => "Budi"}
+            />
+        );
+
+        expect(screen.getByText("Disematkan")).toBeInTheDocument();
+        expect(screen.getByText(/Kebijakan ·/)).toBeInTheDocument();
+        expect(screen.getByText(/Pengumuman ·/)).toBeInTheDocument();
+
+        const pinnedTitle = screen.getByText("Pengumuman Penting Disematkan");
+        const newestTitle = screen.getByText("Berita Biasa Terbaru");
+        const oldestTitle = screen.getByText("Berita Biasa Lama");
+        expect(pinnedTitle.compareDocumentPosition(newestTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(newestTitle.compareDocumentPosition(oldestTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
 });

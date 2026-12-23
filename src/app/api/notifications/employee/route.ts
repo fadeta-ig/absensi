@@ -195,7 +195,7 @@ export async function GET(request: Request) {
         threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
         const recentNewsCandidates = await prisma.newsItem.findMany({
             where: { createdAt: { gte: threeDaysAgo } },
-            orderBy: { createdAt: "desc" },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: 15,
             select: { id: true, title: true, category: true, createdAt: true, audience: true, targetEmployeeIds: true },
         });

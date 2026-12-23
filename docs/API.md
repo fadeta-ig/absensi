@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta rute API, struktur endpoint, dan kontrak payload HTTP.  
 > **Source of Truth**: Route Handlers di `src/app/api/**/route.ts` dan middleware `src/lib/middleware/apiGuard.ts`.  
-> **Last Verified**: 2026-12-22
+> **Last Verified**: 2026-12-23
 
 Dokumen ini mendokumentasikan konvensi antarmuka API RESTful, pola guard otorisasi, struktur envelope data, dan direktori endpoint backend platform **WITS (Wijaya Integrated Talent System)**.
 
@@ -320,7 +320,7 @@ Kontrak notulen penting:
 | `/api/master/positions` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: Autentikasi; tulis (`POST`/`PUT`/`DELETE`): `session.role === "hr"` (legacy) | Pengelolaan jabatan struktural dan fungsional. |
 | `/api/master/locations` | `GET`, `POST`, `PUT`, `DELETE` | `GET`: Autentikasi; tulis (`POST`/`PUT`/`DELETE`): `session.role === "hr"` (legacy) | Pengelolaan lokasi titik kantor dan radius geofence presensi. |
 | `/api/master/payroll-components`| `GET`, `POST`, `PUT`, `DELETE` | `session.role === "hr"` (legacy) | Komponen tunjangan dan potongan master gaji. |
-| `/api/news` | `GET`, `POST`, `PUT`, `DELETE` | Baca: autentikasi; tulis: HR (`canManageHr`) | Papan pengumuman dan berita internal perusahaan. `POST`/`PUT` menerima `audience: "ALL" \| "SELECTED"` + `targetEmployeeIds[]` (wajib ≥1 karyawan aktif bila `SELECTED`) serta tanggal agenda opsional `eventStartDate` dan `eventEndDate` (`YYYY-MM-DD`, `eventEndDate >= eventStartDate`) agar berita otomatis muncul di Kalender Global sesuai target penerima. `GET` untuk HR mengembalikan semua berita beserta `targetEmployees`; untuk karyawan hanya berita `ALL` atau yang memuat `employeeId` sesi (daftar penerima tidak diekspos). |
+| `/api/news` | `GET`, `POST`, `PUT`, `DELETE` | Baca: autentikasi; tulis: HR (`canManageHr`) | Papan pengumuman dan berita internal perusahaan (`GET` memakai `Cache-Control: private, no-store` dan urutan deterministik `isPinned DESC, createdAt DESC, id DESC`). `POST`/`PUT` menerima `audience: "ALL" \| "SELECTED"` + `targetEmployeeIds[]` (wajib ≥1 karyawan aktif bila `SELECTED`), `isPinned` (batas maksimal `MAX_PINNED_NEWS = 3` sematan aktif sekaligus saat membuat/menyematkan baru → `400` bila penuh; edit konten berita yang sudah disematkan & lepas sematan tetap diizinkan), serta tanggal agenda opsional `eventStartDate` dan `eventEndDate` (`YYYY-MM-DD`, `eventEndDate >= eventStartDate`) agar berita otomatis muncul di Kalender Global sesuai target penerima. `GET` untuk HR mengembalikan semua berita beserta `targetEmployees`; untuk karyawan hanya berita `ALL` atau yang memuat `employeeId` sesi (daftar penerima tidak diekspos). |
 | `/api/news/[id]` | `GET` | Autentikasi | Mengambil detail 1 berita WITS News berdasarkan primary key (`findUnique`, `Cache-Control: private, no-store`) untuk pembacaan in-place di `NewsDetailSheet` (dari Kalender, Lonceng Notifikasi, atau tautan langsung). Mengembalikan `404` bila berita tidak ada atau bersifat `SELECTED` bukan untuk viewer, dan tetap meredaksi `targetEmployeeIds` untuk non-HR. |
 | `/api/news/upload` | `POST` | `session.role === "hr"` (legacy) | Unggah gambar sampul untuk artikel pengumuman internal. |
 

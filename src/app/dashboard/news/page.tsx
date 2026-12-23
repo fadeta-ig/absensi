@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     AlertCircle,
     CalendarDays,
+    Clock,
     Megaphone,
     Plus,
     Pencil,
@@ -24,10 +25,13 @@ import {
 import { useConfirm } from "@/components/ConfirmModal";
 import { useToast } from "@/components/Toast";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { MAX_PINNED_NEWS, partitionPinnedNews, sortNewsItems } from "@/lib/newsSort";
+import { formatDisplayDateTime } from "@/lib/utils";
 import { stripGelar } from "@/lib/utils/formatters";
 import { formatAgendaDateRange } from "@/lib/calendar/monthGrid";
 import { clearCompanyCalendarCache } from "@/hooks/useCompanyCalendar";
 import { clearNewsDetailCache } from "@/components/news/EmployeeNewsSheetContext";
+import { PinnedNewsBadge } from "@/components/news/NewsDetailSheet";
 import type { NewsAudience, NewsTargetEmployee } from "@/types";
 
 interface NewsItem {
@@ -72,7 +76,7 @@ const INIT_FORM = {
 
 export default function NewsManagementPage() {
     const [news, setNews] = useState<NewsItem[]>([]);
-    const [audienceFilter, setAudienceFilter] = useState<"ALL_ITEMS" | "PUBLIC" | "TARGETED">("ALL_ITEMS");
+    const [audienceFilter, setAudienceFilter] = useState<"ALL_ITEMS" | "PINNED" | "PUBLIC" | "TARGETED">("ALL_ITEMS");
     const [showForm, setShowForm] = useState(false);
     const [editId, setEditId] = useState<string | null>(null);
     const [form, setForm] = useState(INIT_FORM);
@@ -95,15 +99,28 @@ export default function NewsManagementPage() {
     const confirm = useConfirm();
     const toast = useToast();
 
+    const pinnedCount = useMemo(
+        () => news.filter((n) => n.isPinned).length,
+        [news]
+    );
+    const publicCount = useMemo(
+        () => news.filter((n) => (n.audience ?? "ALL") === "ALL").length,
+        [news]
+    );
+    const targetedCount = useMemo(
+        () => news.filter((n) => n.audience === "SELECTED").length,
+        [news]
+    );
+
     useEffect(() => {
         const loadNews = async () => {
             setInitialLoading(true);
             setLoadError("");
             try {
-                const res = await fetch("/api/news");
+                const res = await fetch("/api/news", { cache: "no-store" });
                 if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal memuat berita."));
                 const data = await res.json();
-                setNews(Array.isArray(data) ? data : []);
+                setNews(Array.isArray(data) ? sortNewsItems(data as NewsItem[]) : []);
             } catch (error) {
                 reportClientError("NewsManagementPage", "Gagal memuat berita", error);
                 const message = error instanceof Error ? error.message : "Gagal memuat berita.";
@@ -247,6 +264,14 @@ export default function NewsManagementPage() {
             toast("Tanggal selesai agenda tidak boleh sebelum tanggal mulai.", "warning");
             return;
         }
+        const editingItem = editId ? news.find((n) => n.id === editId) : null;
+        if (form.isPinned && !editingItem?.isPinned && pinnedCount >= MAX_PINNED_NEWS) {
+            toast(
+                `Maksimal ${MAX_PINNED_NEWS} berita dapat disematkan sekaligus. Lepas sematan berita lama terlebih dahulu.`,
+                "warning",
+            );
+            return;
+        }
         setLoading(true);
 
         let mediaUrl = form.mediaUrl;
@@ -275,8 +300,6 @@ export default function NewsManagementPage() {
             eventStartDate: form.pinToCalendar ? form.eventStartDate || null : null,
             eventEndDate: form.pinToCalendar ? (form.eventEndDate || form.eventStartDate || null) : null,
             ...(editId ? { id: editId } : {}),
-            author: "Admin HR",
-            createdAt: new Date().toISOString(),
         };
 
         try {
@@ -288,11 +311,14 @@ export default function NewsManagementPage() {
 
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, editId ? "Gagal menyimpan perubahan berita." : "Gagal mempublikasikan berita."));
 
-            const data = await res.json();
+            const data = (await res.json()) as NewsItem;
             clearCompanyCalendarCache();
             clearNewsDetailCache();
-            if (editId) setNews((prev) => prev.map((n) => (n.id === editId ? data : n)));
-            else setNews((prev) => [data, ...prev]);
+            if (editId) {
+                setNews((prev) => sortNewsItems(prev.map((n) => (n.id === editId ? data : n))));
+            } else {
+                setNews((prev) => sortNewsItems([data, ...prev]));
+            }
             toast(editId ? "Berita berhasil diperbarui." : "Berita berhasil dipublikasikan.", "success");
             closeForm();
         } catch (error) {
@@ -326,19 +352,35 @@ export default function NewsManagementPage() {
     };
 
     const togglePin = async (item: NewsItem) => {
+        const nextPinned = !item.isPinned;
+        if (nextPinned && pinnedCount >= MAX_PINNED_NEWS) {
+            toast(
+                `Maksimal ${MAX_PINNED_NEWS} berita dapat disematkan sekaligus. Lepas sematan berita lama terlebih dahulu.`,
+                "warning",
+            );
+            return;
+        }
         setActionId(item.id);
         try {
             const res = await fetch("/api/news", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: item.id, isPinned: !item.isPinned }),
+                body: JSON.stringify({ id: item.id, isPinned: nextPinned }),
             });
-            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal mengubah status pin berita."));
-            setNews((prev) => prev.map((n) => (n.id === item.id ? { ...n, isPinned: !n.isPinned } : n)));
-            toast(!item.isPinned ? "Berita berhasil di-pin." : "Pin berita berhasil dilepas.", "success");
+            if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal mengubah status sematan berita."));
+            const updated = (await res.json()) as NewsItem;
+            clearCompanyCalendarCache();
+            clearNewsDetailCache();
+            setNews((prev) => sortNewsItems(prev.map((n) => (n.id === item.id ? updated : n))));
+            toast(
+                nextPinned
+                    ? "Berita disematkan ke urutan teratas."
+                    : "Sematan dilepas — berita kembali ke urutan terbaru.",
+                "success",
+            );
         } catch (error) {
-            reportClientError("NewsManagementPage", "Gagal mengubah status pin berita", error, { newsId: item.id, nextPinned: !item.isPinned });
-            toast(error instanceof Error ? error.message : "Gagal mengubah status pin berita.", "error");
+            reportClientError("NewsManagementPage", "Gagal mengubah status sematan berita", error, { newsId: item.id, nextPinned });
+            toast(error instanceof Error ? error.message : "Gagal mengubah status sematan berita.", "error");
         } finally {
             setActionId(null);
         }
@@ -399,20 +441,20 @@ export default function NewsManagementPage() {
         }
     };
 
-    const publicCount = useMemo(
-        () => news.filter((n) => (n.audience ?? "ALL") === "ALL").length,
-        [news]
-    );
-    const targetedCount = useMemo(
-        () => news.filter((n) => n.audience === "SELECTED").length,
-        [news]
-    );
-
     const visibleNews = useMemo(() => {
+        if (audienceFilter === "PINNED") return news.filter((n) => n.isPinned);
         if (audienceFilter === "PUBLIC") return news.filter((n) => (n.audience ?? "ALL") === "ALL");
         if (audienceFilter === "TARGETED") return news.filter((n) => n.audience === "SELECTED");
         return news;
     }, [news, audienceFilter]);
+
+    const { pinned: pinnedVisible, regular: regularVisible } = useMemo(
+        () => partitionPinnedNews(visibleNews),
+        [visibleNews],
+    );
+
+    const editingItemIsPinned = Boolean(editId && news.find((n) => n.id === editId)?.isPinned);
+    const isPinQuotaReachedForForm = !editingItemIsPinned && pinnedCount >= MAX_PINNED_NEWS;
 
     const visibleChips = showAllChips
         ? form.targetEmployeeIds
@@ -430,7 +472,7 @@ export default function NewsManagementPage() {
                     <p className="text-sm text-[var(--text-muted)] mt-1">
                         {initialLoading
                             ? "Memuat berita..."
-                            : `${news.length} berita (${publicCount} seluruh karyawan, ${targetedCount} khusus/private)`}
+                            : `${news.length} berita (${publicCount} seluruh karyawan, ${targetedCount} khusus/private · ${pinnedCount}/${MAX_PINNED_NEWS} disematkan)`}
                     </p>
                 </div>
                 <button
@@ -447,10 +489,11 @@ export default function NewsManagementPage() {
                 </button>
             </div>
 
-            {/* Filter Tab: Semua / Seluruh Karyawan / Khusus & Private */}
+            {/* Filter Tab: Semua / Disematkan / Seluruh Karyawan / Khusus & Private */}
             <div className="flex gap-2 flex-wrap">
                 {([
                     { key: "ALL_ITEMS", label: `Semua (${news.length})` },
+                    { key: "PINNED", label: `Disematkan (${pinnedCount}/${MAX_PINNED_NEWS})` },
                     { key: "PUBLIC", label: `Seluruh Karyawan (${publicCount})` },
                     { key: "TARGETED", label: `Khusus / Private (${targetedCount})` },
                 ] as const).map((tab) => (
@@ -468,6 +511,32 @@ export default function NewsManagementPage() {
                     </button>
                 ))}
             </div>
+
+            {!initialLoading && pinnedCount > MAX_PINNED_NEWS && (
+                <div className="flex items-start justify-between gap-3 flex-wrap rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs text-[var(--warning)]">
+                    <div className="flex items-start gap-2 min-w-0">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <p>
+                            Saat ini ada <strong>{pinnedCount} berita disematkan</strong> (melebihi batas maksimal {MAX_PINNED_NEWS}). Lepas sematan berita lama agar berita terbaru tetap mudah terlihat karyawan di bagian atas.
+                        </p>
+                    </div>
+                    {audienceFilter !== "PINNED" && (
+                        <button
+                            type="button"
+                            onClick={() => setAudienceFilter("PINNED")}
+                            className="btn btn-secondary btn-sm shrink-0"
+                        >
+                            Lihat Berita Disematkan
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {!initialLoading && visibleNews.length > 0 && (
+                <p className="text-xs text-[var(--text-muted)]">
+                    Urutan tampilan portal karyawan: berita disematkan selalu paling atas (maks. {MAX_PINNED_NEWS}, terbaru dulu), diikuti berita lainnya dari yang paling baru.
+                </p>
+            )}
 
             {loadError && (
                 <div className="flex items-start gap-2 rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/10 p-3 text-sm text-[var(--destructive)]">
@@ -487,79 +556,140 @@ export default function NewsManagementPage() {
                     <p className="text-sm font-semibold text-[var(--text-primary)]">Belum ada berita</p>
                 </div>
             ) : (
-                <div className="space-y-3">
-                    {visibleNews.map((item) => {
-                        const isTargeted = item.audience === "SELECTED";
-                        const targetList = item.targetEmployees ?? (item.targetEmployeeIds ?? []).map((id) => ({
-                            employeeId: id,
-                            name: employeeById.get(id)?.name ?? id,
-                        }));
-                        const targetCount = targetList.length;
+                <div className="space-y-5">
+                    {(() => {
+                        const renderCard = (item: NewsItem) => {
+                            const isTargeted = item.audience === "SELECTED";
+                            const targetList = item.targetEmployees ?? (item.targetEmployeeIds ?? []).map((id) => ({
+                                employeeId: id,
+                                name: employeeById.get(id)?.name ?? id,
+                            }));
+                            const targetCount = targetList.length;
+                            const isPinDisabledByQuota = !item.isPinned && pinnedCount >= MAX_PINNED_NEWS;
 
-                        return (
-                            <div key={item.id} className="card p-5">
-                                <div className="flex items-start justify-between gap-4">
-                                    <div className="flex-1 min-w-0 space-y-2">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            {item.isPinned && <Pin className="w-3 h-3 text-[var(--primary)]" />}
-                                            <span className="badge badge-primary">{getCategoryLabel(item.category)}</span>
-                                            {isTargeted ? (
-                                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2.5 py-0.5 text-[11px] font-bold">
-                                                    <Lock className="w-3 h-3" />
-                                                    {targetCount === 1
-                                                        ? `Private: ${stripGelar(targetList[0].name)} (${targetList[0].employeeId})`
-                                                        : `Khusus ${targetCount} Karyawan`}
-                                                </span>
-                                            ) : (
-                                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 text-[11px] font-semibold">
-                                                    <Globe className="w-3 h-3" />
-                                                    Seluruh Karyawan
-                                                </span>
+                            return (
+                                <div
+                                    key={item.id}
+                                    className={`card p-5 ${
+                                        item.isPinned
+                                            ? "border-[color-mix(in_srgb,var(--primary)_35%,transparent)]"
+                                            : ""
+                                    }`}
+                                >
+                                    <div className="flex items-start justify-between gap-4">
+                                        <div className="flex-1 min-w-0 space-y-2">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                {item.isPinned && <PinnedNewsBadge />}
+                                                <span className="badge badge-primary">{getCategoryLabel(item.category)}</span>
+                                                {isTargeted ? (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2.5 py-0.5 text-[11px] font-bold">
+                                                        <Lock className="w-3 h-3" />
+                                                        {targetCount === 1
+                                                            ? `Private: ${stripGelar(targetList[0].name)} (${targetList[0].employeeId})`
+                                                            : `Khusus ${targetCount} Karyawan`}
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 text-[11px] font-semibold">
+                                                        <Globe className="w-3 h-3" />
+                                                        Seluruh Karyawan
+                                                    </span>
+                                                )}
+                                                {item.mediaUrl && (
+                                                    <span className="badge bg-blue-50 text-blue-600 text-[10px] flex items-center gap-1">
+                                                        <Paperclip className="w-2.5 h-2.5" /> Lampiran
+                                                    </span>
+                                                )}
+                                                {item.eventStartDate && (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] text-[var(--primary)] border border-[color-mix(in_srgb,var(--primary)_30%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold">
+                                                        <CalendarDays className="w-3 h-3" />
+                                                        Kalender: {formatAgendaDateRange(item.eventStartDate, item.eventEndDate)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <h3 className="text-sm font-semibold text-[var(--text-primary)]">{item.title}</h3>
+                                            <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{item.content}</p>
+                                            {isTargeted && targetCount > 1 && (
+                                                <p className="text-[11px] text-[var(--text-muted)] truncate">
+                                                    <span className="font-semibold text-[var(--text-secondary)]">Penerima:</span>{" "}
+                                                    {targetList.map((t) => `${stripGelar(t.name)} (${t.employeeId})`).join(", ")}
+                                                </p>
                                             )}
-                                            {item.mediaUrl && (
-                                                <span className="badge bg-blue-50 text-blue-600 text-[10px] flex items-center gap-1">
-                                                    <Paperclip className="w-2.5 h-2.5" /> Lampiran
-                                                </span>
-                                            )}
-                                            {item.eventStartDate && (
-                                                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] text-[var(--primary)] border border-[color-mix(in_srgb,var(--primary)_30%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold">
-                                                    <CalendarDays className="w-3 h-3" />
-                                                    Kalender: {formatAgendaDateRange(item.eventStartDate, item.eventEndDate)}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">{item.title}</h3>
-                                        <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{item.content}</p>
-                                        {isTargeted && targetCount > 1 && (
-                                            <p className="text-[11px] text-[var(--text-muted)] truncate">
-                                                <span className="font-semibold text-[var(--text-secondary)]">Penerima:</span>{" "}
-                                                {targetList.map((t) => `${stripGelar(t.name)} (${t.employeeId})`).join(", ")}
+                                            <p className="text-[10px] text-[var(--text-muted)]">
+                                                Oleh {item.author} · {formatDisplayDateTime(item.createdAt)}
                                             </p>
-                                        )}
-                                        <p className="text-[10px] text-[var(--text-muted)]">
-                                            {new Date(item.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                        <button
-                                            onClick={() => togglePin(item)}
-                                            disabled={actionId === item.id}
-                                            className={`btn btn-ghost btn-sm !p-1.5 ${item.isPinned ? "text-[var(--primary)]" : ""}`}
-                                            title={item.isPinned ? "Unpin" : "Pin"}
-                                        >
-                                            {actionId === item.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Pin className="w-3.5 h-3.5" />}
-                                        </button>
-                                        <button onClick={() => openEdit(item)} className="btn btn-ghost btn-sm !p-1.5" title="Edit Berita">
-                                            <Pencil className="w-3.5 h-3.5" />
-                                        </button>
-                                        <button onClick={() => handleDelete(item.id)} className="btn btn-ghost btn-sm !p-1.5 text-red-500 hover:!bg-red-50" title="Hapus Berita">
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => togglePin(item)}
+                                                disabled={actionId === item.id}
+                                                className={`btn btn-sm inline-flex items-center gap-1 ${
+                                                    item.isPinned
+                                                        ? "btn-secondary text-[var(--primary)] border border-[color-mix(in_srgb,var(--primary)_35%,transparent)]"
+                                                        : `btn-ghost ${isPinDisabledByQuota ? "opacity-50" : ""}`
+                                                }`}
+                                                aria-label={item.isPinned ? `Lepas sematan: ${item.title}` : `Sematkan ke atas: ${item.title}`}
+                                                title={
+                                                    item.isPinned
+                                                        ? "Lepas sematan (kembali ke urutan terbaru)"
+                                                        : isPinDisabledByQuota
+                                                            ? `Maksimal ${MAX_PINNED_NEWS} berita disematkan tercapai — lepas sematan lain dulu`
+                                                            : "Sematkan ke urutan teratas"
+                                                }
+                                            >
+                                                {actionId === item.id ? (
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    <Pin className="w-3.5 h-3.5" />
+                                                )}
+                                                <span className="hidden sm:inline text-xs">
+                                                    {item.isPinned ? "Lepas Sematan" : "Sematkan"}
+                                                </span>
+                                            </button>
+                                            <button type="button" onClick={() => openEdit(item)} className="btn btn-ghost btn-sm !p-1.5" title="Edit Berita" aria-label={`Edit berita: ${item.title}`}>
+                                                <Pencil className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button type="button" onClick={() => handleDelete(item.id)} className="btn btn-ghost btn-sm !p-1.5 text-red-500 hover:!bg-red-50" title="Hapus Berita" aria-label={`Hapus berita: ${item.title}`}>
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
+                            );
+                        };
+
+                        return (
+                            <>
+                                {pinnedVisible.length > 0 && (
+                                    <section className="space-y-3" aria-label="Berita disematkan di atas">
+                                        {audienceFilter !== "PINNED" && (
+                                            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+                                                <Pin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                                <span>Disematkan di Atas ({pinnedVisible.length})</span>
+                                            </div>
+                                        )}
+                                        <div className="space-y-3">
+                                            {pinnedVisible.map(renderCard)}
+                                        </div>
+                                    </section>
+                                )}
+
+                                {regularVisible.length > 0 && (
+                                    <section className="space-y-3" aria-label="Berita terbaru">
+                                        {pinnedVisible.length > 0 && (
+                                            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                                <span>Berita Terbaru ({regularVisible.length})</span>
+                                            </div>
+                                        )}
+                                        <div className="space-y-3">
+                                            {regularVisible.map(renderCard)}
+                                        </div>
+                                    </section>
+                                )}
+                            </>
                         );
-                    })}
+                    })()}
                 </div>
             )}
 
@@ -977,15 +1107,35 @@ export default function NewsManagementPage() {
                                 )}
                             </div>
 
-                            <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)] cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={form.isPinned}
-                                    onChange={(e) => setForm({ ...form, isPinned: e.target.checked })}
-                                    className="w-4 h-4 accent-[var(--primary)]"
-                                />
-                                Pin berita ini
-                            </label>
+                            <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--secondary)_50%,transparent)] p-3 space-y-1.5">
+                                <label
+                                    className={`flex items-start gap-2.5 ${
+                                        isPinQuotaReachedForForm ? "cursor-not-allowed opacity-70" : "cursor-pointer"
+                                    }`}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={form.isPinned}
+                                        disabled={isPinQuotaReachedForForm}
+                                        onChange={(e) => setForm({ ...form, isPinned: e.target.checked })}
+                                        className="w-4 h-4 mt-0.5 accent-[var(--primary)]"
+                                    />
+                                    <span className="min-w-0">
+                                        <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
+                                            <Pin className="w-3.5 h-3.5 text-[var(--primary)]" />
+                                            Sematkan di Paling Atas (Pin)
+                                        </span>
+                                        <span className="block text-[11px] text-[var(--text-muted)] mt-0.5">
+                                            Berita disematkan selalu tampil di urutan teratas portal karyawan (maks. {MAX_PINNED_NEWS} berita, diurutkan dari yang terbaru).
+                                        </span>
+                                    </span>
+                                </label>
+                                <p className={`text-[11px] pl-6 font-medium ${isPinQuotaReachedForForm ? "text-[var(--warning)]" : "text-[var(--text-muted)]"}`}>
+                                    {isPinQuotaReachedForForm
+                                        ? `Slot sematan penuh (${pinnedCount}/${MAX_PINNED_NEWS}). Lepas sematan berita lama terlebih dahulu.`
+                                        : `Slot sematan terpakai: ${pinnedCount}/${MAX_PINNED_NEWS}`}
+                                </p>
+                            </div>
                             <button
                                 type="submit"
                                 className="btn btn-primary w-full"

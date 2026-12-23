@@ -25,7 +25,17 @@ import AccessibleModal from "@/components/ui/AccessibleModal";
 import ResponsiveSheet from "@/components/ui/ResponsiveSheet";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { formatAgendaDateRange } from "@/lib/calendar/monthGrid";
+import { formatDisplayDateTime } from "@/lib/utils";
 import type { NewsItem } from "@/types";
+
+export function PinnedNewsBadge({ label = "Disematkan" }: { label?: string }) {
+    return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] px-2 py-0.5 text-[10px] font-semibold text-[var(--primary)]">
+            <Pin className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {label}
+        </span>
+    );
+}
 
 export function getNewsCategoryMeta(category: string) {
     switch (category) {
@@ -125,12 +135,7 @@ function NewsDetailSheetBody({
 
     const headerTitle = item?.title ?? previewTitle ?? "WITS News";
     const headerDescription = item
-        ? `Oleh ${item.author} · ${new Date(item.createdAt).toLocaleDateString("id-ID", {
-              timeZone: "Asia/Jakarta",
-              day: "numeric",
-              month: "long",
-              year: "numeric",
-          })}`
+        ? `Oleh ${item.author} · ${formatDisplayDateTime(item.createdAt)}`
         : loading
             ? "Memuat detail informasi..."
             : undefined;
@@ -193,9 +198,7 @@ function NewsDetailSheetBody({
                 ) : item ? (
                     <>
                         <div className="flex items-center gap-2 flex-wrap">
-                            {item.isPinned && (
-                                <Pin className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
-                            )}
+                            {item.isPinned && <PinnedNewsBadge />}
                             <StatusBadge tone="neutral">
                                 {getNewsCategoryMeta(item.category).label}
                             </StatusBadge>

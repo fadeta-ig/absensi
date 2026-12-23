@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta repository dan lokasi implementation penting.  
 > **Source of Truth**: Struktur file dan direktori aktual repository.  
-> **Last Verified**: 2026-12-22
+> **Last Verified**: 2026-12-23
 
 Dokumen ini menyediakan peta mental komprehensif mengenai struktur repository, batas-batas modul, tanggung jawab layer, dan lokasi file implementasi penting bagi AI agent dan pengembang.
 
@@ -110,7 +110,7 @@ hriswig/
   - `src/app/employee/visits/page.tsx`: Formulir pelaporan kunjungan klien dan unggah foto bukti.
   - `src/app/employee/leave/page.tsx`: Pengajuan dan riwayat saldo cuti tahunan.
   - `src/app/employee/payslip/page.tsx`: Daftar dan unduh slip gaji terenkripsi.
-  - `src/app/employee/news/page.tsx`: Papan pengumuman dan berita internal perusahaan dengan detail modal.
+  - `src/app/employee/news/page.tsx`: Papan pengumuman dan berita internal perusahaan dengan filter kategori + `Khusus Anda` (`SELECTED`), pemisahan bagian `Disematkan oleh HR` vs `Berita Terbaru` (`src/lib/newsSort.ts`), dan sheet detail `NewsDetailSheet`.
   - `src/app/employee/schedule/page.tsx`: Jadwal shift kerja karyawan 14 hari ke depan.
   - `src/app/employee/my-tasks/` (`page.tsx`, `create/page.tsx`, `[id]/page.tsx`, `monitoring/page.tsx`): Pusat Tugas Satu Pintu (tab `Daftar Tugas` untuk sumber `APPOINTMENTS`/`OPERASIONAL`/`ASSET_TICKET`/`CAPA_INTERNAL` + tab `CAPA Internal` di `?view=capa` yang memuat `CapaWorkspaceSection`), pembuatan terpusat (`Operasional`, `CAPA Internal`, placeholder `CAPA Eksternal`), ruang kerja detail, dan Pantau Tugas.
   - `src/app/employee/capa/` (`page.tsx` redirect ke `/employee/my-tasks?view=capa`, `[id]/page.tsx` detail dokumen) & `src/features/employee/components/capa/` (`CapaWorkspaceSection.tsx`, `CapaRequestForm.tsx`, `CapaEmployeePicker.tsx`, `CapaSettingsCard.tsx`, `CapaComingSoonCard.tsx`): Ruang kerja & komponen CAPA Internal kop dinamis `MKI` / `WIG` (`MKI/QA/R/011` & `WIG/QA/R/011`), dikendalikan satu feature gate di `src/lib/constants/capaFeature.ts` (`CAPA_INTERNAL_ENABLED = false` — terkunci "Segera Hadir", guard server di `src/lib/services/capa/featureGuard.ts`, panduan di `docs/specs/CAPA_INTERNAL_STATUS.md`). Highlight sidebar tunggal `Tugas Saya` didukung `alsoMatchPaths` + `excludeMatchPaths` di `src/components/layout/AppShell.tsx`.

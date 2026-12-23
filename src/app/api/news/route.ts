@@ -5,6 +5,8 @@ import { newsCreateSchema, newsUpdateSchema } from "@/lib/validations/validation
 import { canManageHr } from "@/lib/permissions";
 import logger from "@/lib/logger";
 
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
+
 export async function GET() {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
@@ -15,7 +17,7 @@ export async function GET() {
             includeAllForHr: isHr,
             viewerEmployeeId: session.employeeId,
         });
-        return NextResponse.json(news);
+        return NextResponse.json(news, { headers: NO_STORE_HEADERS });
     } catch (err) {
         return serverErrorResponse("NewsGET", err);
     }

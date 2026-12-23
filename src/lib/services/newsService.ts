@@ -7,6 +7,7 @@ import { toDateString, toISOOrNull } from "@/lib/utils";
 import { CALENDAR_MAX_YEAR, CALENDAR_MIN_YEAR } from "@/lib/calendar/types";
 import { isCalendarYearInBounds } from "@/lib/calendar/monthGrid";
 import { addCalendarDays, isValidCalendarDate, toUTCDateKey } from "@/lib/timezone";
+import { MAX_PINNED_NEWS } from "@/lib/newsSort";
 import { Prisma } from "@prisma/client";
 
 const getUploadDir = () => path.join(process.cwd(), "public");
@@ -228,12 +229,24 @@ async function validateAndNormalizeAudience(input: {
     return { audience: "SELECTED", targetEmployeeIds: ids };
 }
 
+async function assertPinCapacity(): Promise<void> {
+    if (!prisma.newsItem?.count) return;
+    const pinnedCount = await prisma.newsItem.count({
+        where: { isPinned: true },
+    });
+    if (pinnedCount >= MAX_PINNED_NEWS) {
+        throw new NewsValidationError(
+            `Maksimal ${MAX_PINNED_NEWS} berita dapat disematkan sekaligus agar berita terbaru tetap terlihat di atas. Lepas sematan berita lama terlebih dahulu.`,
+        );
+    }
+}
+
 export async function getNews(options?: {
     viewerEmployeeId?: string | null;
     includeAllForHr?: boolean;
 }): Promise<NewsItem[]> {
     const rows = await prisma.newsItem.findMany({
-        orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
+        orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     });
 
     const isHrView = options === undefined || options.includeAllForHr === true;
@@ -296,6 +309,9 @@ export async function createNews(data: Omit<NewsItem, "id">): Promise<NewsItem> 
         eventStartDate: data.eventStartDate,
         eventEndDate: data.eventEndDate,
     });
+    if (data.isPinned === true) {
+        await assertPinCapacity();
+    }
 
     const row = await prisma.newsItem.create({
         data: {
@@ -323,6 +339,7 @@ export async function updateNews(id: string, data: Partial<NewsItem>): Promise<N
     const existing = await prisma.newsItem.findUnique({
         where: { id },
         select: {
+            isPinned: true,
             mediaUrl: true,
             audience: true,
             targetEmployeeIds: true,
@@ -331,6 +348,12 @@ export async function updateNews(id: string, data: Partial<NewsItem>): Promise<N
         },
     });
     if (!existing) return null;
+
+    // Hanya periksa kuota saat mengubah dari tidak disematkan -> disematkan.
+    // Edit konten berita yang memang sudah disematkan (termasuk data legacy) tetap diizinkan.
+    if (data.isPinned === true && !existing.isPinned) {
+        await assertPinCapacity();
+    }
 
     if (data.mediaUrl !== undefined) {
         if (existing.mediaUrl && existing.mediaUrl !== data.mediaUrl) {
@@ -446,6 +469,7 @@ export async function getCalendarNewsItems(
             { eventStartDate: "asc" },
             { isPinned: "desc" },
             { createdAt: "desc" },
+            { id: "desc" },
         ],
     });
 

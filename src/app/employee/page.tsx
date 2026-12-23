@@ -9,6 +9,7 @@ import {
     Clock,
     LayoutGrid,
     Loader2,
+    Lock,
     SlidersHorizontal,
     TrendingUp,
 } from "lucide-react";
@@ -37,7 +38,10 @@ import QuickActionsCustomizerSheet from "./components/QuickActionsCustomizerShee
 import { EMPLOYEE_MENU_ICONS } from "./components/employeeMenuIcons";
 import CompanyCalendarCompact from "@/components/calendar/CompanyCalendarCompact";
 import { useOptionalEmployeeNewsSheet } from "@/components/news/EmployeeNewsSheetContext";
+import { PinnedNewsBadge } from "@/components/news/NewsDetailSheet";
 import { useAttendanceServerContext } from "@/hooks/useAttendanceServerContext";
+import { sortNewsItems } from "@/lib/newsSort";
+import { formatDisplayDateTime } from "@/lib/utils";
 import type { NewsItem } from "@/types";
 
 interface AttendanceRecord { date: string; clockIn?: string; clockOut?: string; status: string; }
@@ -138,7 +142,7 @@ export default function EmployeeHomePage() {
                     quickActionsRes,
                 ] = await Promise.all([
                     fetch("/api/auth/me", { signal }),
-                    fetch("/api/news", { signal }),
+                    fetch("/api/news", { cache: "no-store", signal }),
                     fetch("/api/attendance", { signal }),
                     fetch("/api/employee/cleaning/capabilities", { signal }).catch(() => null),
                     fetch("/api/employee/equipment/capabilities", { signal }).catch(() => null),
@@ -253,7 +257,7 @@ export default function EmployeeHomePage() {
                 } catch {
                     setOvertimeApprovalCaps({ hasAccess: false, pendingCount: 0 });
                 }
-                setNews(Array.isArray(newsData) ? newsData : []);
+                setNews(Array.isArray(newsData) ? sortNewsItems(newsData as NewsItem[]) : []);
                 setAttendance(Array.isArray(attendanceData) ? attendanceData : []);
             } catch (err) {
                 if (signal.aborted) return;
@@ -569,7 +573,7 @@ export default function EmployeeHomePage() {
                     <h2 className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest flex items-center gap-1.5">
                         <Bell className="w-3.5 h-3.5" /> Informasi
                     </h2>
-                    {news.length > 3 && (
+                    {news.length > 0 && (
                         <Link href="/employee/news" className="text-[10px] font-bold text-[var(--text-muted)] hover:text-[var(--text-secondary)] uppercase tracking-wide transition-colors">
                             Lihat Semua
                         </Link>
@@ -591,17 +595,29 @@ export default function EmployeeHomePage() {
                 ) : (
                     <div className="flex flex-col">
                         {news.slice(0, 6).map((item, index) => {
+                            const hasBadges = item.isPinned || item.audience === "SELECTED";
                             const rowBody = (
                                 <div className="flex gap-3 items-center">
                                     <div className="w-1.5 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--primary)_60%,transparent)] shrink-0" />
-                                    <p className="text-[13px] font-medium text-[var(--text-secondary)] leading-snug line-clamp-2">
-                                        {item.audience === "SELECTED" && (
-                                            <span className="inline-block mr-1.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-1.5 py-px text-[10px] font-bold align-middle">
-                                                Khusus Anda
-                                            </span>
+                                    <div className="min-w-0 flex-1">
+                                        {hasBadges && (
+                                            <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                                                {item.isPinned && <PinnedNewsBadge />}
+                                                {item.audience === "SELECTED" && (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-1.5 py-0.5 text-[10px] font-bold">
+                                                        <Lock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                                        Khusus Anda
+                                                    </span>
+                                                )}
+                                            </div>
                                         )}
-                                        {item.title}
-                                    </p>
+                                        <p className="text-[13px] font-medium text-[var(--text-secondary)] leading-snug line-clamp-2">
+                                            {item.title}
+                                        </p>
+                                        <p className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                                            {formatDisplayDateTime(item.createdAt)}
+                                        </p>
+                                    </div>
                                     <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 ml-auto" />
                                 </div>
                             );

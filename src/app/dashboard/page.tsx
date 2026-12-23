@@ -14,6 +14,7 @@ import TodayAttendance from "@/components/dashboard/TodayAttendance";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/Toast";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
+import { sortNewsItems } from "@/lib/newsSort";
 import { formatWIBDateTime, getWIBHoursMinutes } from "@/lib/timezone";
 
 // ─── Types ────────────────────────────────────────────────────
@@ -45,7 +46,14 @@ interface LeaveRequest {
     assignedManagerId?: string | null;
     assignedManager?: { employeeId: string; name: string } | null;
 }
-interface NewsItem { id: string; title: string; category: string; createdAt: string; }
+interface NewsItem {
+    id: string;
+    title: string;
+    category: string;
+    createdAt: string;
+    isPinned?: boolean;
+    audience?: string;
+}
 
 // ─── Page ─────────────────────────────────────────────────────
 export default function DashboardPage() {
@@ -68,7 +76,7 @@ export default function DashboardPage() {
                 fetch("/api/employees"),
                 fetch("/api/attendance"),
                 fetch("/api/leave"),
-                fetch("/api/news"),
+                fetch("/api/news", { cache: "no-store" }),
                 fetch("/api/analytics"),
             ]);
 
@@ -88,7 +96,7 @@ export default function DashboardPage() {
             if (Array.isArray(empData)) setEmployees(empData);
             if (Array.isArray(attData)) setAttendance(attData);
             if (Array.isArray(leaveData)) setLeaves(leaveData);
-            if (Array.isArray(newsData)) setNews(newsData);
+            if (Array.isArray(newsData)) setNews(sortNewsItems(newsData as NewsItem[]));
             if (analyticsData?.summary) setAnalytics(analyticsData);
             setLoadError(null);
             setLastUpdated(analyticsData.serverWibNow ?? null);
