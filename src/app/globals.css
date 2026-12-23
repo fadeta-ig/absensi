@@ -543,6 +543,86 @@ select:focus-visible,
   100% { transform: translateY(0); opacity: 0.8; }
 }
 
+/* Subtle 2D ambient motion for desktop Swiss office login showcase (GPU-only transform/opacity) */
+@keyframes officeFloat {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+
+@keyframes officeSteam {
+  0%   { transform: translateY(6px); opacity: 0; }
+  25%  { opacity: 0.55; }
+  75%  { opacity: 0.3; }
+  100% { transform: translateY(-20px); opacity: 0; }
+}
+
+@keyframes officeLightDrift {
+  0%, 100% { transform: translateX(-28px); opacity: 0.25; }
+  50%      { transform: translateX(34px); opacity: 0.55; }
+}
+
+@keyframes officeLampGlow {
+  0%, 100% { opacity: 0.14; }
+  50%      { opacity: 0.3; }
+}
+
+/* Temporary Christmas login theme animations (GPU-only transform/opacity) */
+@keyframes christmasSnowFall {
+  0%   { transform: translate3d(0, -24px, 0); }
+  50%  { transform: translate3d(var(--snow-drift, 18px), 52vh, 0); }
+  100% { transform: translate3d(0, 105vh, 0); }
+}
+
+@keyframes christmasSnowSpin {
+  0%   { transform: translate3d(0, -24px, 0) rotate(0deg); }
+  50%  { transform: translate3d(var(--snow-drift, 20px), 52vh, 0) rotate(180deg); }
+  100% { transform: translate3d(0, 105vh, 0) rotate(360deg); }
+}
+
+@keyframes christmasTwinkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.85); }
+  50%      { opacity: 0.9; transform: scale(1.15); }
+}
+
+@keyframes christmasBulbPulse {
+  0%, 100% { opacity: 0.72; }
+  50%      { opacity: 1; }
+}
+
+@keyframes christmasWindowSnow {
+  0%   { transform: translateY(-24px); opacity: 0; }
+  15%  { opacity: 0.9; }
+  85%  { opacity: 0.85; }
+  100% { transform: translateY(390px); opacity: 0; }
+}
+
+@keyframes christmasSantaFly {
+  0%   { transform: translate3d(-260px, 6px, 0); opacity: 0; }
+  6%   { opacity: 0.95; }
+  25%  { transform: translate3d(26vw, -10px, 0); }
+  50%  { transform: translate3d(54vw, 8px, 0); }
+  75%  { transform: translate3d(82vw, -8px, 0); }
+  94%  { opacity: 0.95; }
+  100% { transform: translate3d(calc(100vw + 260px), 4px, 0); opacity: 0; }
+}
+
+@keyframes christmasCharmSway {
+  0%, 100% { transform: rotate(-4deg); }
+  50%      { transform: rotate(4deg); }
+}
+
+@keyframes christmasSnowmanWave {
+  0%, 100% { transform: rotate(0deg); }
+  25%      { transform: rotate(-10deg); }
+  55%      { transform: rotate(6deg); }
+  80%      { transform: rotate(-5deg); }
+}
+
+@keyframes christmasRudolphNose {
+  0%, 100% { opacity: 0.65; }
+  50%      { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

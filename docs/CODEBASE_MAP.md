@@ -82,9 +82,9 @@ hriswig/
 - **Relationships**: Dipanggil oleh engine Next.js 16 pada setiap request halaman publik/terproteksi.
 
 ### B. Root Layout & UI Shell
-- **Files**: `src/app/layout.tsx`, `src/app/page.tsx`
-- **Purpose**: Membungkus seluruh aplikasi web Next.js.
-- **Responsibility**: Mengatur HTML shell, viewport PWA, metadata judul, font, dan context providers (Theme, Auth, Alert).
+- **Files**: `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/LoginPageView.tsx`, `src/components/QualityPolicyModal.tsx`, `src/components/PasskeyLoginButton.tsx`, `src/components/LoginOfficeShowcase.tsx`, `src/components/ChristmasDecorations.tsx`, `src/components/SeasonalPortalEffects.tsx`, `src/components/layout/AppShell.tsx`, `src/lib/constants/seasonalTheme.ts`, `public/assets/login-office-2d.webp`, `public/assets/login-office-christmas-2d.webp`
+- **Purpose**: Membungkus seluruh aplikasi web Next.js, gerbang masuk utama WITS, dan shell portal bersama.
+- **Responsibility**: Mengatur HTML shell, viewport PWA, metadata judul, font, dan context providers (`ThemeProvider`, `ConfirmModal`, `ToastContainer`). Halaman `/` (`src/app/page.tsx` → `LoginPageView.tsx`) menggunakan tata letak **Swiss International Style** mobile-first (`min-h-[100dvh]` full-bleed pada seluler, split-grid asimetris 12 kolom pada desktop `lg:` dengan `LoginOfficeShowcase` + `SwissWibClock` jam analog WIB live dan emblem WIG & MKI tanpa teks pengisi), dikendalikan oleh saklar tema musiman tunggal `ACTIVE_SEASONAL_THEME` di `src/lib/constants/seasonalTheme.ts` (`"default"` memakai `login-office-2d.webp`; `"christmas"` sementara memakai `login-office-christmas-2d.webp`, `ChristmasGarlandLights` dengan bohlam + charm pohon Natal mini/permen tongkat/bintang, `ChristmasSantaSleigh` Santa & 2 rusa melintas di atas, `ChristmasCornerScene` diorama pohon Natal + snowman melambai + kado di pojok kanan bawah desktop, dan `ChristmasSnowfall` 3-layer tanpa teks ucapan). Komponen global reusable `SeasonalPortalEffects` terpasang opsional pada `AppShell` lewat prop `seasonalTheme` (`print:hidden`, `pointer-events-none`) dan saat ini diaktifkan khusus pada portal karyawan (`src/app/employee/layout.tsx`), sedangkan portal admin/GA/outsource/cleaning (`WIG001`/`WIG002`) tetap polos. Gerbang persetujuan wajib formal `QualityPolicyModal` mendukung mode baca ulang `reviewOnly`, validasi inline berbahasa Indonesia, dan `PasskeyLoginButton` (pemisah `atau` kondisional `showDivider`).
 
 ---
 

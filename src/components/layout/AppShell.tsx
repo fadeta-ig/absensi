@@ -7,6 +7,8 @@ import { LucideIcon, LogOut, Loader2, Menu, X, ChevronRight } from "lucide-react
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
 import { consumeAuthRedirectMessage } from "@/lib/authRedirectMessage";
+import SeasonalPortalEffects from "@/components/SeasonalPortalEffects";
+import { ACTIVE_SEASONAL_THEME } from "@/lib/constants/seasonalTheme";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -60,6 +62,8 @@ interface AppShellProps {
     logoutLoading?: boolean;
     /** Sembunyikan hamburger menu di mobile header jika navigasi mobile terpusat pada beranda/bottom-nav */
     hideMobileHamburger?: boolean;
+    /** Aktifkan dekorasi tema musiman global (hanya untuk portal yang ditunjuk, mis. /employee). */
+    seasonalTheme?: boolean;
     children: React.ReactNode;
 }
 
@@ -111,8 +115,10 @@ export default function AppShell({
     onLogout,
     logoutLoading = false,
     hideMobileHamburger = false,
+    seasonalTheme = false,
     children,
 }: AppShellProps) {
+    const showChristmasDecor = seasonalTheme && ACTIVE_SEASONAL_THEME === "christmas";
     const toast = useToast();
     const router   = useRouter();
     const pathname  = usePathname();
@@ -464,8 +470,13 @@ export default function AppShell({
                 />
             )}
 
+            {/* ── Dekorasi Tema Musiman Global (opsional per portal) ── */}
+            {seasonalTheme && (
+                <SeasonalPortalEffects sidebarCollapsed={sidebarCollapsed} />
+            )}
+
             {/* ── Main Content ──────────────────────────────────── */}
-            <main className={`flex-1 min-w-0 w-full pt-[calc(3.5rem+env(safe-area-inset-top))] lg:pt-0 min-h-screen transition-all duration-300 overflow-x-hidden ${sidebarCollapsed ? "lg:ml-[72px]" : "lg:ml-64"} ${mobileBottomNav ? "pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-8" : "pb-8"}`}>
+            <main className={`flex-1 min-w-0 w-full min-h-screen transition-all duration-300 overflow-x-hidden ${showChristmasDecor ? "pt-[calc(3.5rem+env(safe-area-inset-top)+2rem)] lg:pt-8" : "pt-[calc(3.5rem+env(safe-area-inset-top))] lg:pt-0"} ${sidebarCollapsed ? "lg:ml-[72px]" : "lg:ml-64"} ${mobileBottomNav ? "pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-8" : "pb-8"}`}>
                 <div className="p-3 sm:p-4 md:p-6 lg:p-8 max-w-[1200px] mx-auto w-full min-w-0">
                     {children}
                 </div>

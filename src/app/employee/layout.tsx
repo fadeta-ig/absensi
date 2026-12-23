@@ -346,6 +346,7 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
                 onLogout={handleLogout}
                 logoutLoading={loggingOut}
                 hideMobileHamburger={true}
+                seasonalTheme={true}
                 extraNav={monitoringNav}
                 mobileHeaderRight={
                     <div className="flex items-center gap-1">

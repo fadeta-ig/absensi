@@ -16,6 +16,7 @@ interface PasskeyLoginButtonProps {
     username: string;
     disabled?: boolean;
     allowAutofill?: boolean;
+    showDivider?: boolean;
     onError: (message: string) => void;
     onSuccess: (payload: PasskeyAuthSuccessPayload) => void;
 }
@@ -47,6 +48,7 @@ export default function PasskeyLoginButton({
     username,
     disabled,
     allowAutofill = true,
+    showDivider = false,
     onError,
     onSuccess,
 }: PasskeyLoginButtonProps) {
@@ -177,19 +179,38 @@ export default function PasskeyLoginButton({
 
     if (support?.webauthn !== true) return null;
 
-    return (
+    const button = (
         <button
             type="button"
             onClick={() => { void handleClick(); }}
             disabled={disabled || loading}
-            className="w-full flex items-center justify-center gap-2 py-3 bg-[var(--secondary)] border border-[var(--border)] text-[var(--text-primary)] font-semibold rounded-lg hover:border-[var(--primary)] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-12 inline-flex items-center justify-center gap-2.5 px-4 bg-[var(--card)] !border !border-solid !border-[var(--border)] text-[var(--text-primary)] text-sm font-semibold rounded-md hover:!border-[var(--text-primary)]/40 hover:bg-[var(--secondary)]/60 active:scale-[0.99] transition-all disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100"
         >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Fingerprint className="w-4 h-4 text-[var(--primary)]" />}
-            {loading
-                ? "Memverifikasi…"
-                : support.platform
-                    ? "Masuk dengan Sidik Jari / Face ID"
-                    : "Masuk dengan Passkey / Sidik Jari"}
+            {loading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)]" />
+            ) : (
+                <Fingerprint className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+            )}
+            <span>
+                {loading
+                    ? "Memverifikasi…"
+                    : support.platform
+                        ? "Masuk dengan Sidik Jari / Face ID"
+                        : "Masuk dengan Passkey / Sidik Jari"}
+            </span>
         </button>
+    );
+
+    if (!showDivider) return button;
+
+    return (
+        <div className="space-y-4">
+            <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]" aria-hidden="true">
+                <span className="flex-1 border-t border-[var(--border)]" />
+                <span>atau</span>
+                <span className="flex-1 border-t border-[var(--border)]" />
+            </div>
+            {button}
+        </div>
     );
 }

@@ -36,7 +36,7 @@ Dokumen ini memuat arsitektur pengujian, framework, struktur folder, perintah ek
 
 ## 2. Test Suite Structure
 
-Pengujian tersebar di `tests/` (205 file test) dan `src/lib/services/__tests__/` (2 file test), total **207 file test**:
+Pengujian tersebar di `tests/` (207 file test) dan `src/lib/services/__tests__/` (2 file test), total **209 file test**:
 
 ```text
 tests/
@@ -45,7 +45,7 @@ tests/
 ├── capa-pdf.test.ts               # Unit test generator PDF resmi MKI/QA/R/011 & WIG/QA/R/011 multi-halaman
 ├── spt-pdf.test.ts                # Unit test generator PDF 2+ halaman SPT (WIG/MKI, Hal. 1 TTD basah + Paraf, Hal. 2 Lampiran Biaya opsional)
 ├── api/          # 47 file: 7 live-HTTP (via tests/utils/apiTestHelper.ts -> localhost:3000: appointments, assets, attendance, auth, birthdaysDirect, master, users) + 40 mock route in-process (termasuk sendPasswordRoute.test.ts, authNoStoreHeaders.test.ts, changePasswordAndLogoutRoutes.test.ts, passkeyAuthVerifyRoute.test.ts, sptRoutesRbac.test.ts, capaFeatureLock.test.ts, & attendanceGetRoute.test.ts)
-├── components/   # 47 file: uji komponen UI React (Testing Library + environment jsdom per file, termasuk PasskeyLoginButton.test.tsx & CapaComingSoonLock.test.tsx)
+├── components/   # 49 file: uji komponen UI React (Testing Library + environment jsdom per file, termasuk LoginPageAndPolicy.test.tsx, SeasonalPortalEffects.test.tsx, PasskeyLoginButton.test.tsx, & CapaComingSoonLock.test.tsx)
 ├── proxy/        # 1 file: uji route guard Edge (cleaningProxy.test.ts)
 ├── services/     # 89 file: unit test service bisnis (mock Prisma, termasuk passkeyService.test.ts, employeeStatusService.test.ts, bulkImportAdminGuard.test.ts, userServiceResetGuard.test.ts, sptService.test.ts) & integration test DB (termasuk gated DB integration)
 ├── utils/        # 16 file: utilitas (rateLimit.test.ts, sanitize.test.ts, pushClientAndAuthEvents.test.ts, authRedirectAndSafePath.test.ts, authSessionDuration.test.ts, timezone, networkValidator, fileMagic, formPersistence, stripGelar, dll.) + apiTestHelper.ts
@@ -83,5 +83,5 @@ src/lib/services/__tests__/
 ## 5. Known Coverage Gaps & Limitations
 
 - **Ketergantungan Port 3000**: 7 suite live-HTTP di `tests/api/` (`appointments`, `assets`, `attendance`, `auth`, `birthdaysDirect`, `master`, `users`) tidak menggunakan mock HTTP handler internal, melainkan `fetch` nyata ke `http://localhost:3000/api` melalui `tests/utils/apiTestHelper.ts` (sehingga gagal `ECONNREFUSED` jika server belum aktif), sedangkan 40 suite lainnya di `tests/api/` berjalan via mock in-process.
-- **Frontend Component Tests**: React Testing Library + jsdom tersedia dan dipakai oleh 47 suite di `tests/components/`; belum ada framework end-to-end browser seperti Playwright/Cypress.
+- **Frontend Component Tests**: React Testing Library + jsdom tersedia dan dipakai oleh 49 suite di `tests/components/`; belum ada framework end-to-end browser seperti Playwright/Cypress.
 - **Equipment (inspeksi alat)**: Di lapisan service sudah tersedia 6 suite unit bermock (`equipmentService`, `equipmentProductService`, `equipmentRbacHardening`, `equipmentDelegateRbac`, `equipmentCompanyScope`, `equipmentAssignmentBulk`), namun route HTTP API di `src/app/api/ga/equipment/` dan `src/app/api/employee/equipment/` belum dicover di `tests/api/`.
