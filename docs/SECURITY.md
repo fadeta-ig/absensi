@@ -19,7 +19,7 @@ Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penang
     - `secure: process.env.NODE_ENV === "production"` (hanya ditransmisikan melalui kanal terenkripsi HTTPS di produksi).
     - `sameSite: "strict"` (memitigasi serangan Cross-Site Request Forgery / CSRF).
     - `path: "/"`
-  - Masa berlaku token: 8 jam (standar), atau 30 hari jika opsi *Remember Me* dicentang.
+  - Masa berlaku token: seragam **24 jam** (`SESSION_EXPIRES_IN = "24h"`, `SESSION_MAX_AGE_SECONDS = 86400`) untuk seluruh metode login (password maupun Passkey), tanpa opsi *Remember Me*.
 - **Revokasi Sesi Seketika (Database Session Versioning)**:
   - Model `UserAccount` memiliki kolom integer `sessionVersion`.
   - Fungsi `getActiveSession()` membandingkan klaim `sessionVersion` di JWT dengan nilai aktif di basis data.

@@ -36,7 +36,7 @@ Dokumen ini memuat arsitektur pengujian, framework, struktur folder, perintah ek
 
 ## 2. Test Suite Structure
 
-Pengujian tersebar di `tests/` (204 file test) dan `src/lib/services/__tests__/` (2 file test), total **206 file test**:
+Pengujian tersebar di `tests/` (205 file test) dan `src/lib/services/__tests__/` (2 file test), total **207 file test**:
 
 ```text
 tests/
@@ -48,7 +48,7 @@ tests/
 ├── components/   # 47 file: uji komponen UI React (Testing Library + environment jsdom per file, termasuk PasskeyLoginButton.test.tsx & CapaComingSoonLock.test.tsx)
 ├── proxy/        # 1 file: uji route guard Edge (cleaningProxy.test.ts)
 ├── services/     # 89 file: unit test service bisnis (mock Prisma, termasuk passkeyService.test.ts, employeeStatusService.test.ts, bulkImportAdminGuard.test.ts, userServiceResetGuard.test.ts, sptService.test.ts) & integration test DB (termasuk gated DB integration)
-├── utils/        # 15 file: utilitas (rateLimit.test.ts, sanitize.test.ts, pushClientAndAuthEvents.test.ts, authRedirectAndSafePath.test.ts, timezone, networkValidator, fileMagic, formPersistence, stripGelar, dll.) + apiTestHelper.ts
+├── utils/        # 16 file: utilitas (rateLimit.test.ts, sanitize.test.ts, pushClientAndAuthEvents.test.ts, authRedirectAndSafePath.test.ts, authSessionDuration.test.ts, timezone, networkValidator, fileMagic, formPersistence, stripGelar, dll.) + apiTestHelper.ts
 └── validations/  # 1 file: uji skema validasi Zod (greenMeetingSchemas.test.ts)
 
 src/lib/services/__tests__/

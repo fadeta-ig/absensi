@@ -96,7 +96,7 @@ describe("PasskeyLoginButton gating & conditional ceremony abort (BUG-06, BUG-18
         });
     });
 
-    it("renders desktop cross-device passkey button when platform authenticator is unavailable and forwards rememberMe (BUG-23)", async () => {
+    it("renders desktop cross-device passkey button when platform authenticator is unavailable and omits rememberMe (BUG-23)", async () => {
         globalThis.PublicKeyCredential = {
             isUserVerifyingPlatformAuthenticatorAvailable: vi.fn(async () => false),
             isConditionalMediationAvailable: vi.fn(async () => false),
@@ -136,7 +136,6 @@ describe("PasskeyLoginButton gating & conditional ceremony abort (BUG-06, BUG-18
         render(
             <PasskeyLoginButton
                 username="EMP001"
-                rememberMe={true}
                 disabled={false}
                 allowAutofill={true}
                 onError={vi.fn()}
@@ -157,6 +156,7 @@ describe("PasskeyLoginButton gating & conditional ceremony abort (BUG-06, BUG-18
         });
 
         const verifyCall = fetchCalls.find((c) => c.url.includes("auth-verify"));
-        expect(verifyCall?.body.rememberMe).toBe(true);
+        expect(verifyCall?.body).not.toHaveProperty("rememberMe");
+        expect(globalThis.PublicKeyCredential.isConditionalMediationAvailable).toHaveBeenCalledTimes(1);
     });
 });

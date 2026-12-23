@@ -14,7 +14,6 @@ export interface PasskeyAuthSuccessPayload {
 
 interface PasskeyLoginButtonProps {
     username: string;
-    rememberMe?: boolean;
     disabled?: boolean;
     allowAutofill?: boolean;
     onError: (message: string) => void;
@@ -30,14 +29,14 @@ async function browserSupported(): Promise<{ webauthn: boolean; platform: boolea
         ) {
             return { webauthn: false, platform: false, conditional: false };
         }
-        const platform =
+        const [platform, conditional] = await Promise.all([
             typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === "function"
-                ? await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false)
-                : false;
-        const conditional =
+                ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false)
+                : Promise.resolve(false),
             typeof PublicKeyCredential.isConditionalMediationAvailable === "function"
-                ? await PublicKeyCredential.isConditionalMediationAvailable().catch(() => false)
-                : false;
+                ? PublicKeyCredential.isConditionalMediationAvailable().catch(() => false)
+                : Promise.resolve(false),
+        ]);
         return { webauthn: true, platform, conditional };
     } catch {
         return { webauthn: false, platform: false, conditional: false };
@@ -46,27 +45,21 @@ async function browserSupported(): Promise<{ webauthn: boolean; platform: boolea
 
 export default function PasskeyLoginButton({
     username,
-    rememberMe = false,
     disabled,
     allowAutofill = true,
     onError,
     onSuccess,
 }: PasskeyLoginButtonProps) {
-    const [support, setSupport] = useState<{ webauthn: boolean; platform: boolean } | null>(null);
+    const [support, setSupport] = useState<{ webauthn: boolean; platform: boolean; conditional: boolean } | null>(null);
     const [loading, setLoading] = useState(false);
-    const rememberMeRef = useRef(rememberMe);
     const conditionalTriedRef = useRef(false);
     const conditionalActiveRef = useRef(false);
     const conditionalAbortedRef = useRef(false);
 
     useEffect(() => {
-        rememberMeRef.current = rememberMe;
-    }, [rememberMe]);
-
-    useEffect(() => {
         let cancelled = false;
         void browserSupported().then((s) => {
-            if (!cancelled) setSupport({ webauthn: s.webauthn, platform: s.platform });
+            if (!cancelled) setSupport(s);
         });
         return () => {
             cancelled = true;
@@ -76,16 +69,11 @@ export default function PasskeyLoginButton({
     // Conditional mediation: tempel jari langsung masuk tanpa ketik username.
     // Jalan sekali setelah kebijakan mutu disetujui bila browser mendukung.
     useEffect(() => {
-        if (support?.webauthn !== true || !allowAutofill || conditionalTriedRef.current || disabled) return;
+        if (support?.webauthn !== true || !support.conditional || !allowAutofill || conditionalTriedRef.current || disabled) return;
         conditionalTriedRef.current = true;
         let cancelled = false;
         (async () => {
             try {
-                const { isConditionalMediationAvailable } = PublicKeyCredential as unknown as {
-                    isConditionalMediationAvailable?: () => Promise<boolean>;
-                };
-                if (typeof isConditionalMediationAvailable !== "function") return;
-                if (!(await isConditionalMediationAvailable().catch(() => false))) return;
                 const optRes = await fetch("/api/auth/passkeys/auth-options", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -127,7 +115,6 @@ export default function PasskeyLoginButton({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 username: name,
-                rememberMe: rememberMeRef.current,
                 response: authResponse,
             }),
             credentials: "same-origin",

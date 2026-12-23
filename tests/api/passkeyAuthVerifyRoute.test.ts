@@ -33,7 +33,7 @@ vi.mock("@/lib/services/auditService", () => ({
 
 import { POST } from "@/app/api/auth/passkeys/auth-verify/route";
 
-describe("POST /api/auth/passkeys/auth-verify rememberMe & employeeId (BUG-22, BUG-23)", () => {
+describe("POST /api/auth/passkeys/auth-verify uniform 24h session & employeeId (BUG-22, BUG-23)", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         clearRateLimitStore();
@@ -54,12 +54,37 @@ describe("POST /api/auth/passkeys/auth-verify rememberMe & employeeId (BUG-22, B
         mocks.logAction.mockResolvedValue(undefined);
     });
 
-    it("passes rememberMe: true to createSession and includes employeeId in response", async () => {
+    it("issues a single-duration session via createSession(user), sets no-store header, and returns employeeId", async () => {
         const req = new NextRequest("http://localhost:3000/api/auth/passkeys/auth-verify", {
             method: "POST",
             headers: { "content-type": "application/json", "x-real-ip": "203.0.113.10" },
             body: JSON.stringify({
                 username: null,
+                response: {
+                    id: "cred-1",
+                    rawId: "cred-1",
+                    type: "public-key",
+                    response: { clientDataJSON: "abc" },
+                },
+            }),
+        });
+
+        const res = await POST(req);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(mocks.createSession).toHaveBeenCalledTimes(1);
+        expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-1" }));
+        const json = await res.json();
+        expect(json.employeeId).toBe("EMP001");
+        expect(json.landingPath).toBe("/employee");
+    });
+
+    it("remains backward-compatible if an older cached client still sends rememberMe", async () => {
+        const req = new NextRequest("http://localhost:3000/api/auth/passkeys/auth-verify", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-real-ip": "203.0.113.11" },
+            body: JSON.stringify({
+                username: "EMP001",
                 rememberMe: true,
                 response: {
                     id: "cred-1",
@@ -72,29 +97,6 @@ describe("POST /api/auth/passkeys/auth-verify rememberMe & employeeId (BUG-22, B
 
         const res = await POST(req);
         expect(res.status).toBe(200);
-        expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-1" }), true);
-        const json = await res.json();
-        expect(json.employeeId).toBe("EMP001");
-        expect(json.landingPath).toBe("/employee");
-    });
-
-    it("defaults rememberMe to false when omitted", async () => {
-        const req = new NextRequest("http://localhost:3000/api/auth/passkeys/auth-verify", {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-real-ip": "203.0.113.11" },
-            body: JSON.stringify({
-                username: "EMP001",
-                response: {
-                    id: "cred-1",
-                    rawId: "cred-1",
-                    type: "public-key",
-                    response: { clientDataJSON: "abc" },
-                },
-            }),
-        });
-
-        const res = await POST(req);
-        expect(res.status).toBe(200);
-        expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-1" }), false);
+        expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-1" }));
     });
 });

@@ -8,7 +8,6 @@ import { validateLeaveDateRange } from "@/lib/services/leaveDateRange";
 export const loginSchema = z.object({
     employeeId: z.string().trim().min(1, "ID Karyawan harus diisi").max(100, "ID Karyawan maksimal 100 karakter"),
     password: z.string().min(1, "Password harus diisi").max(200, "Password maksimal 200 karakter"),
-    rememberMe: z.boolean().optional(),
 });
 
 export const changePasswordSchema = z.object({
@@ -49,7 +48,6 @@ export const passkeyAuthOptionsSchema = z.object({
 
 export const passkeyAuthVerifySchema = z.object({
     username: z.string().trim().max(100).nullable().optional(),
-    rememberMe: z.boolean().optional(),
     response: webauthnResponseShape,
 });
 

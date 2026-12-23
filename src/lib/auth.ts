@@ -113,14 +113,14 @@ function toPrincipal(user: NonNullable<UserWithAccess>): UserPrincipal | null {
     };
 }
 
-export async function createSession(user: UserPrincipal, rememberMe = false): Promise<void> {
-    const expiresIn = rememberMe ? "30d" : "8h";
-    const maxAge = rememberMe ? 30 * 24 * 60 * 60 : 8 * 60 * 60;
+export const SESSION_EXPIRES_IN = "24h";
+export const SESSION_MAX_AGE_SECONDS = 24 * 60 * 60;
 
+export async function createSession(user: UserPrincipal): Promise<void> {
     const token = await new SignJWT({ ...user } satisfies UserPrincipal)
         .setProtectedHeader({ alg: "HS256" })
         .setIssuedAt()
-        .setExpirationTime(expiresIn)
+        .setExpirationTime(SESSION_EXPIRES_IN)
         .sign(SECRET);
 
     const cookieStore = await cookies();
@@ -128,7 +128,7 @@ export async function createSession(user: UserPrincipal, rememberMe = false): Pr
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "strict",
-        maxAge,
+        maxAge: SESSION_MAX_AGE_SECONDS,
         path: "/",
     });
 }

@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
         const result = await validateBody(request, loginSchema);
         if ("error" in result) return result.error;
 
-        const { employeeId, password, rememberMe } = result.data;
+        const { employeeId, password } = result.data;
         const rateLimited = checkLoginRateLimit(request.headers, employeeId);
         if (rateLimited) return rateLimited;
 
@@ -18,22 +18,25 @@ export async function POST(request: NextRequest) {
         if (!user) {
             return NextResponse.json(
                 { error: "Username atau password salah" },
-                { status: 401 }
+                { status: 401, headers: { "Cache-Control": "private, no-store" } }
             );
         }
 
         resetLoginAccountRateLimit(request.headers, employeeId);
-        await createSession(user, rememberMe);
+        await createSession(user);
 
-        return NextResponse.json({
-            success: true,
-            roles: user.roles,
-            permissions: user.permissions,
-            primaryRole: user.primaryRole,
-            employeeId: user.employeeId,
-            landingPath: getLandingPath(user),
-            name: user.name,
-        });
+        return NextResponse.json(
+            {
+                success: true,
+                roles: user.roles,
+                permissions: user.permissions,
+                primaryRole: user.primaryRole,
+                employeeId: user.employeeId,
+                landingPath: getLandingPath(user),
+                name: user.name,
+            },
+            { headers: { "Cache-Control": "private, no-store" } }
+        );
     } catch (err) {
         return serverErrorResponse("Login", err);
     }

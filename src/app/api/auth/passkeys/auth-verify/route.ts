@@ -7,6 +7,8 @@ import { createSession, issuePrincipalForUserId } from "@/lib/auth";
 import { getLandingPath } from "@/lib/permissions";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
+
 export async function POST(request: NextRequest) {
     try {
         const result = await validateBody(request, passkeyAuthVerifySchema, undefined, {
@@ -26,28 +28,34 @@ export async function POST(request: NextRequest) {
         const { userId } = await verifyAuthentication(username, result.data.response as unknown as AuthenticationResponseJSON);
         const user = await issuePrincipalForUserId(userId);
         if (!user) {
-            return NextResponse.json({ error: "Login passkey gagal. Coba lagi atau gunakan password." }, { status: 401 });
+            return NextResponse.json(
+                { error: "Login passkey gagal. Coba lagi atau gunakan password." },
+                { status: 401, headers: NO_STORE_HEADERS }
+            );
         }
 
         if (username) {
             resetLoginAccountRateLimit(request.headers, username);
         }
-        await createSession(user, Boolean(result.data.rememberMe));
+        await createSession(user);
         const { logAction } = await import("@/lib/services/auditService");
         await logAction("LOGIN_PASSKEY", "USER_ACCOUNT", { userId: user.userId, identifier: user.username, type: "USER" }, user.userId).catch(() => undefined);
 
-        return NextResponse.json({
-            success: true,
-            roles: user.roles,
-            permissions: user.permissions,
-            primaryRole: user.primaryRole,
-            employeeId: user.employeeId,
-            landingPath: getLandingPath(user),
-            name: user.name,
-        });
+        return NextResponse.json(
+            {
+                success: true,
+                roles: user.roles,
+                permissions: user.permissions,
+                primaryRole: user.primaryRole,
+                employeeId: user.employeeId,
+                landingPath: getLandingPath(user),
+                name: user.name,
+            },
+            { headers: NO_STORE_HEADERS }
+        );
     } catch (err) {
         if (err instanceof PasskeyError) {
-            return NextResponse.json({ error: err.message }, { status: err.statusCode });
+            return NextResponse.json({ error: err.message }, { status: err.statusCode, headers: NO_STORE_HEADERS });
         }
         return serverErrorResponse("PasskeyAuthVerify", err);
     }

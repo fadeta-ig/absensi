@@ -26,7 +26,6 @@ export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [error, setError] = useState(() => consumeAuthRedirectMessage() ?? "");
@@ -131,7 +130,7 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ employeeId: username, password, rememberMe }),
+        body: JSON.stringify({ employeeId: username, password }),
         credentials: "same-origin",
       });
 
@@ -306,20 +305,6 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div className="flex items-center">
-              <input
-                id="rememberMe"
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 text-[var(--primary)] bg-[var(--secondary)] border-[var(--border)] rounded focus:ring-[var(--primary)] focus:ring-2"
-                disabled={loading}
-              />
-              <label htmlFor="rememberMe" className="ml-2 text-sm font-medium text-[var(--text-secondary)] select-none">
-                Ingat Saya
-              </label>
-            </div>
-
             <button
               type="submit"
               className="w-full flex items-center justify-center gap-2 py-3 bg-[var(--primary)] text-white font-semibold rounded-lg hover:bg-[var(--primary-light,#9B1B30)] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-md hover:shadow-lg"
@@ -345,7 +330,6 @@ export default function LoginPage() {
 
             <PasskeyLoginButton
               username={username}
-              rememberMe={rememberMe}
               disabled={!policyAgreed || loading || cooldown > 0}
               allowAutofill={policyAgreed}
               onError={(msg) => setError(msg)}
