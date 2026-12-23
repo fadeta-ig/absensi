@@ -213,4 +213,33 @@ describe("Swiss LoginPage & QualityPolicyModal UX flows", () => {
         const defaultImg = screen.getByAltText("Ilustrasi ruang kerja modern WITS");
         expect(defaultImg).toHaveAttribute("src", "/assets/login-office-2d.webp");
     });
+
+    it("locks background html/body scroll while QualityPolicyModal is open, unlocks after agreeing, and uses one unified touch-scrollable container", async () => {
+        globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 })) as unknown as typeof fetch;
+
+        render(<LoginPage />);
+
+        const scrollContainer = await waitFor(() => screen.getByTestId("policy-scroll-container"));
+        expect(scrollContainer).toHaveClass("overflow-y-auto", "overscroll-contain", "touch-pan-y");
+        expect(document.body.style.overflow).toBe("hidden");
+        expect(document.documentElement.style.overflow).toBe("hidden");
+
+        // Agreement checkbox and CTA reside inside the same unified scroll container (no trapped inner box)
+        const checkbox = await waitFor(() => {
+            const el = screen.getByRole("checkbox");
+            expect(el).not.toBeDisabled();
+            return el;
+        });
+        expect(scrollContainer.contains(checkbox)).toBe(true);
+        expect(scrollContainer.contains(screen.getByRole("button", { name: /Setuju & Lanjut Masuk/i }))).toBe(true);
+
+        fireEvent.click(checkbox);
+        fireEvent.click(screen.getByRole("button", { name: /Setuju & Lanjut Masuk/i }));
+
+        await waitFor(() => {
+            expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        });
+        expect(document.body.style.overflow).toBe("");
+        expect(document.documentElement.style.overflow).toBe("");
+    });
 });

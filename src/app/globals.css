@@ -414,6 +414,7 @@ select:focus-visible,
     z-index: 1000;
     background: rgba(0, 0, 0, 0.4);
     backdrop-filter: blur(2px);
+    overscroll-behavior: contain;
     animation: fadeIn 0.2s ease;
   }
 
