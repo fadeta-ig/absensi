@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
+import { canAccessCleaningPortal, getLandingPath, PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
 
 const joseMocks = vi.hoisted(() => ({ jwtVerify: vi.fn() }));
 vi.mock("jose", () => ({ jwtVerify: joseMocks.jwtVerify }));
@@ -88,5 +88,36 @@ describe("cleaning proxy authorization", () => {
 
         expect(result.status).toBe(307);
         expect(result.headers.get("location")).toBe("https://example.test/?redirect=%2Fcleaning");
+    });
+
+    it("BUG-08 aligns getLandingPath, canAccessCleaningPortal, and proxy when cleaning.execute lacks CLEANING_WORKER role", async () => {
+        const principal = {
+            roles: [] as string[],
+            permissions: [PERMISSIONS.CLEANING_EXECUTE],
+            employeeId: null,
+        };
+        expect(canAccessCleaningPortal(principal)).toBe(false);
+        expect(getLandingPath(principal)).toBe("/");
+
+        joseMocks.jwtVerify.mockResolvedValue({ payload: payload({ roles: [] }) });
+        const rootRes = await proxy(request("/"));
+        expect(rootRes.status).toBe(200);
+        expect(rootRes.headers.get("location")).toBeNull();
+    });
+
+    it("BUG-22 honors safe permitted ?redirect= on / and rejects cross-portal or external ?redirect=", async () => {
+        joseMocks.jwtVerify.mockResolvedValue({ payload: payload() });
+
+        const allowed = await proxy(request("/?redirect=%2Fcleaning%3Froom%3D1"));
+        expect(allowed.status).toBe(307);
+        expect(allowed.headers.get("location")).toBe("https://example.test/cleaning?room=1");
+
+        const crossPortal = await proxy(request("/?redirect=%2Fdashboard"));
+        expect(crossPortal.status).toBe(307);
+        expect(crossPortal.headers.get("location")).toBe("https://example.test/cleaning");
+
+        const external = await proxy(request("/?redirect=https%3A%2F%2Fevil.test"));
+        expect(external.status).toBe(307);
+        expect(external.headers.get("location")).toBe("https://example.test/cleaning");
     });
 });

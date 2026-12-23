@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSession, verifyLogin } from "@/lib/auth";
-import { checkLoginRateLimit } from "@/lib/middleware/rateLimit";
+import { checkLoginRateLimit, resetLoginAccountRateLimit } from "@/lib/middleware/rateLimit";
 import { validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
 import { loginSchema } from "@/lib/validations/validationSchemas";
 import { getLandingPath } from "@/lib/permissions";
@@ -22,6 +22,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        resetLoginAccountRateLimit(request.headers, employeeId);
         await createSession(user, rememberMe);
 
         return NextResponse.json({
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
             roles: user.roles,
             permissions: user.permissions,
             primaryRole: user.primaryRole,
+            employeeId: user.employeeId,
             landingPath: getLandingPath(user),
             name: user.name,
         });

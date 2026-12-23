@@ -5,11 +5,20 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { User, Lock, LogIn, Loader2, KeyRound, Eye, EyeOff } from "lucide-react";
 import { consumeAuthRedirectMessage } from "@/lib/authRedirectMessage";
-import { notifyAuthChanged } from "@/lib/authEvents";
+import { clearAuthApiCaches, notifyAuthChanged } from "@/lib/authEvents";
 import { reportClientError } from "@/lib/clientErrors";
-import { getLandingPath } from "@/lib/permissions";
+import { getLandingPath, resolveSafeRedirectPath, type AccessPrincipal } from "@/lib/permissions";
 import QualityPolicyModal from "@/components/QualityPolicyModal";
-import PasskeyLoginButton from "@/components/PasskeyLoginButton";
+import PasskeyLoginButton, { type PasskeyAuthSuccessPayload } from "@/components/PasskeyLoginButton";
+
+function getRequestedRedirect(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return new URLSearchParams(window.location.search).get("redirect");
+  } catch {
+    return null;
+  }
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -30,13 +39,29 @@ export default function LoginPage() {
     let isMounted = true;
     async function checkActiveSession() {
       try {
-        const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           if (isMounted) {
-            const target = getLandingPath(data);
-            router.replace(target || "/employee");
-            return;
+            const principal: AccessPrincipal = {
+              roles: Array.isArray(data.roles) ? data.roles : [],
+              permissions: Array.isArray(data.permissions) ? data.permissions : [],
+              employeeId: data.employeeId ?? null,
+            };
+            const defaultLanding = getLandingPath(principal);
+            if (defaultLanding && defaultLanding !== "/") {
+              const target = resolveSafeRedirectPath(getRequestedRedirect(), principal) ?? defaultLanding;
+              router.replace(target);
+              return;
+            }
+            // Sesi valid tetapi akun belum memiliki akses portal aktif:
+            // akhiri sesi agar tidak terjebak spinner / loop di halaman login.
+            await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+            await clearAuthApiCaches();
+            notifyAuthChanged("logout");
+            if (isMounted) {
+              setError("Akun Anda belum memiliki akses portal yang aktif. Hubungi HR atau Admin GA.");
+            }
           }
         }
       } catch {
@@ -63,9 +88,41 @@ export default function LoginPage() {
     return () => clearInterval(timer);
   }, [cooldown]);
 
+  const handleResolvedLanding = async (
+    payload: {
+      landingPath?: string | null;
+      roles?: string[];
+      permissions?: string[];
+      employeeId?: string | null;
+    } | null,
+    options?: { skipLoginBroadcast?: boolean }
+  ) => {
+    const landingPath = payload?.landingPath ?? null;
+    if (landingPath && landingPath !== "/") {
+      const principal: AccessPrincipal = {
+        roles: Array.isArray(payload?.roles) ? payload.roles : [],
+        permissions: Array.isArray(payload?.permissions) ? payload.permissions : [],
+        employeeId: payload?.employeeId ?? null,
+      };
+      const target = resolveSafeRedirectPath(getRequestedRedirect(), principal) ?? landingPath;
+      if (!options?.skipLoginBroadcast) {
+        notifyAuthChanged("login");
+      }
+      router.replace(target);
+      return;
+    }
+
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+    await clearAuthApiCaches();
+    notifyAuthChanged("logout");
+    setError("Akun Anda belum memiliki akses portal yang aktif. Hubungi HR atau Admin GA.");
+    setLoading(false);
+    isSubmitting.current = false;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting.current || cooldown > 0) return;
+    if (!policyAgreed || isSubmitting.current || cooldown > 0) return;
     isSubmitting.current = true;
     setLoading(true);
     setError("");
@@ -101,8 +158,12 @@ export default function LoginPage() {
       // Small delay to ensure cookie is properly set before navigation
       await new Promise((r) => setTimeout(r, 200));
 
-      notifyAuthChanged("login");
-      router.replace(data.landingPath || "/employee");
+      await handleResolvedLanding({
+        landingPath: typeof data.landingPath === "string" ? data.landingPath : null,
+        roles: Array.isArray(data.roles) ? data.roles : [],
+        permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        employeeId: data.employeeId ?? null,
+      });
     } catch (error) {
       reportClientError("LoginPage", "Login request failed", error, { username });
       setError("Login belum berhasil karena koneksi ke server bermasalah. Periksa internet lalu coba lagi.");
@@ -262,7 +323,7 @@ export default function LoginPage() {
             <button
               type="submit"
               className="w-full flex items-center justify-center gap-2 py-3 bg-[var(--primary)] text-white font-semibold rounded-lg hover:bg-[var(--primary-light,#9B1B30)] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-md hover:shadow-lg"
-              disabled={loading || cooldown > 0}
+              disabled={!policyAgreed || loading || cooldown > 0}
             >
               {loading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -284,9 +345,13 @@ export default function LoginPage() {
 
             <PasskeyLoginButton
               username={username}
-              disabled={loading || cooldown > 0}
+              rememberMe={rememberMe}
+              disabled={!policyAgreed || loading || cooldown > 0}
+              allowAutofill={policyAgreed}
               onError={(msg) => setError(msg)}
-              onSuccess={(path) => router.replace(path)}
+              onSuccess={(result: PasskeyAuthSuccessPayload) => {
+                void handleResolvedLanding(result, { skipLoginBroadcast: true });
+              }}
             />
 
             <div className="mt-5 p-3 bg-[var(--secondary)] rounded-lg border border-[var(--border)]">

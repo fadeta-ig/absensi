@@ -12,10 +12,11 @@ export const loginSchema = z.object({
 });
 
 export const changePasswordSchema = z.object({
-    currentPassword: z.string().min(1, "Password saat ini harus diisi"),
+    currentPassword: z.string().min(1, "Password saat ini harus diisi").max(200, "Password saat ini maksimal 200 karakter"),
     newPassword: z
         .string()
         .min(8, "Password baru minimal 8 karakter")
+        .max(200, "Password baru maksimal 200 karakter")
         .regex(/[A-Z]/, "Password harus mengandung minimal 1 huruf besar")
         .regex(/[0-9]/, "Password harus mengandung minimal 1 angka")
         .regex(/[^A-Za-z0-9]/, "Password harus mengandung minimal 1 simbol"),
@@ -48,6 +49,7 @@ export const passkeyAuthOptionsSchema = z.object({
 
 export const passkeyAuthVerifySchema = z.object({
     username: z.string().trim().max(100).nullable().optional(),
+    rememberMe: z.boolean().optional(),
     response: webauthnResponseShape,
 });
 

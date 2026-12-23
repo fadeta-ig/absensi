@@ -98,18 +98,19 @@ export async function POST(request: NextRequest) {
 ### A. Autentikasi & Akun Pengguna (`/api/auth`)
 | Rute | Metode | Permission / Akses | Deskripsi |
 |---|---|---|---|
-| `/api/auth/login` | `POST` | Publik | Otentikasi username/password, menyetel cookie `session`. |
-| `/api/auth/logout` | `POST` | Publik / Auth | Menghapus cookie `session` dan mengakhiri sesi. |
-| `/api/auth/me` | `GET` | Autentikasi | Mengambil identitas sesi, daftar role, dan daftar permissions aktif. |
+| `/api/auth/login` | `POST` | Publik | Otentikasi username/password (password dikecualikan dari sanitasi `<...>`/trim; rate limit `login:ip` 60/menit + `login:ip-account` 5/menit yang direset saat sukses), menyetel cookie `session`, mengembalikan `roles`, `permissions`, `employeeId`, dan `landingPath`. |
+| `/api/auth/logout` | `POST` | Publik / Auth | Menaikkan `sessionVersion` & menghapus challenge passkey aktif di server (revokasi JWT server-side), menghapus cookie `session`, dan mengirim `Cache-Control: private, no-store`. |
+| `/api/auth/me` | `GET` | Autentikasi | Mengambil identitas sesi, daftar role, dan daftar permissions aktif (`Cache-Control: private, no-store`, Workbox `NetworkOnly`). |
 | `/api/auth/profile` | `GET`, `PUT` | Autentikasi | Membaca profil pribadi (`Cache-Control: private, no-store`) dilengkapi `leaveBalance` otoritatif paralel dari `leaveBalanceService`; `PUT` hanya `phone` (foto avatar dikelola HR, kirim field lain → `400`). |
-| `/api/auth/change-password` | `POST` | Autentikasi | Mengganti kata sandi dan menaikkan nilai `session_version`. |
-| `/api/auth/send-password` | `POST` | `hr.manage` (`canManageHr`) | Mengirimkan kredensial akun baru via email SMTP ke pegawai terkait. |
-| `/api/auth/passkeys/register-options` | `POST` | Autentikasi | Menerbitkan tantangan pendaftaran perangkat passkey. |
-| `/api/auth/passkeys/register-verify` | `POST` | Autentikasi | Verifikasi + simpan kredensial passkey (`CREATE_PASSKEY`). |
-| `/api/auth/passkeys` | `GET` | Autentikasi | Daftar perangkat passkey milik sendiri (metadata saja). |
+| `/api/auth/change-password` | `POST` | Autentikasi | Mengganti kata sandi (rate limit 5/menit per `(ip, userId)` + 30/menit/IP; password tanpa trim/strip `<...>`) dan secara atomik menaikkan `session_version` + mencabut passkey, challenge, dan push (`Cache-Control: private, no-store`). |
+| `/api/auth/send-password` | `POST` | `hr.manage` (`canManageHr`) | Mengirimkan kredensial akun baru via email SMTP ke pegawai non-admin terkait (menolak `403` jika akun memegang role `SUPER_ADMIN`/`HR_ADMIN`/`GA_ADMIN`; gagal SMTP → `502` tanpa menimpa password lama; sukses → update password + `sessionVersion++` + cabut passkey/challenge/push secara atomik). |
+| `/api/auth/passkeys/register-options` | `POST` | Autentikasi | Menerbitkan tantangan pendaftaran perangkat passkey (`residentKey: required`, `userVerification: required`). |
+| `/api/auth/passkeys/register-verify` | `POST` | Autentikasi | Verifikasi atomik per `clientDataJSON.challenge` (`requireUserVerification: true`, payload `response` dikecualikan dari sanitasi) + simpan kredensial passkey (`CREATE_PASSKEY`, race duplikat `P2002` → `409`). |
+| `/api/auth/passkeys` | `GET` | Autentikasi | Daftar perangkat passkey milik sendiri (metadata saja, `Cache-Control: private, no-store`). |
 | `/api/auth/passkeys/[id]` | `DELETE` | Autentikasi | Cabut perangkat passkey milik sendiri (`REVOKE_PASSKEY`). |
-| `/api/auth/passkeys/auth-options` | `POST` | Publik (rate-limit ketat) | Tantangan login passkey; username opsional — kosong = mode discoverable tanpa username (tantangan anonim). |
-| `/api/auth/passkeys/auth-verify` | `POST` | Publik (rate-limit ketat) | Verifikasi passkey → cookie `session` seperti login biasa (`LOGIN_PASSKEY`). Tanpa username: identifikasi via credentialId + cross-check userHandle. |
+| `/api/auth/passkeys/auth-options` | `POST` | Publik (rate-limit terpisah) | Tantangan login passkey (`userVerification: required`, anti-enumerasi tanpa `allowCredentials`, `Cache-Control: private, no-store`, bucket terpisah `passkey-auth-options-*` & `passkey-anon-options` 60/menit, cap DB 100/IP); username opsional — kosong = mode discoverable. |
+| `/api/auth/passkeys/auth-verify` | `POST` | Publik (rate-limit terpisah) | Verifikasi passkey atomik per `clientDataJSON.challenge` (`requireUserVerification: true`, payload `response` tanpa sanitasi, mendukung `rememberMe` opsional, bucket `login:ip-account` / `passkey-anon-verify` 30/menit) → cookie `session` (`LOGIN_PASSKEY`) + `roles`, `permissions`, `employeeId`, `landingPath`. Tanpa username: identifikasi via credentialId + cross-check userHandle. |
+| `/api/users` | `GET`, `POST`, `PATCH` | `user.manage` (`canManageUsers`) | Daftar (`GET`, `Cache-Control: private, no-store`, Workbox `NetworkOnly`), pembuatan, pembaruan (nonaktif atomik cabut passkey/challenge/push), dan reset password akun administratif `HR_ADMIN`/`GA_ADMIN` (tolak `SUPER_ADMIN` & self-reset `409`; gagal SMTP → `502` tanpa ubah DB; sukses → atomik cabut passkey/challenge/push). |
 
 ### B. Kehadiran & Presensi (`/api/attendance`)
 | Rute | Metode | Permission / Akses | Deskripsi |
@@ -135,9 +136,9 @@ export async function POST(request: NextRequest) {
 | `/api/employees` | `GET`, `POST`, `PUT` | `GET`: Autentikasi (`status !== "active"` wajib `hr.manage`); `POST`, `PUT`: `hr.manage` (`canManageHr`) | Katalog master karyawan, penambahan pegawai baru (mencatat `OPENING_BALANCE` ke `leave_balance_ledgers`), dan pembaruan profil (`PUT` tidak menerima mutasi `usedLeave` agar tidak menimpa saldo cuti dengan nilai basi; perubahan `totalLeave` mencatat `ENTITLEMENT_UPDATE`). |
 | `/api/employees/[id]` | `GET` | `hr.manage` (`canManageHr`) | Detail data lengkap 1 karyawan (termasuk ringkasan saldo cuti otoritatif `leaveBalance` dari `getEmployeeLeaveSummary`, aset dipegang, dokumen, dan data privat). |
 | `/api/employees/[id]/documents` | `GET`, `POST` | `hr.manage` (`canManageHr`) | Pengelolaan dokumen arsip kepegawaian (KTP, Ijazah, CV); hapus per item melalui `DELETE /api/employees/[id]/documents/[documentId]`. |
-| `/api/employees/[id]/status` | `GET`, `PATCH` | `hr.manage` (`canManageHr`) | Membaca riwayat (`GET`) dan mengubah status kerja pegawai (`PATCH`: Permanen, Probation, Resign, dll.) & riwayat. |
+| `/api/employees/[id]/status` | `GET`, `PATCH` | `hr.manage` (`canManageHr`) | Membaca riwayat (`GET`) dan mengubah status aktif/nonaktif pegawai (`PATCH`); perubahan status akun ber-role admin (`SUPER_ADMIN`/`HR_ADMIN`/`GA_ADMIN`) mewajibkan izin `user.manage` (`403` bila tidak dimiliki; `409` untuk super admin aktif terakhir). |
 | `/api/employees/[id]/avatar` | `PUT` | WIG001 + `hr.manage` | Unggah/hapus PAS foto karyawan (`{avatarUrl: data-URL JPG/PNG/WebP \| null}`); berkas lama tidak dihapus; audit `UPDATE_AVATAR`. |
-| `/api/employees/import` | `POST` | `hr.manage` (`canManageHr`) | Batch import data pegawai dari file lembar kerja Excel. |
+| `/api/employees/import` | `POST` | `hr.manage` (`canManageHr`) | Batch import data pegawai dari file lembar kerja Excel (menolak `403` bila baris impor mencoba mengubah status aktif/nonaktif akun ber-role admin). |
 | `/api/employees/import/template`| `GET` | `hr.manage` (`canManageHr`) | Mengunduh template spreadsheet resmi untuk import data massal. |
 
 ### D. General Affairs & Manajemen Aset (`/api/assets`, `/api/ga`)
@@ -211,10 +212,10 @@ Endpoint Inspeksi Harian memakai boundary yang lebih sempit: administrasi GA mem
 | `/api/ga/equipment/settings/approver` | `GET`, `POST` | WIG002 / PIC scope `atasan` (anti self-add) | Daftar approver final per perusahaan (`?company=WIG\|MKI`, maks 5/perusahaan, kuorum 1, `equipment.approvers.{WIG\|MKI}`). |
 | `/api/ga/equipment/settings/delegates` | `GET`, `POST` | **WIG002 + `ga.manage` only** | Kelola PIC delegasi pengaturan alat (`equipment.settingsDelegates`, maks 10, per-tab scope + opsional `expiresOnWibDate` WIB inklusif). |
 | `/api/ga/equipment/eligible-outsource` | `GET` | WIG002 / PIC scope `assignments`/`atasan` | Daftar akun OS aktif ber-RBAC sesuai `?role=operator\|qc\|approver` untuk picker penugasan/QC/approver. |
-| `/api/ga/outsource-users` | `GET`, `POST` | **WIG002 + `ga.manage` only** | Daftar (filter `?q=&status=&module=`) & buat akun Outsource (OS) beserta matriks RBAC E-Checklist (`OUTSOURCE_USER` + modul dipilih). |
+| `/api/ga/outsource-users` | `GET`, `POST` | **WIG002 + `ga.manage` only** | Daftar (`GET`, `Cache-Control: private, no-store`, Workbox `NetworkOnly`, filter `?q=&status=&module=`) & buat akun Outsource (OS) beserta matriks RBAC E-Checklist (`OUTSOURCE_USER` + modul dipilih). |
 | `/api/ga/outsource-users/[id]` | `PATCH`, `DELETE` | **WIG002 + `ga.manage` only** | Ubah profil/status aktif/RBAC OS (nonaktif otomatis akhiri penugasan & putus sesi) atau hapus permanen khusus akun tanpa riwayat (`409` jika punya riwayat). |
 | `/api/ga/outsource-users/[id]/reset-password` | `POST` | **WIG002 + `ga.manage` only** | Setel ulang kata sandi akun OS & putus sesi lama (`sessionVersion` increment). |
-| `/api/outsource/capabilities` | `GET` | `outsource.portal` | Kapabilitas ringan untuk gating sidebar & beranda portal terisolasi `/outsource/*`. |
+| `/api/outsource/capabilities` | `GET` | `outsource.portal` | Kapabilitas ringan untuk gating sidebar & beranda portal terisolasi `/outsource/*` (`Cache-Control: private, no-store`, Workbox `NetworkOnly`). |
 | `/api/ga/equipment/recap` | `GET` | WIG002 / atasan | Rekap inspeksi + ringkasan status (filter unit/status `OPEN\|SUBMITTED\|DONE\|APPROVED`/perusahaan/produk/tanggal). |
 | `/api/ga/equipment/inspections/[id]` | `GET` | WIG002 / atasan | Drill-down detail + foto (read-only). |
 | `/api/ga/equipment/evidence` | `GET` | WIG002 / atasan | List foto dokumentasi per inspeksi (`?inspectionId=`, drill-down rekap). |

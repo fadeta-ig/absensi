@@ -198,8 +198,11 @@ export async function updateAdminUser(input: UpdateAdminUserInput) {
             });
         }
 
-        // Revoke cleaning assignments when account is deactivated
+        // Revoke push subscriptions, passkeys, challenges, and cleaning assignments when account is deactivated
         if (input.isActive === false && target.isActive) {
+            await tx.pushSubscription.deleteMany({ where: { userId: target.id } });
+            await tx.passkeyCredential.deleteMany({ where: { userId: target.id } });
+            await tx.passkeyChallenge.deleteMany({ where: { userId: target.id } });
             const revokedCount = await revokeCleaningAssignments(
                 tx,
                 target.id,
@@ -227,33 +230,74 @@ export async function updateAdminUser(input: UpdateAdminUserInput) {
     });
 }
 
-export async function resetAdminUserPassword(id: string, actorUserId: string, passwordHash: string) {
-    const target = await prisma.userAccount.findUnique({
-        where: { id },
-        select: {
-            id: true,
-            username: true,
-            displayName: true,
-            email: true,
-            employeeId: true,
-            isActive: true,
-            roles: { select: { role: { select: { code: true } } } },
-        },
-    });
+const resettableAdminSelect = {
+    id: true,
+    username: true,
+    displayName: true,
+    email: true,
+    employeeId: true,
+    isActive: true,
+    roles: { select: { role: { select: { code: true } } } },
+} as const;
+
+function validateResettableAdminTarget(
+    target: {
+        id: string;
+        username: string;
+        displayName: string;
+        email: string;
+        employeeId: string | null;
+        isActive: boolean;
+        roles: { role: { code: string } }[];
+    } | null,
+    actorUserId: string
+) {
     if (!target) throw new UserManagementError("User tidak ditemukan.", 404);
-    const isAdmin = target.roles.some(({ role }) =>
-        [SYSTEM_ROLES.SUPER_ADMIN, ...MANAGEABLE_ADMIN_ROLES].includes(role.code as typeof SYSTEM_ROLES.SUPER_ADMIN)
+    const targetRoles = target.roles.map(({ role }) => role.code);
+    const isAdmin = targetRoles.some((code) =>
+        [SYSTEM_ROLES.SUPER_ADMIN, ...MANAGEABLE_ADMIN_ROLES].includes(code as typeof SYSTEM_ROLES.SUPER_ADMIN)
     );
     if (!isAdmin) throw new UserManagementError("Akun bukan user admin.", 400);
+    if (targetRoles.includes(SYSTEM_ROLES.SUPER_ADMIN)) {
+        throw new UserManagementError("Password super admin tidak dapat direset dari menu ini.", 409);
+    }
+    if (target.id === actorUserId) {
+        throw new UserManagementError("Gunakan menu Ubah Kata Sandi untuk mengganti password akun sendiri.", 409);
+    }
     if (!target.isActive) throw new UserManagementError("Aktifkan user sebelum mereset password.", 409);
+    if (!target.email?.trim()) throw new UserManagementError("User tidak memiliki alamat email aktif.", 400);
+    return target;
+}
 
-    await prisma.userAccount.update({
+export async function assertResettableAdminUser(id: string, actorUserId: string) {
+    const target = await prisma.userAccount.findUnique({
         where: { id },
-        data: {
-            passwordHash,
-            passwordChangedAt: new Date(),
-            sessionVersion: { increment: 1 },
-        },
+        select: resettableAdminSelect,
+    });
+    return validateResettableAdminTarget(target, actorUserId);
+}
+
+export async function resetAdminUserPassword(id: string, actorUserId: string, passwordHash: string) {
+    const target = await prisma.$transaction(async (tx) => {
+        const found = await tx.userAccount.findUnique({
+            where: { id },
+            select: resettableAdminSelect,
+        });
+        const validated = validateResettableAdminTarget(found, actorUserId);
+
+        await tx.userAccount.update({
+            where: { id },
+            data: {
+                passwordHash,
+                passwordChangedAt: new Date(),
+                sessionVersion: { increment: 1 },
+            },
+        });
+        await tx.passkeyCredential.deleteMany({ where: { userId: id } });
+        await tx.passkeyChallenge.deleteMany({ where: { userId: id } });
+        await tx.pushSubscription.deleteMany({ where: { userId: id } });
+
+        return validated;
     });
 
     return { ...target, resetBy: actorUserId };

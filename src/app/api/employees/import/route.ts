@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse, parseFormData } from "@/lib/middleware/apiGuard";
-import { validateImport, executeImport, DuplicateImportError, type ImportMode } from "@/lib/services/bulk-import";
+import { validateImport, executeImport, DuplicateImportError, BulkImportPermissionError, type ImportMode } from "@/lib/services/bulk-import";
 import logger from "@/lib/logger";
 import { actorFromSession } from "@/lib/services/auditService";
 import { canManageHr } from "@/lib/permissions";
@@ -63,6 +63,9 @@ export async function POST(request: NextRequest) {
     } catch (err: unknown) {
         if (err instanceof DuplicateImportError) {
             return NextResponse.json({ error: err.message, jobId: err.jobId }, { status: 409 });
+        }
+        if (err instanceof BulkImportPermissionError) {
+            return NextResponse.json({ error: err.message }, { status: 403 });
         }
         if (err instanceof Error && (
             err.message.includes("Header") || err.message.includes("sheet") || err.message.includes("baris")

@@ -460,6 +460,10 @@ export async function updateOutsourceUserAccount(
             }
 
             if (deactivating) {
+                await tx.pushSubscription.deleteMany({ where: { userId: target.id } });
+                await tx.passkeyCredential.deleteMany({ where: { userId: target.id } });
+                await tx.passkeyChallenge.deleteMany({ where: { userId: target.id } });
+
                 // Akhiri penugasan Cleaning aktif (unstarted dihapus, berjalan diakhiri hari ini)
                 await tx.cleaningWorkerAssignment.deleteMany({
                     where: { userId: target.id, startsOnWibDate: { gt: wibToday } },
@@ -550,6 +554,8 @@ export async function resetOutsourceUserPassword(
             },
         });
         await tx.passkeyCredential.deleteMany({ where: { userId: target.id } });
+        await tx.passkeyChallenge.deleteMany({ where: { userId: target.id } });
+        await tx.pushSubscription.deleteMany({ where: { userId: target.id } });
     });
 
     await logAction("RESET_OUTSOURCE_PASSWORD", "USER_ACCOUNT", actorFromSession(session), target.id, {

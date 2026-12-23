@@ -6,7 +6,7 @@ import logger from "@/lib/logger";
 import type { AuditActor } from "@/lib/services/auditService";
 import { applyEmployeePrivateData } from "@/lib/services/employeePrivateService";
 import { normalizeEmployeeId } from "@/lib/security/pii";
-import { SYSTEM_ROLES } from "@/lib/permissions";
+import { hasAdminRole, SYSTEM_ROLES } from "@/lib/permissions";
 import { currentLeavePeriodYear, recordLeaveBalanceLedger } from "@/lib/services/leaveBalanceService";
 import { reassignPendingLeavesFromManager, syncPendingLeaveAssignedManager } from "@/lib/services/leaveRoutingService";
 import { prepareImport } from "./validator";
@@ -16,6 +16,13 @@ export class DuplicateImportError extends Error {
     constructor(public readonly jobId: string) {
         super("File dengan mode dan opsi yang sama sudah pernah dieksekusi.");
         this.name = "DuplicateImportError";
+    }
+}
+
+export class BulkImportPermissionError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "BulkImportPermissionError";
     }
 }
 
@@ -205,6 +212,23 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                 if (row.totalLeave !== undefined && row.totalLeave !== null) coreUpdate.totalLeave = row.totalLeave;
                 if (row.basicSalary !== undefined && row.basicSalary !== null) coreUpdate.basicSalary = row.basicSalary;
                 const statusChanged = typeof row.isActive === "boolean" && row.isActive !== current.isActive;
+                const targetUserAccount = statusChanged
+                    ? await tx.userAccount.findUnique({
+                        where: { employeeId: row.employeeId },
+                        select: {
+                            id: true,
+                            roles: { select: { role: { select: { code: true } } } },
+                        },
+                    })
+                    : null;
+                if (statusChanged && targetUserAccount) {
+                    const targetRoles = targetUserAccount.roles.map(({ role }) => role.code);
+                    if (hasAdminRole(targetRoles)) {
+                        throw new BulkImportPermissionError(
+                            `Status akun admin (${row.employeeId}) tidak dapat diubah melalui impor massal. Gunakan menu Manajemen User.`
+                        );
+                    }
+                }
                 if (typeof row.isActive === "boolean") coreUpdate.isActive = row.isActive;
                 if (statusChanged) coreUpdate.statusChangedAt = new Date();
 
@@ -241,8 +265,11 @@ export async function executeImport(buffer: ArrayBuffer, performedBy: AuditActor
                     });
                 }
                 if (statusChanged) {
-                    const user = await tx.userAccount.findUnique({ where: { employeeId: row.employeeId }, select: { id: true } });
-                    if (user && row.isActive === false) await tx.pushSubscription.deleteMany({ where: { userId: user.id } });
+                    if (targetUserAccount && row.isActive === false) {
+                        await tx.pushSubscription.deleteMany({ where: { userId: targetUserAccount.id } });
+                        await tx.passkeyCredential.deleteMany({ where: { userId: targetUserAccount.id } });
+                        await tx.passkeyChallenge.deleteMany({ where: { userId: targetUserAccount.id } });
+                    }
                     if (row.isActive === false) {
                         // Alihkan cuti pending bawahan agar tidak tertahan di atasan yang dinonaktifkan lewat impor massal.
                         await reassignPendingLeavesFromManager(tx, row.employeeId, null);

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { toWIBDateString } from "@/lib/timezone";
-import { PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
+import { hasAdminRole, PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
 import type { AuditActor } from "@/lib/services/auditService";
 import { revokeCleaningAssignments } from "@/lib/services/cleaningService";
 import { reassignPendingLeavesFromManager } from "@/lib/services/leaveRoutingService";
@@ -213,14 +213,15 @@ export async function changeEmployeeStatus(
             select: { employeeId: true },
         });
 
+        const targetRoles = employee.userAccount?.roles.map(({ role }) => role.code) ?? [];
+        const targetHasAdminRole = hasAdminRole(targetRoles);
+
         if (!input.isActive) {
             if (employee.userAccount?.id === actorUserId) {
                 throw new EmployeeStatusError("Anda tidak dapat menonaktifkan akun sendiri.", 409);
             }
 
-            const targetIsSuperAdmin = employee.userAccount?.roles.some(
-                ({ role }) => role.code === SYSTEM_ROLES.SUPER_ADMIN
-            );
+            const targetIsSuperAdmin = targetRoles.includes(SYSTEM_ROLES.SUPER_ADMIN);
             if (targetIsSuperAdmin) {
                 const activeSuperAdminCount = await tx.userRoleAssignment.count({
                     where: {
@@ -231,6 +232,13 @@ export async function changeEmployeeStatus(
                 if (activeSuperAdminCount <= 1) {
                     throw new EmployeeStatusError("Super admin aktif terakhir tidak dapat dinonaktifkan.", 409);
                 }
+            }
+
+            if (targetHasAdminRole && !actorPermissions.has(PERMISSIONS.USER_MANAGE)) {
+                throw new EmployeeStatusError(
+                    "Hanya akun dengan izin Manajemen User yang dapat mengubah status akun admin.",
+                    403
+                );
             }
 
             if (directReports.length > 0 && input.reassignManagerId === undefined) {
@@ -261,11 +269,18 @@ export async function changeEmployeeStatus(
             // Alihkan juga seluruh cuti & lembur pending yang sedang menunggu persetujuan atasan yang dinonaktifkan.
             await reassignPendingLeavesFromManager(tx, employee.employeeId, input.reassignManagerId ?? null);
             await reassignPendingOvertimesFromManager(tx, employee.employeeId, input.reassignManagerId ?? null);
+        } else if (targetHasAdminRole && !actorPermissions.has(PERMISSIONS.USER_MANAGE)) {
+            throw new EmployeeStatusError(
+                "Hanya akun dengan izin Manajemen User yang dapat mengubah status akun admin.",
+                403
+            );
         }
 
         if (employee.userAccount) {
             if (!input.isActive) {
                 await tx.pushSubscription.deleteMany({ where: { userId: employee.userAccount.id } });
+                await tx.passkeyCredential.deleteMany({ where: { userId: employee.userAccount.id } });
+                await tx.passkeyChallenge.deleteMany({ where: { userId: employee.userAccount.id } });
 
                 // Revoke all effective cleaning assignments when employee is deactivated
                 const revokedCount = await revokeCleaningAssignments(

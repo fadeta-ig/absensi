@@ -29,17 +29,20 @@ export async function GET() {
         isActive: employee.isActive,
     } : {};
 
-    return NextResponse.json({
-        ...employeeData,
-        userId: session.userId,
-        username: session.username,
-        name: employee?.name ?? session.name,
-        email: employee?.email ?? session.email,
-        employeeId: employee?.employeeId ?? null,
-        roles: session.roles,
-        permissions: session.permissions,
-        primaryRole: session.primaryRole,
-        role: session.role,
-        hasSubordinates: session.hasSubordinates,
-    });
+    return NextResponse.json(
+        {
+            ...employeeData,
+            userId: session.userId,
+            username: session.username,
+            name: employee?.name ?? session.name,
+            email: employee?.email ?? session.email,
+            employeeId: employee?.employeeId ?? null,
+            roles: session.roles,
+            permissions: session.permissions,
+            primaryRole: session.primaryRole,
+            role: session.role,
+            hasSubordinates: session.hasSubordinates,
+        },
+        { headers: { "Cache-Control": "private, no-store" } }
+    );
 }

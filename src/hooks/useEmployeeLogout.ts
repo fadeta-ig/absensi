@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { unsubscribePush } from "@/lib/pushClient";
-import { notifyAuthChanged } from "@/lib/authEvents";
+import { clearAuthApiCaches, notifyAuthChanged } from "@/lib/authEvents";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { clearAllEmployeeDrafts } from "@/lib/formPersistence";
 import { clearCompanyCalendarCache } from "@/hooks/useCompanyCalendar";
@@ -27,12 +27,13 @@ export function useEmployeeLogout() {
         setLoggingOut(true);
         toast("Memproses logout...", "info");
         try {
-            void unsubscribePush();
-            const res = await fetch("/api/auth/logout", { method: "POST" });
+            await unsubscribePush();
+            const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal logout."));
             clearAllEmployeeDrafts();
             clearCompanyCalendarCache();
             clearNewsDetailCache();
+            await clearAuthApiCaches();
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {

@@ -63,22 +63,41 @@ export async function subscribePush(): Promise<void> {
     if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal menyimpan langganan."));
 }
 
-export async function unsubscribePush(): Promise<void> {
-    try {
-        const reg = await navigator.serviceWorker.getRegistration("/");
-        const sub = await reg?.pushManager.getSubscription();
-        const endpoint = sub?.endpoint;
-        if (sub) await sub.unsubscribe();
-        if (endpoint) {
-            await fetch("/api/push/subscribe", {
-                method: "DELETE",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ endpoint }),
-            }).catch(() => undefined);
+export async function unsubscribePush(
+    timeoutMs = 3000,
+    options?: { skipServerDelete?: boolean }
+): Promise<void> {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+
+    const task = (async () => {
+        try {
+            const reg = await navigator.serviceWorker.getRegistration("/");
+            const sub = await reg?.pushManager.getSubscription();
+            const endpoint = sub?.endpoint;
+            if (endpoint && !options?.skipServerDelete) {
+                const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+                    ? AbortSignal.timeout(timeoutMs)
+                    : undefined;
+                await fetch("/api/push/subscribe", {
+                    method: "DELETE",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ endpoint }),
+                    credentials: "same-origin",
+                    ...(signal ? { signal } : {}),
+                }).catch(() => undefined);
+            }
+            if (sub) {
+                await sub.unsubscribe().catch(() => undefined);
+            }
+        } catch (error) {
+            reportClientError("pushClient", "Gagal berhenti langganan push", error);
         }
-    } catch (error) {
-        reportClientError("pushClient", "Gagal berhenti langganan push", error);
-    }
+    })();
+
+    await Promise.race([
+        task,
+        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
 }
 
 export { toPushErrorMessage, VAPID_PUBLIC_KEY };

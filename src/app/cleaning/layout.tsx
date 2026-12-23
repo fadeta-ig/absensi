@@ -7,7 +7,8 @@ import AppShell, { AppShellLoading, NavItem } from "@/components/layout/AppShell
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
-import { notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { clearAuthApiCaches, notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { canAccessCleaningPortal, getLandingPath } from "@/lib/permissions";
 import { unsubscribePush } from "@/lib/pushClient";
 import {
     getFriendlyClientErrorMessage,
@@ -32,26 +33,21 @@ export default function CleaningLayout({ children }: { children: React.ReactNode
         setUser(null);
 
         try {
-            const res = await fetch("/api/auth/me");
+            const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
             if (!res.ok) {
                 storeAuthRedirectMessage("Sesi Anda berakhir atau belum login. Silakan masuk kembali.");
                 router.replace("/");
                 return;
             }
             const data = await res.json();
-            if (!data.roles?.includes("CLEANING_WORKER") || !data.permissions?.includes("cleaning.execute")) {
+            const principal = {
+                roles: Array.isArray(data.roles) ? data.roles : [],
+                permissions: Array.isArray(data.permissions) ? data.permissions : [],
+                employeeId: data.employeeId ?? null,
+            };
+            if (!canAccessCleaningPortal(principal)) {
                 storeAuthRedirectMessage("Halaman ini tidak tersedia untuk akun Anda. Anda dialihkan ke beranda yang sesuai.");
-                router.replace(
-                    data.permissions?.includes("hr.manage")
-                        ? "/dashboard"
-                        : data.permissions?.includes("ga.manage")
-                            ? "/ga"
-                            : data.permissions?.includes("outsource.portal")
-                                ? "/outsource"
-                                : data.employeeId && data.permissions?.includes("employee.self")
-                                    ? "/employee"
-                                    : "/"
-                );
+                router.replace(getLandingPath(principal));
                 return;
             }
             setUser(data);
@@ -86,9 +82,10 @@ export default function CleaningLayout({ children }: { children: React.ReactNode
         setLoggingOut(true);
         toast("Memproses logout...", "info");
         try {
-            void unsubscribePush();
-            const res = await fetch("/api/auth/logout", { method: "POST" });
+            await unsubscribePush();
+            const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal logout."));
+            await clearAuthApiCaches();
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {

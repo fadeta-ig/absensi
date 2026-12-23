@@ -5,38 +5,68 @@ import { Fingerprint, Loader2 } from "lucide-react";
 import { notifyAuthChanged } from "@/lib/authEvents";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
-interface PasskeyLoginButtonProps {
-    username: string;
-    disabled?: boolean;
-    onError: (message: string) => void;
-    onSuccess: (landingPath: string) => void;
+export interface PasskeyAuthSuccessPayload {
+    landingPath: string;
+    roles: string[];
+    permissions: string[];
+    employeeId: string | null;
 }
 
-async function browserSupported(): Promise<{ platform: boolean; conditional: boolean }> {
+interface PasskeyLoginButtonProps {
+    username: string;
+    rememberMe?: boolean;
+    disabled?: boolean;
+    allowAutofill?: boolean;
+    onError: (message: string) => void;
+    onSuccess: (payload: PasskeyAuthSuccessPayload) => void;
+}
+
+async function browserSupported(): Promise<{ webauthn: boolean; platform: boolean; conditional: boolean }> {
     try {
-        if (typeof window === "undefined" || typeof PublicKeyCredential === "undefined") {
-            return { platform: false, conditional: false };
+        if (
+            typeof window === "undefined"
+            || window.isSecureContext === false
+            || typeof PublicKeyCredential === "undefined"
+        ) {
+            return { webauthn: false, platform: false, conditional: false };
         }
-        const platform = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
+        const platform =
+            typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === "function"
+                ? await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false)
+                : false;
         const conditional =
             typeof PublicKeyCredential.isConditionalMediationAvailable === "function"
                 ? await PublicKeyCredential.isConditionalMediationAvailable().catch(() => false)
                 : false;
-        return { platform, conditional };
+        return { webauthn: true, platform, conditional };
     } catch {
-        return { platform: false, conditional: false };
+        return { webauthn: false, platform: false, conditional: false };
     }
 }
 
-export default function PasskeyLoginButton({ username, disabled, onError, onSuccess }: PasskeyLoginButtonProps) {
-    const [supported, setSupported] = useState<boolean | null>(null);
+export default function PasskeyLoginButton({
+    username,
+    rememberMe = false,
+    disabled,
+    allowAutofill = true,
+    onError,
+    onSuccess,
+}: PasskeyLoginButtonProps) {
+    const [support, setSupport] = useState<{ webauthn: boolean; platform: boolean } | null>(null);
     const [loading, setLoading] = useState(false);
+    const rememberMeRef = useRef(rememberMe);
     const conditionalTriedRef = useRef(false);
+    const conditionalActiveRef = useRef(false);
+    const conditionalAbortedRef = useRef(false);
+
+    useEffect(() => {
+        rememberMeRef.current = rememberMe;
+    }, [rememberMe]);
 
     useEffect(() => {
         let cancelled = false;
         void browserSupported().then((s) => {
-            if (!cancelled) setSupported(s.platform);
+            if (!cancelled) setSupport({ webauthn: s.webauthn, platform: s.platform });
         });
         return () => {
             cancelled = true;
@@ -44,9 +74,9 @@ export default function PasskeyLoginButton({ username, disabled, onError, onSucc
     }, []);
 
     // Conditional mediation: tempel jari langsung masuk tanpa ketik username.
-    // Jalan sekali saat mount bila browser mendukung.
+    // Jalan sekali setelah kebijakan mutu disetujui bila browser mendukung.
     useEffect(() => {
-        if (supported !== true || conditionalTriedRef.current || disabled) return;
+        if (support?.webauthn !== true || !allowAutofill || conditionalTriedRef.current || disabled) return;
         conditionalTriedRef.current = true;
         let cancelled = false;
         (async () => {
@@ -63,40 +93,72 @@ export default function PasskeyLoginButton({ username, disabled, onError, onSucc
                     credentials: "same-origin",
                     signal: AbortSignal.timeout(10000),
                 });
-                if (!optRes.ok || cancelled) return;
+                if (!optRes.ok || cancelled || conditionalAbortedRef.current) return;
                 const { data: options } = await optRes.json();
                 const { startAuthentication } = await import("@simplewebauthn/browser");
-                const authResponse = await startAuthentication({ optionsJSON: options, useBrowserAutofill: true });
-                if (cancelled) return;
-                await verifyAndEnter(null, authResponse);
+                if (cancelled || conditionalAbortedRef.current) return;
+                conditionalActiveRef.current = true;
+                try {
+                    const authResponse = await startAuthentication({ optionsJSON: options, useBrowserAutofill: true });
+                    if (cancelled || conditionalAbortedRef.current) return;
+                    await verifyAndEnter(null, authResponse);
+                } finally {
+                    conditionalActiveRef.current = false;
+                }
             } catch {
                 // Batal/tidak ada passkey = diam, user pakai tombol/manual.
             }
         })();
         return () => {
             cancelled = true;
+            if (conditionalActiveRef.current) {
+                conditionalActiveRef.current = false;
+                void import("@simplewebauthn/browser")
+                    .then(({ WebAuthnAbortService }) => WebAuthnAbortService.cancelCeremony())
+                    .catch(() => undefined);
+            }
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [supported]);
+    }, [support, allowAutofill, disabled]);
 
     async function verifyAndEnter(name: string | null, authResponse: unknown) {
         const verifyRes = await fetch("/api/auth/passkeys/auth-verify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username: name, response: authResponse }),
+            body: JSON.stringify({
+                username: name,
+                rememberMe: rememberMeRef.current,
+                response: authResponse,
+            }),
             credentials: "same-origin",
         });
         const data = await verifyRes.json();
         if (!verifyRes.ok) throw new Error(data.error || "Login passkey gagal.");
         await new Promise((r) => setTimeout(r, 200));
-        notifyAuthChanged("login");
-        onSuccess(data.landingPath || "/employee");
+        const resolvedPath = typeof data.landingPath === "string" && data.landingPath ? data.landingPath : "/";
+        if (resolvedPath !== "/") {
+            notifyAuthChanged("login");
+        }
+        onSuccess({
+            landingPath: resolvedPath,
+            roles: Array.isArray(data.roles) ? data.roles : [],
+            permissions: Array.isArray(data.permissions) ? data.permissions : [],
+            employeeId: data.employeeId ?? null,
+        });
     }
 
     async function handleClick() {
-        if (loading) return;
+        if (disabled || loading) return;
         setLoading(true);
         try {
+            // Batalkan conditional autofill yang sedang berjalan atau masih in-flight sebelum ceremony modal.
+            conditionalAbortedRef.current = true;
+            const { startAuthentication, WebAuthnAbortService } = await import("@simplewebauthn/browser");
+            if (conditionalActiveRef.current) {
+                conditionalActiveRef.current = false;
+            }
+            WebAuthnAbortService.cancelCeremony();
+
             const name = username.trim() || null;
             const optRes = await fetch("/api/auth/passkeys/auth-options", {
                 method: "POST",
@@ -107,13 +169,12 @@ export default function PasskeyLoginButton({ username, disabled, onError, onSucc
             if (!optRes.ok) throw new Error(await getResponseErrorMessage(optRes, "Login passkey gagal."));
             const { data: options } = await optRes.json();
 
-            const { startAuthentication } = await import("@simplewebauthn/browser");
             let authResponse;
             try {
                 authResponse = await startAuthentication({ optionsJSON: options });
             } catch (err) {
                 const errName = err instanceof Error ? err.name : "";
-                if (errName === "NotAllowedError") return; // Batal oleh user = kembali diam-diam
+                if (errName === "NotAllowedError" || errName === "AbortError") return; // Batal oleh user / superseded
                 if (errName === "SecurityError") throw new Error("Domain tidak cocok. Hubungi IT.");
                 throw new Error("Verifikasi biometrik gagal atau dibatalkan. Coba lagi atau gunakan password.");
             }
@@ -127,7 +188,7 @@ export default function PasskeyLoginButton({ username, disabled, onError, onSucc
         }
     }
 
-    if (supported !== true) return null;
+    if (support?.webauthn !== true) return null;
 
     return (
         <button
@@ -137,7 +198,11 @@ export default function PasskeyLoginButton({ username, disabled, onError, onSucc
             className="w-full flex items-center justify-center gap-2 py-3 bg-[var(--secondary)] border border-[var(--border)] text-[var(--text-primary)] font-semibold rounded-lg hover:border-[var(--primary)] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
         >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Fingerprint className="w-4 h-4 text-[var(--primary)]" />}
-            {loading ? "Memverifikasi…" : "Masuk dengan Sidik Jari / Face ID"}
+            {loading
+                ? "Memverifikasi…"
+                : support.platform
+                    ? "Masuk dengan Sidik Jari / Face ID"
+                    : "Masuk dengan Passkey / Sidik Jari"}
         </button>
     );
 }

@@ -5,7 +5,7 @@ import { sendPasswordSchema } from "@/lib/validations/validationSchemas";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "crypto";
 import { prisma } from "@/lib/prisma";
-import { canManageHr } from "@/lib/permissions";
+import { canManageHr, hasAdminRole } from "@/lib/permissions";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
 
 function generatePassword(): string {
@@ -37,7 +37,13 @@ export async function POST(request: NextRequest) {
                 name: true,
                 email: true,
                 isActive: true,
-                userAccount: { select: { id: true, isActive: true } },
+                userAccount: {
+                    select: {
+                        id: true,
+                        isActive: true,
+                        roles: { select: { role: { select: { code: true } } } },
+                    },
+                },
             },
         });
         if (!employee) {
@@ -51,6 +57,14 @@ export async function POST(request: NextRequest) {
             return NextResponse.json(
                 { error: "Karyawan tidak aktif" },
                 { status: 400 }
+            );
+        }
+
+        const targetRoles = employee.userAccount?.roles.map(({ role }) => role.code) ?? [];
+        if (hasAdminRole(targetRoles)) {
+            return NextResponse.json(
+                { error: "Reset password akun admin harus dilakukan melalui menu Manajemen User." },
+                { status: 403 }
             );
         }
 
@@ -71,19 +85,6 @@ export async function POST(request: NextRequest) {
         const plainPassword = generatePassword();
         const hashedPassword = await bcrypt.hash(plainPassword, 12);
 
-        await prisma.userAccount.update({
-            where: { id: employee.userAccount.id },
-            data: {
-                passwordHash: hashedPassword,
-                passwordChangedAt: new Date(),
-                sessionVersion: { increment: 1 },
-            },
-        });
-
-        // Reset HR = akun dianggap kompromi: cabut semua passkey agar harus daftar ulang.
-        const { revokeAllForUser } = await import("@/lib/services/passkeyService");
-        await revokeAllForUser(employee.userAccount.id).catch(() => undefined);
-
         const emailSent = await sendPasswordEmail(
             employee.email,
             employee.name,
@@ -94,17 +95,43 @@ export async function POST(request: NextRequest) {
             }
         );
 
-        await logAction("RESET_PASSWORD", "USER_ACCOUNT", actorFromSession(session), employee.userAccount.id, {
+        if (!emailSent) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    emailSent: false,
+                    error: "Email password gagal terkirim. Password lama karyawan tidak diubah — periksa konfigurasi SMTP.",
+                },
+                { status: 502 }
+            );
+        }
+
+        // Reset HR = akun dianggap kompromi: update password, naikkan sessionVersion,
+        // serta cabut passkey, challenge aktif, dan push subscription secara atomik.
+        const targetUserId = employee.userAccount.id;
+        await prisma.$transaction(async (tx) => {
+            await tx.userAccount.update({
+                where: { id: targetUserId },
+                data: {
+                    passwordHash: hashedPassword,
+                    passwordChangedAt: new Date(),
+                    sessionVersion: { increment: 1 },
+                },
+            });
+            await tx.passkeyCredential.deleteMany({ where: { userId: targetUserId } });
+            await tx.passkeyChallenge.deleteMany({ where: { userId: targetUserId } });
+            await tx.pushSubscription.deleteMany({ where: { userId: targetUserId } });
+        });
+
+        await logAction("RESET_PASSWORD", "USER_ACCOUNT", actorFromSession(session), targetUserId, {
             username: employee.employeeId,
-            emailSent,
+            emailSent: true,
         });
 
         return NextResponse.json({
             success: true,
-            emailSent,
-            message: emailSent
-                ? `Password berhasil dikirim ke ${employee.email}`
-                : "Password berhasil diperbarui. Email gagal terkirim, periksa konfigurasi SMTP.",
+            emailSent: true,
+            message: `Password berhasil dikirim ke ${employee.email}`,
         });
     } catch (err) {
         return serverErrorResponse("SendPassword", err);

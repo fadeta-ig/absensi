@@ -10,7 +10,8 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmModal";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
-import { notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { clearAuthApiCaches, notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { canManageGa, getLandingPath } from "@/lib/permissions";
 import { getFriendlyClientErrorMessage, getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
 const GA_NAV_ITEMS: NavItem[] = [
@@ -115,7 +116,7 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         setCanTopViewEquipment(false);
 
         try {
-            const res = await fetch("/api/auth/me", { signal: controller.signal });
+            const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
             if (!res.ok) {
                 storeAuthRedirectMessage("Sesi Anda telah berakhir. Silakan masuk kembali.");
                 router.replace("/");
@@ -124,20 +125,19 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
             const data = await res.json();
             if (controller.signal.aborted) return;
 
-            if (!data.permissions?.includes("ga.manage")) {
+            const principal = {
+                roles: Array.isArray(data.roles) ? data.roles : [],
+                permissions: Array.isArray(data.permissions) ? data.permissions : [],
+                employeeId: data.employeeId ?? null,
+            };
+            if (!canManageGa(principal)) {
                 storeAuthRedirectMessage("Halaman dialihkan sesuai hak akses akun Anda.");
-                router.replace(
-                    data.permissions?.includes("hr.manage")
-                        ? "/dashboard"
-                        : data.employeeId && data.permissions?.includes("employee.self")
-                            ? "/employee"
-                            : "/"
-                );
+                router.replace(getLandingPath(principal));
                 return;
             }
             setUser(data);
             if (data.username !== "WIG002" && data.employeeId && data.permissions?.includes("employee.self")) {
-                fetch("/api/employee/equipment/capabilities", { signal: controller.signal })
+                fetch("/api/employee/equipment/capabilities", { credentials: "same-origin", cache: "no-store", signal: controller.signal })
                     .then((capRes) => (capRes.ok ? capRes.json() : null))
                     .then((capJson) => {
                         if (!controller.signal.aborted) {
@@ -188,9 +188,10 @@ export default function GaLayout({ children }: { children: React.ReactNode }) {
         setLoggingOut(true);
         toast("Sedang keluar dari akun...", "info");
         try {
-            void unsubscribePush();
-            const res = await fetch("/api/auth/logout", { method: "POST" });
+            await unsubscribePush();
+            const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal keluar dari akun."));
+            await clearAuthApiCaches();
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {

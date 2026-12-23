@@ -51,11 +51,11 @@ export default function PasskeyCard() {
         let cancelled = false;
         async function check() {
             try {
-                if (typeof PublicKeyCredential === "undefined") {
-                    if (!cancelled) setSupported(false);
-                    return;
-                }
-                const ok = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
+                // Izinkan registrasi lintas-perangkat (QR HP / kunci USB FIDO2) selama WebAuthn tersedia di secure context.
+                const ok =
+                    typeof window !== "undefined"
+                    && window.isSecureContext !== false
+                    && typeof PublicKeyCredential !== "undefined";
                 if (!cancelled) setSupported(ok);
             } catch {
                 if (!cancelled) setSupported(false);
@@ -70,7 +70,7 @@ export default function PasskeyCard() {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const res = await fetch("/api/auth/passkeys", { credentials: "same-origin" });
+            const res = await fetch("/api/auth/passkeys", { credentials: "same-origin", cache: "no-store" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal memuat perangkat."));
             const json = await res.json();
             setDevices(Array.isArray(json.data) ? json.data : []);

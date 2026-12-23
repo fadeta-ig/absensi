@@ -14,6 +14,16 @@ export const SYSTEM_ROLES = {
 
 export type SystemRole = typeof SYSTEM_ROLES[keyof typeof SYSTEM_ROLES];
 
+export const ADMIN_ROLE_CODES: readonly SystemRole[] = [
+    SYSTEM_ROLES.SUPER_ADMIN,
+    SYSTEM_ROLES.HR_ADMIN,
+    SYSTEM_ROLES.GA_ADMIN,
+] as const;
+
+export function hasAdminRole(roles: readonly string[]): boolean {
+    return roles.some((role) => (ADMIN_ROLE_CODES as readonly string[]).includes(role));
+}
+
 export const PERMISSIONS = {
     USER_MANAGE: "user.manage",
     HR_MANAGE: "hr.manage",
@@ -161,6 +171,10 @@ export function canExecuteCleaning(principal: AccessPrincipal): boolean {
     return hasPermission(principal, PERMISSIONS.CLEANING_EXECUTE);
 }
 
+export function canAccessCleaningPortal(principal: AccessPrincipal): boolean {
+    return hasRole(principal, SYSTEM_ROLES.CLEANING_WORKER) && hasPermission(principal, PERMISSIONS.CLEANING_EXECUTE);
+}
+
 export function getPrimaryRole(roles: string[]): SystemRole {
     if (roles.includes(SYSTEM_ROLES.SUPER_ADMIN)) return SYSTEM_ROLES.SUPER_ADMIN;
     if (roles.includes(SYSTEM_ROLES.HR_ADMIN)) return SYSTEM_ROLES.HR_ADMIN;
@@ -179,7 +193,53 @@ export function getLandingPath(principal: AccessPrincipal): string {
     if (canManageHr(principal)) return "/dashboard";
     if (canManageGa(principal)) return "/ga";
     if (canUseOutsourcePortal(principal)) return "/outsource";
-    if (canExecuteCleaning(principal)) return "/cleaning";
+    if (canAccessCleaningPortal(principal)) return "/cleaning";
     if (canUseEmployeePortal(principal)) return "/employee";
     return "/";
+}
+
+export function canAccessPath(principal: AccessPrincipal, pathname: string): boolean {
+    if (pathname === "/dashboard/users" || pathname.startsWith("/dashboard/users/")) {
+        return canManageHr(principal) && canManageUsers(principal);
+    }
+    if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+        return canManageHr(principal);
+    }
+    if (pathname === "/ga" || pathname.startsWith("/ga/")) {
+        return canManageGa(principal);
+    }
+    if (pathname === "/outsource" || pathname.startsWith("/outsource/")) {
+        return canUseOutsourcePortal(principal);
+    }
+    if (pathname === "/cleaning" || pathname.startsWith("/cleaning/")) {
+        return canAccessCleaningPortal(principal);
+    }
+    if (pathname === "/employee" || pathname.startsWith("/employee/")) {
+        return canUseEmployeePortal(principal);
+    }
+    if (pathname === "/scan" || pathname.startsWith("/scan/")) {
+        return true;
+    }
+    return false;
+}
+
+export function resolveSafeRedirectPath(
+    rawRedirect: string | null | undefined,
+    principal: AccessPrincipal
+): string | null {
+    if (!rawRedirect || typeof rawRedirect !== "string") return null;
+    const trimmed = rawRedirect.trim();
+    if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+        return null;
+    }
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+    try {
+        const parsed = new URL(trimmed, "https://wits.local");
+        if (parsed.origin !== "https://wits.local") return null;
+        if (parsed.pathname === "/" || parsed.pathname.startsWith("/api")) return null;
+        if (!canAccessPath(principal, parsed.pathname)) return null;
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+        return null;
+    }
 }

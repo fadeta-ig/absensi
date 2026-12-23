@@ -10,14 +10,23 @@
  * - Request ke /employee/* → karyawan internal (employeeId + employee.self)
  * - Request ke /ga/* → hanya role "ga"
  * - Request ke /outsource/* → akun outsource (permission "outsource.portal")
- * - Request ke /cleaning/* → permission "cleaning.execute"
+ * - Request ke /cleaning/* → role "CLEANING_WORKER" + permission "cleaning.execute"
  * - Token tidak valid / tidak ada → redirect ke / (login)
  * - Role salah → redirect ke portal yang sesuai
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify, JWTPayload } from "jose";
-import { PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
+import {
+    canAccessCleaningPortal,
+    canManageGa,
+    canManageHr,
+    canManageUsers,
+    canUseEmployeePortal,
+    canUseOutsourcePortal,
+    getLandingPath,
+    resolveSafeRedirectPath,
+} from "@/lib/permissions";
 
 // ─── Route Groups ─────────────────────────────────────────────
 const HR_ONLY_PREFIX = "/dashboard";
@@ -62,28 +71,20 @@ async function getSession(request: NextRequest): Promise<SessionPayload | null> 
 }
 
 function resolvePortalFlags(session: SessionPayload) {
-    const permissions = Array.isArray(session.permissions) ? session.permissions : [];
-    const roles = Array.isArray(session.roles) ? session.roles : [];
-    const canHr = permissions.includes(PERMISSIONS.HR_MANAGE);
-    const canGa = permissions.includes(PERMISSIONS.GA_MANAGE);
-    const canManageUsers = permissions.includes(PERMISSIONS.USER_MANAGE);
-    const canOutsource = permissions.includes(PERMISSIONS.OUTSOURCE_PORTAL);
-    const canCleaning =
-        roles.includes(SYSTEM_ROLES.CLEANING_WORKER) &&
-        permissions.includes(PERMISSIONS.CLEANING_EXECUTE);
-    const canEmployee = Boolean(session.employeeId) && permissions.includes(PERMISSIONS.EMPLOYEE_SELF);
-    const landing = canHr
-        ? HR_ONLY_PREFIX
-        : canGa
-            ? GA_PREFIX
-            : canOutsource
-                ? OUTSOURCE_PREFIX
-                : canCleaning
-                    ? CLEANING_PREFIX
-                    : canEmployee
-                        ? EMPLOYEE_PREFIX
-                        : null;
-    return { canHr, canGa, canManageUsers, canOutsource, canCleaning, canEmployee, landing };
+    const principal = {
+        roles: Array.isArray(session.roles) ? session.roles : [],
+        permissions: Array.isArray(session.permissions) ? session.permissions : [],
+        employeeId: session.employeeId ?? null,
+    };
+    const canHr = canManageHr(principal);
+    const canGa = canManageGa(principal);
+    const canUsers = canManageUsers(principal);
+    const canOutsource = canUseOutsourcePortal(principal);
+    const canCleaning = canAccessCleaningPortal(principal);
+    const canEmployee = canUseEmployeePortal(principal);
+    const resolvedLanding = getLandingPath(principal);
+    const landing = resolvedLanding === "/" ? null : resolvedLanding;
+    return { principal, canHr, canGa, canManageUsers: canUsers, canOutsource, canCleaning, canEmployee, landing };
 }
 
 // ─── Proxy Function (Next.js 16) ──────────────────────────────
@@ -97,13 +98,17 @@ export async function proxy(request: NextRequest) {
     const isOutsource = pathname.startsWith(OUTSOURCE_PREFIX);
     const isCleaning = pathname.startsWith(CLEANING_PREFIX);
 
-    // Route root login (/) → jika sesi masih aktif, arahkan langsung ke portal
+    // Route root login (/) → jika sesi masih aktif, arahkan langsung ke portal (atau ?redirect aman)
     if (pathname === "/") {
         const session = await getSession(request);
         if (session) {
-            const { landing } = resolvePortalFlags(session);
+            const { landing, principal } = resolvePortalFlags(session);
             if (landing) {
-                return NextResponse.redirect(new URL(landing, request.url));
+                const safeRedirect = resolveSafeRedirectPath(
+                    request.nextUrl.searchParams.get("redirect"),
+                    principal
+                );
+                return NextResponse.redirect(new URL(safeRedirect ?? landing, request.url));
             }
         }
         return NextResponse.next();
@@ -139,7 +144,7 @@ export async function proxy(request: NextRequest) {
     // /outsource/* → khusus portal outsource (permission outsource.portal)
     if (isOutsource && !canOutsource) return NextResponse.redirect(new URL(fallbackLanding, request.url));
 
-    // /cleaning/* → permission cleaning.execute (karyawan internal maupun OS)
+    // /cleaning/* → role CLEANING_WORKER + permission cleaning.execute
     if (isCleaning && !canCleaning) return NextResponse.redirect(new URL(fallbackLanding, request.url));
 
     return NextResponse.next();

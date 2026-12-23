@@ -17,10 +17,21 @@ const withPWA = withPWAInit({
         options: { cacheName: "attendance-live-context" },
       },
       {
-        urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/api/auth/passkeys"),
+        urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/api/auth"),
         handler: "NetworkOnly",
         method: "GET",
-        options: { cacheName: "passkey-live" },
+        options: { cacheName: "auth-live" },
+      },
+      {
+        urlPattern: ({ sameOrigin, url }) =>
+          sameOrigin &&
+          (url.pathname.startsWith("/api/users") ||
+            url.pathname.startsWith("/api/ga/outsource-users") ||
+            url.pathname.startsWith("/api/outsource/capabilities") ||
+            url.pathname.endsWith("capabilities")),
+        handler: "NetworkOnly",
+        method: "GET",
+        options: { cacheName: "rbac-live" },
       },
     ],
   },

@@ -13,6 +13,7 @@ import { EmployeeNotificationPanel } from "@/components/layout/EmployeeNotificat
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
 import { subscribeAuthChanged } from "@/lib/authEvents";
+import { canUseEmployeePortal, getLandingPath } from "@/lib/permissions";
 import { reportClientError } from "@/lib/clientErrors";
 import { useEmployeeLogout } from "@/hooks/useEmployeeLogout";
 import { EmployeeDraftProvider } from "@/components/employee/EmployeeDraftContext";
@@ -134,16 +135,21 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
         setUser(null);
 
         try {
-            const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+            const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
             if (!res.ok) {
                 storeAuthRedirectMessage("Sesi Anda berakhir atau belum login. Silakan masuk kembali.");
                 router.replace("/");
                 return;
             }
             const data = await res.json();
-            if (!data.employeeId || !data.permissions?.includes("employee.self")) {
+            const principal = {
+                roles: Array.isArray(data.roles) ? data.roles : [],
+                permissions: Array.isArray(data.permissions) ? data.permissions : [],
+                employeeId: data.employeeId ?? null,
+            };
+            if (!canUseEmployeePortal(principal)) {
                 storeAuthRedirectMessage("Akses dialihkan sesuai role akun Anda.");
-                router.replace(data.permissions?.includes("hr.manage") ? "/dashboard" : data.permissions?.includes("ga.manage") ? "/ga" : "/");
+                router.replace(getLandingPath(principal));
                 return;
             }
             const ownerScope = buildOwnerScope(data.userId ?? data.employeeId, data.employeeId);
@@ -176,7 +182,7 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
-        fetch("/api/my-tasks/capabilities", { credentials: "same-origin" })
+        fetch("/api/my-tasks/capabilities", { credentials: "same-origin", cache: "no-store" })
             .then((res) => (res.ok ? res.json() : null))
             .then((json: unknown) => {
                 if (cancelled || !json || typeof json !== "object") return;
@@ -193,7 +199,7 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
-        fetch("/api/employee/equipment/capabilities", { credentials: "same-origin" })
+        fetch("/api/employee/equipment/capabilities", { credentials: "same-origin", cache: "no-store" })
             .then((res) => (res.ok ? res.json() : null))
             .then((json: unknown) => {
                 if (cancelled || !json || typeof json !== "object") return;
@@ -212,7 +218,7 @@ export default function EmployeeLayout({ children }: { children: React.ReactNode
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
-        fetch("/api/employee/asset-tasks/capabilities", { credentials: "same-origin" })
+        fetch("/api/employee/asset-tasks/capabilities", { credentials: "same-origin", cache: "no-store" })
             .then((res) => (res.ok ? res.json() : null))
             .then((json: unknown) => {
                 if (cancelled || !json || typeof json !== "object") return;

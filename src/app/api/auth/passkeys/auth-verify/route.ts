@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
-import { checkLoginRateLimit, checkRateLimit } from "@/lib/middleware/rateLimit";
+import { checkLoginRateLimit, checkRateLimit, resetLoginAccountRateLimit } from "@/lib/middleware/rateLimit";
 import { verifyAuthentication, PasskeyError } from "@/lib/services/passkeyService";
 import { passkeyAuthVerifySchema } from "@/lib/validations/validationSchemas";
 import { createSession, issuePrincipalForUserId } from "@/lib/auth";
@@ -9,7 +9,9 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 
 export async function POST(request: NextRequest) {
     try {
-        const result = await validateBody(request, passkeyAuthVerifySchema);
+        const result = await validateBody(request, passkeyAuthVerifySchema, undefined, {
+            skipSanitizeKeys: ["response"],
+        });
         if ("error" in result) return result.error;
 
         const username = result.data.username?.trim() || null;
@@ -17,7 +19,7 @@ export async function POST(request: NextRequest) {
             const limited = checkLoginRateLimit(request.headers, username);
             if (limited) return limited;
         } else {
-            const limited = checkRateLimit(request.headers, "passkey-anon", 10, 60_000);
+            const limited = checkRateLimit(request.headers, "passkey-anon-verify", 30, 60_000);
             if (limited) return limited;
         }
 
@@ -27,7 +29,10 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "Login passkey gagal. Coba lagi atau gunakan password." }, { status: 401 });
         }
 
-        await createSession(user, false);
+        if (username) {
+            resetLoginAccountRateLimit(request.headers, username);
+        }
+        await createSession(user, Boolean(result.data.rememberMe));
         const { logAction } = await import("@/lib/services/auditService");
         await logAction("LOGIN_PASSKEY", "USER_ACCOUNT", { userId: user.userId, identifier: user.username, type: "USER" }, user.userId).catch(() => undefined);
 
@@ -36,6 +41,7 @@ export async function POST(request: NextRequest) {
             roles: user.roles,
             permissions: user.permissions,
             primaryRole: user.primaryRole,
+            employeeId: user.employeeId,
             landingPath: getLandingPath(user),
             name: user.name,
         });

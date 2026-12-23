@@ -2,7 +2,7 @@
 
 > **Purpose**: Alur sistem end-to-end utama (Data & Request Flows).  
 > **Source of Truth**: Alur navigasi UI, route handler API, dan service bisnis terpadu.  
-> **Last Verified**: 2026-12-22
+> **Last Verified**: 2026-12-23
 
 Dokumen ini memetakan alur kerja utama (*end-to-end user & data flows*) yang melintasi berbagai lapisan arsitektur platform dari interaksi pengguna, transport API, logika bisnis, hingga persistensi database.
 
@@ -32,10 +32,10 @@ Alur otentikasi memastikan integritas akses ke masing-masing portal aplikasi:
        │                                            │── 10. Lolos validasi ──────────────>│ (Render Server Page)
 ```
 
-1. **Pengecekan di Gerbang Pertama (Edge Proxy)**: Setiap request HTTP halaman diperiksa oleh `src/proxy.ts` di Edge Runtime sebelum komponen React diproses. Jika token tidak valid, pengguna langsung dialihkan ke login (`/`).
-2. **Otentikasi Kredensial**: `POST /api/auth/login` memverifikasi kata sandi terhadap hash di database menggunakan mekanisme komparasi yang aman dari serangan timing.
-3. **Penyimpanan Sesi Kriptografis**: Token JWT yang memuat identitas pengguna, hak akses atomik, dan integer `sessionVersion` disimpan dalam cookie `httpOnly`.
-4. **Pencabutan Sesi Seketika**: Jika akun pengguna diubah atau sesi dicabut oleh admin, penambahan kolom `session_version` di database menyebabkan seluruh token lama otomatis ditolak pada request API berikutnya.
+1. **Pengecekan di Gerbang Pertama (Edge Proxy)**: Setiap request HTTP halaman diperiksa oleh `src/proxy.ts` di Edge Runtime sebelum komponen React diproses, memakai predikat akses, `getLandingPath()`, dan `resolveSafeRedirectPath()` tunggal dari `src/lib/permissions.ts` (termasuk `canAccessCleaningPortal()` yang mensyaratkan role `CLEANING_WORKER` + `cleaning.execute`). Jika token tidak valid, pengguna dialihkan ke `/?redirect=<pathname>`; bila login berhasil atau sesi sudah aktif, `?redirect=` hanya dihormati apabila lolos validasi anti open-redirect & RBAC portal terkait. Seluruh 5 layout portal (`dashboard`, `ga`, `employee`, `outsource`, `cleaning`) memakai `getLandingPath()` yang sama untuk redirect mismatch, dan helper pesan redirect (`authRedirectMessage.ts`) membungkus akses `sessionStorage` dalam `try/catch`.
+2. **Otentikasi Kredensial & Passkey**: `POST /api/auth/login` memverifikasi kata sandi (tanpa pemotongan `<...>`/trim) secara timing-safe dengan rate limit `(ip, username)` yang direset saat login sukses. Login Passkey (`PasskeyLoginButton` & `PasskeyCard`) mendukung perangkat lintas-perangkat/QR/USB di browser WebAuthn modern tanpa mewajibkan platform authenticator lokal, meneruskan opsi `Ingat Saya` (`rememberMe`) ke `POST /api/auth/passkeys/auth-verify`, menunda conditional autofill hingga pengguna menyetujui `QualityPolicyModal`, membatalkan conditional ceremony via `WebAuthnAbortService.cancelCeremony()` sebelum klik tombol manual, menerima opsi anti-enumerasi tanpa `allowCredentials`, mengekstrak challenge dari `clientDataJSON`, mengonsumsinya secara atomik (`deleteMany.count === 1`), dan menegakkan `userVerification: "required"` / `requireUserVerification: true`.
+3. **Penyimpanan Sesi Kriptografis & Guard Akun Tanpa Portal**: Token JWT yang memuat identitas pengguna, hak akses atomik, dan integer `sessionVersion` disimpan dalam cookie `httpOnly`. Semua pengecekan `GET /api/auth/me` memakai `cache: "no-store"` dan `NetworkOnly` Workbox. Bila sesi valid namun `getLandingPath()` menghasilkan `"/"` (akun belum memiliki akses portal aktif), halaman `/` segera memanggil `POST /api/auth/logout`, membersihkan CacheStorage via `clearAuthApiCaches()`, dan menampilkan pesan galat tanpa terjebak spinner/loop.
+4. **Pencabutan Sesi Seketika, Urutan Push & Pembersihan Logout**: `POST /api/auth/logout` menaikkan `session_version` dan menghapus challenge passkey aktif di server sebelum menghapus cookie `session` sehingga token JWT lama tidak dapat diputar ulang. Di seluruh portal (`dashboard`, `ga`, `employee`, `outsource`, `cleaning`), klien menunggu `await unsubscribePush()` (mengirim `DELETE /api/push/subscribe` sebelum `sub.unsubscribe()`, dibatasi timeout 3 detik) terlebih dulu sebelum memanggil `POST /api/auth/logout`, lalu membersihkan draft (`employee` & `outsource`) serta `clearAuthApiCaches()` sebelum menyiarkan `notifyAuthChanged("logout")`. Pada `ChangePasswordCard`, server mencabut sesi/passkey/push secara atomik dan klien langsung menyiarkan `notifyAuthChanged("logout", { otherTabsOnly: true })` agar tab lain langsung logout tanpa menunggu hitung mundur 3 detik.
 
 ---
 

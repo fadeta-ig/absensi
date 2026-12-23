@@ -43,7 +43,7 @@ function rpConfig(): { rpID: string; rpName: string; expectedOrigin: string } {
 }
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
-const MAX_ACTIVE_CHALLENGES_PER_IP = 20;
+export const MAX_ACTIVE_CHALLENGES_PER_IP = 100;
 
 // ─── Penyimpanan challenge sekali pakai (tanpa Redis) ─────────────
 
@@ -84,7 +84,7 @@ export async function getRegistrationOptions(
         userDisplayName: session.name,
         attestationType: "none",
         excludeCredentials: creds.map((c) => ({ id: c.credentialId })),
-        authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
         timeout: 60000,
     });
     // Samakan challenge dengan yang tersimpan (single-use milik kita)
@@ -99,8 +99,10 @@ export async function verifyRegistration(
     actor: { userId?: string | null; username: string }
 ): Promise<{ verified: boolean; credentialId: string }> {
     if (!session.userId) throw new PasskeyError("Sesi tidak valid. Login ulang.", 401);
-    // Ambil + konsumsi challenge terbaru milik user (single-use, anti-replay).
-    const stored = await takeStoredChallenge("REGISTRATION", session.userId);
+    // Ekstrak challenge dari clientDataJSON lalu konsumsi secara atomik (single-use, anti-replay).
+    const presented = extractChallengeFromClientData(response);
+    if (!presented) throw new PasskeyError("Sesi pendaftaran kedaluwarsa. Ulangi dari awal.", 400);
+    const stored = await consumeStoredChallenge("REGISTRATION", presented, session.userId, false);
     if (!stored) throw new PasskeyError("Sesi pendaftaran kedaluwarsa. Ulangi dari awal.", 400);
     const { expectedOrigin, rpID } = rpConfig();
     let verification;
@@ -110,7 +112,7 @@ export async function verifyRegistration(
             expectedChallenge: stored,
             expectedOrigin,
             expectedRPID: rpID,
-            requireUserVerification: false,
+            requireUserVerification: true,
         });
     } catch {
         throw new PasskeyError("Verifikasi perangkat gagal. Coba lagi.", 400);
@@ -121,18 +123,25 @@ export async function verifyRegistration(
     const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
     const exists = await prisma.passkeyCredential.findUnique({ where: { credentialId: credential.id } });
     if (exists) throw new PasskeyError("Perangkat ini sudah terdaftar.", 409);
-    await prisma.passkeyCredential.create({
-        data: {
-            userId: session.userId,
-            credentialId: credential.id,
-            publicKey: isoBase64URL.fromBuffer(credential.publicKey),
-            counter: credential.counter,
-            transports: credential.transports?.join(",") || null,
-            deviceType: credentialDeviceType,
-            backedUp: credentialBackedUp,
-            label: label?.trim().slice(0, 100) || null,
-        },
-    });
+    try {
+        await prisma.passkeyCredential.create({
+            data: {
+                userId: session.userId,
+                credentialId: credential.id,
+                publicKey: isoBase64URL.fromBuffer(credential.publicKey),
+                counter: credential.counter,
+                transports: credential.transports?.join(",") || null,
+                deviceType: credentialDeviceType,
+                backedUp: credentialBackedUp,
+                label: label?.trim().slice(0, 100) || null,
+            },
+        });
+    } catch (err: unknown) {
+        if ((err as { code?: string })?.code === "P2002") {
+            throw new PasskeyError("Perangkat ini sudah terdaftar.", 409);
+        }
+        throw err;
+    }
     await prisma.auditLog
         .create({
             data: {
@@ -201,28 +210,25 @@ export async function getAuthenticationOptions(
     // Mode tanpa username (discoverable): opsi kosong + tantangan anonim.
     if (!username || !username.trim()) {
         const challenge = await issueChallenge(null, "AUTHENTICATION", clientIp);
-        const options = await generateAuthenticationOptions({ rpID, userVerification: "preferred", timeout: 60000 });
+        const options = await generateAuthenticationOptions({ rpID, userVerification: "required", timeout: 60000 });
         options.challenge = challenge;
         return { options, hasPasskey: true };
     }
     const user = await prisma.userAccount.findUnique({
         where: { username: username.trim() },
-        select: { id: true, isActive: true, passkeyCredentials: { select: { credentialId: true, transports: true } } },
+        select: { id: true, isActive: true, passkeyCredentials: { select: { credentialId: true } } },
     });
-    // Anti-enumerasi: user tak ada/nonaktif/tanpa passkey → opsi generik TANPA challenge tersimpan.
-    // Verify akan selalu gagal dengan pesan generik yang sama.
+    // Anti-enumerasi: opsi tanpa allowCredentials agar respons identik antara user ada,
+    // tak ada, nonaktif, maupun tanpa passkey (tidak membocorkan keberadaan akun atau
+    // jumlah perangkat). Semua passkey WITS ber-residentKey: "required" (discoverable).
     if (!user || !user.isActive || user.passkeyCredentials.length === 0) {
-        const options = await generateAuthenticationOptions({ rpID, userVerification: "preferred", timeout: 60000 });
+        const options = await generateAuthenticationOptions({ rpID, userVerification: "required", timeout: 60000 });
         return { options, hasPasskey: false };
     }
     const challenge = await issueChallenge(user.id, "AUTHENTICATION", clientIp);
     const options = await generateAuthenticationOptions({
         rpID,
-        allowCredentials: user.passkeyCredentials.map((c) => ({
-            id: c.credentialId,
-            transports: (c.transports?.split(",").filter(Boolean) ?? []) as AuthenticatorTransport[],
-        })),
-        userVerification: "preferred",
+        userVerification: "required",
         timeout: 60000,
     });
     options.challenge = challenge;
@@ -234,6 +240,9 @@ export async function verifyAuthentication(
     response: AuthenticationResponseJSON
 ): Promise<{ userId: string }> {
     const failMessage = "Login passkey gagal. Coba lagi atau gunakan password.";
+    const presented = extractChallengeFromClientData(response);
+    if (!presented) throw new PasskeyError(failMessage, 401);
+
     // Mode tanpa username: identifikasi via credentialId → pemilik; userHandle hanya cross-check.
     if (!username || !username.trim()) {
         const row = await prisma.passkeyCredential.findUnique({
@@ -248,11 +257,19 @@ export async function verifyAuthentication(
             },
         });
         if (!row || !row.user.isActive) throw new PasskeyError(failMessage, 401);
-        if (response.response.userHandle) {
-            const claimed = isoUint8Array.toUTF8String(isoBase64URL.toBuffer(response.response.userHandle));
+        if (response.response.userHandle !== undefined && response.response.userHandle !== null && response.response.userHandle !== "") {
+            if (typeof response.response.userHandle !== "string") {
+                throw new PasskeyError(failMessage, 401);
+            }
+            let claimed: string;
+            try {
+                claimed = isoUint8Array.toUTF8String(isoBase64URL.toBuffer(response.response.userHandle));
+            } catch {
+                throw new PasskeyError(failMessage, 401);
+            }
             if (claimed !== row.userId) throw new PasskeyError(failMessage, 401);
         }
-        const stored = await takeStoredChallenge("AUTHENTICATION", row.userId, true);
+        const stored = await consumeStoredChallenge("AUTHENTICATION", presented, row.userId, true);
         if (!stored) throw new PasskeyError(failMessage, 401);
         await verifyCredentialAndTouch(row, response, stored, failMessage);
         return { userId: row.userId };
@@ -266,10 +283,10 @@ export async function verifyAuthentication(
         },
     });
     if (!user || !user.isActive) throw new PasskeyError(failMessage, 401);
-    const stored = await takeStoredChallenge("AUTHENTICATION", user.id, false);
-    if (!stored) throw new PasskeyError(failMessage, 401);
     const cred = user.passkeyCredentials.find((c) => c.credentialId === response.id);
     if (!cred) throw new PasskeyError(failMessage, 401);
+    const stored = await consumeStoredChallenge("AUTHENTICATION", presented, user.id, false);
+    if (!stored) throw new PasskeyError(failMessage, 401);
     await verifyCredentialAndTouch(cred, response, stored, failMessage);
     return { userId: user.id };
 }
@@ -294,7 +311,7 @@ async function verifyCredentialAndTouch(
                 counter: cred.counter,
                 transports: (cred.transports?.split(",").filter(Boolean) ?? []) as AuthenticatorTransport[],
             },
-            requireUserVerification: false,
+            requireUserVerification: true,
         });
     } catch {
         throw new PasskeyError(failMessage, 401);
@@ -308,24 +325,42 @@ async function verifyCredentialAndTouch(
 
 // ─── Internal ─────────────────────────────────────────────────────
 
-async function takeStoredChallenge(
+function extractChallengeFromClientData(response: { response?: { clientDataJSON?: unknown } } | null | undefined): string | null {
+    const raw = response?.response?.clientDataJSON;
+    if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) return null;
+    try {
+        const parsed = JSON.parse(isoUint8Array.toUTF8String(isoBase64URL.toBuffer(raw))) as { challenge?: unknown };
+        if (typeof parsed?.challenge !== "string") return null;
+        const challenge = parsed.challenge;
+        if (!challenge || challenge.length > 255 || /\s/.test(challenge)) return null;
+        return challenge;
+    } catch {
+        return null;
+    }
+}
+
+async function consumeStoredChallenge(
     type: "REGISTRATION" | "AUTHENTICATION",
+    presentedChallenge: string,
     userId: string,
     allowAnonymous: boolean = false
 ): Promise<string | null> {
-    // Challenge terbaru yang belum kedaluwarsa milik user; konsumsi (hapus) agar single-use.
-    // Mode tanpa username: fallback ke tantangan anonim terbaru (dibuat via opsi discoverable).
-    let row = await prisma.passkeyChallenge.findFirst({
-        where: { type, userId, expiresAt: { gt: new Date() } },
-        orderBy: { createdAt: "desc" },
-    });
-    if (!row && allowAnonymous) {
-        row = await prisma.passkeyChallenge.findFirst({
-            where: { type, userId: null, expiresAt: { gt: new Date() } },
-            orderBy: { createdAt: "desc" },
-        });
-    }
-    if (!row) return null;
-    await prisma.passkeyChallenge.delete({ where: { id: row.id } }).catch(() => undefined);
-    return row.challenge;
+    // Konsumsi atomik berdasarkan challenge unik dari clientDataJSON agar login serentak
+    // tidak saling menimpa dan replay paralel selalu gagal (deleteMany.count === 1).
+    const now = new Date();
+    const where = allowAnonymous
+        ? {
+              challenge: presentedChallenge,
+              type,
+              expiresAt: { gt: now },
+              OR: [{ userId }, { userId: null }],
+          }
+        : {
+              challenge: presentedChallenge,
+              type,
+              userId,
+              expiresAt: { gt: now },
+          };
+    const deleted = await prisma.passkeyChallenge.deleteMany({ where });
+    return deleted.count === 1 ? presentedChallenge : null;
 }

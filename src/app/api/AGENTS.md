@@ -16,7 +16,8 @@ This area exposes the server API through Next.js route handlers. Handlers protec
 
 * Start protected handlers with `requireAuth()` and return `unauthorizedResponse()` when no active session exists.
 * Check permission codes before reading or mutating protected data. Do not rely on the deprecated `session.role` projection for new authorization rules.
-* Use `validateBody()` for JSON, or the guarded body parsers for JSON and multipart input.
+* Use `validateBody()` for JSON (password fields bypass HTML stripping/trimming via `DEFAULT_UNSANITIZED_KEYS`; pass `{ skipSanitizeKeys }` for opaque cryptographic payloads like WebAuthn `response`), or the guarded body parsers for JSON and multipart input.
+* Set `Cache-Control: private, no-store` on authenticated `GET` endpoints that return session, profile, RBAC, or capability data.
 * Keep business logic in `src/lib/services/`. Route files should coordinate HTTP concerns and map results to responses.
 * Use `serverErrorResponse()` for unexpected failures so details stay in Winston logs and not in client responses.
 * Use `NextResponse.json()` and preserve existing response shapes when changing an endpoint.

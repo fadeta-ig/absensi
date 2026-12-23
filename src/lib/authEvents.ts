@@ -9,6 +9,47 @@ export interface AuthChangeEvent {
 const AUTH_CHANGED_STORAGE_KEY = "wig:auth-changed";
 const AUTH_CHANGED_EVENT_NAME = "wig:auth-changed";
 
+const AUTH_CACHE_PATH_PREFIXES = [
+    "/api/auth",
+    "/api/users",
+    "/api/ga/outsource-users",
+    "/api/outsource/capabilities",
+];
+
+export async function clearAuthApiCaches(): Promise<void> {
+    if (typeof window === "undefined" || !("caches" in window)) return;
+    try {
+        const cacheNames = await window.caches.keys();
+        await Promise.all(
+            cacheNames.map(async (cacheName) => {
+                const cache = await window.caches.open(cacheName);
+                const requests = await cache.keys();
+                await Promise.all(
+                    requests.map((req) => {
+                        try {
+                            const url = new URL(req.url);
+                            if (
+                                url.origin === window.location.origin
+                                && (
+                                    AUTH_CACHE_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
+                                    || url.pathname.endsWith("capabilities")
+                                )
+                            ) {
+                                return cache.delete(req);
+                            }
+                        } catch {
+                            return false;
+                        }
+                        return false;
+                    })
+                );
+            })
+        );
+    } catch {
+        // CacheStorage might be unavailable in restricted contexts.
+    }
+}
+
 function createAuthChangeEvent(reason: AuthChangeReason): AuthChangeEvent {
     return {
         id: typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -36,7 +77,10 @@ function parseAuthChangeEvent(value: string | null): AuthChangeEvent | null {
     return null;
 }
 
-export function notifyAuthChanged(reason: AuthChangeReason): void {
+export function notifyAuthChanged(
+    reason: AuthChangeReason,
+    options?: { otherTabsOnly?: boolean }
+): void {
     if (typeof window === "undefined") return;
 
     const event = createAuthChangeEvent(reason);
@@ -48,7 +92,9 @@ export function notifyAuthChanged(reason: AuthChangeReason): void {
         // Auth flow should not fail if browser storage is unavailable.
     }
 
-    window.dispatchEvent(new CustomEvent<AuthChangeEvent>(AUTH_CHANGED_EVENT_NAME, { detail: event }));
+    if (!options?.otherTabsOnly) {
+        window.dispatchEvent(new CustomEvent<AuthChangeEvent>(AUTH_CHANGED_EVENT_NAME, { detail: event }));
+    }
 }
 
 export function subscribeAuthChanged(callback: (event: AuthChangeEvent) => void): () => void {

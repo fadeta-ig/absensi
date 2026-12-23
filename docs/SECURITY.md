@@ -2,7 +2,7 @@
 
 > **Purpose**: Security architecture and rules.  
 > **Source of Truth**: Authentication, authorization, PII encryption, and security middleware in `src/lib/`.  
-> **Last Verified**: 2026-12-22
+> **Last Verified**: 2026-12-23
 
 Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penanganan rahasia (*secrets handling*), dan praktik yang dilarang pada sistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -23,9 +23,23 @@ Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penang
 - **Revokasi Sesi Seketika (Database Session Versioning)**:
   - Model `UserAccount` memiliki kolom integer `sessionVersion`.
   - Fungsi `getActiveSession()` membandingkan klaim `sessionVersion` di JWT dengan nilai aktif di basis data.
-  - Jika pengguna mengganti kata sandi, dinonaktifkan (`isActive: false`), atau sesi dicabut oleh admin, nilai `sessionVersion` dinaikkan, sehingga token yang beredar otomatis tertolak tanpa menunggu masa kedaluwarsa.
+  - Jika pengguna logout (`POST /api/auth/logout`), mengganti kata sandi (`POST /api/auth/change-password`), direset passwordnya (`send-password`, `/api/users`, `/api/ga/outsource-users/[id]/reset-password`), dinonaktifkan (`isActive: false`), atau perannya diubah oleh admin, nilai `sessionVersion` dinaikkan secara atomik sehingga seluruh token JWT yang beredar langsung tertolak di server tanpa menunggu masa kedaluwarsa.
+  - Perubahan/reset kata sandi maupun penonaktifan akun (`change-password`, `send-password`, `resetAdminUserPassword`, `updateAdminUser`, `resetOutsourceUserPassword`, `updateOutsourceUserAccount`, `employeeStatusService`, `bulk-import`) turut mencabut seluruh `PasskeyCredential`, `PasskeyChallenge`, dan `PushSubscription` secara atomik di dalam `prisma.$transaction`. Reset password berbasis email (`send-password` & `PATCH /api/users`) memverifikasi kelayakan target dan pengiriman SMTP sebelum menulis ke database (`502` jika SMTP gagal, menjaga password lama tetap utuh).
 - **Proteksi Terhadap Timing Attack**:
   - Pada saat proses login (`verifyLogin` di `src/lib/auth.ts`), jika username tidak ditemukan, sistem mengeksekusi `await bcrypt.hash("timing-equalizer", 10)` untuk menyamakan waktu respons server dan mencegah enumerasi username.
+- **Autentikasi WebAuthn / Passkey (`src/lib/services/passkeyService.ts`)**:
+  - Registrasi (`getRegistrationOptions` / `verifyRegistration`) dan login (`getAuthenticationOptions` / `verifyAuthentication`) mewajibkan `residentKey: "required"`, `userVerification: "required"`, dan `requireUserVerification: true` (biometrik/PIN perangkat wajib terverifikasi).
+  - Anti-enumerasi `auth-options`: mode username tidak menyertakan `allowCredentials`, sehingga bentuk respons 100% identik antara akun aktif ber-passkey, akun tanpa passkey, akun nonaktif, maupun username tak dikenal (seluruh passkey WITS bersifat discoverable).
+  - Challenge single-use (TTL 5 menit) diekstrak persis dari `response.clientDataJSON` (`extractChallengeFromClientData`, tanpa trim) lalu dikonsumsi secara atomik via `prisma.passkeyChallenge.deleteMany({ where: { challenge, type, expiresAt: { gt: now }, ... } })` yang mensyaratkan `deleted.count === 1` sehingga login serentak tidak saling menimpa dan replay paralel selalu ditolak. Race duplikasi kredensial (`P2002`) saat registrasi dipetakan ke HTTP `409`.
+  - Di sisi klien (`PasskeyLoginButton.tsx`), conditional autofill baru aktif setelah persetujuan Kebijakan Mutu dan dibatalkan bersih melalui `WebAuthnAbortService.cancelCeremony()` (+ guard in-flight ref) saat tombol manual diklik atau komponen unmount.
+  - Batas challenge aktif per IP untuk mode discoverable/anonim adalah `MAX_ACTIVE_CHALLENGES_PER_IP = 100` (ramah NAT kantor).
+- **Rate Limiting & Ekstraksi IP Proxy (`src/lib/middleware/rateLimit.ts`)**:
+  - `getClientIp()` hanya mempercayai `cf-connecting-ip` bila `process.env.TRUST_CF_CONNECTING_IP === "true"`. Secara default (Nginx produksi tanpa Cloudflare), fungsi memprioritaskan `x-real-ip` (di-overwrite `$remote_addr` oleh Nginx), lalu fallback ke hop paling kanan `x-forwarded-for`, sehingga header spoofing klien tidak dapat membypass rate limit.
+  - Bucket login (`checkLoginRateLimit`): `login:ip` (60/menit/IP) + `login:ip-account:<ip>:<username>` (5/menit per kombinasi IP & akun; direset lewat `resetLoginAccountRateLimit()` saat login sukses) sehingga penyerang dari IP luar tidak dapat memblokir akun karyawan lain.
+  - Bucket ganti password (`POST /api/auth/change-password`): `change-password:ip` (30/menit/IP) + `change-password` per `(ip, userId)` (5/menit) untuk mencegah brute-force `currentPassword`.
+  - Bucket passkey terpisah dari bucket password login: `passkey-auth-options-ip` (60/menit), `passkey-auth-options-acct` (15/menit per IP+akun), `passkey-anon-options` (60/menit), dan `passkey-anon-verify` (30/menit).
+- **Pengecualian Sanitasi Kredensial & WebAuthn (`sanitize.ts` & `apiGuard.ts`)**:
+  - `sanitizeObject()` mengecualikan `DEFAULT_UNSANITIZED_KEYS` (`password`, `currentPassword`, `newPassword`, `confirmPassword`) agar karakter simbol `<...>` dan spasi pada kata sandi tidak dipotong/di-trim diam-diam. `validateBody()` juga mendukung `options.skipSanitizeKeys` yang dipakai endpoint `passkeys/register-verify` dan `passkeys/auth-verify` untuk menjaga payload `response` WebAuthn tetap utuh.
 
 ---
 
@@ -41,9 +55,10 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
   - `EMPLOYEE_USER`: Hak akses portal karyawan mandiri (`employee.self`).
   - `CLEANING_WORKER`: Hak akses operasional inspeksi kebersihan (`cleaning.execute`). Untuk karyawan internal dikelola otomatis berdasarkan penetapan aktif; untuk akun outsource ber-`OUTSOURCE_USER` dikelola eksplisit oleh `WIG002`.
   - `OUTSOURCE_USER` & Role Modul E-Checklist (ADR-023): `OUTSOURCE_USER` (`outsource.portal`) membuka portal terisolasi `/outsource/*` bagi akun OS (`employeeId = null`), dipadukan multi-role oleh `WIG002` di `/ga/outsource-users` dengan `CLEANING_WORKER` (`cleaning.execute`), `CLEANING_VIEWER` (`cleaning.overview`), `EQUIPMENT_OPERATOR` (`equipment.execute`), `EQUIPMENT_QC` (`equipment.qc`), `EQUIPMENT_APPROVER` (`equipment.approve`), dan `EQUIPMENT_VIEWER` (`equipment.overview`). HR `/api/users` (`updateAdminUser` & `resetAdminUserPassword`) menolak target non-admin sehingga akun OS terisolasi eksklusif di bawah `WIG002`.
-- **Pemeriksaan Izin API**:
+- **Pemeriksaan Izin API & Isolasi Akun Admin**:
   - API handler memeriksa keberadaan kode izin spesifik: `session.permissions.includes("hr.manage")`.
   - Bidang `session.role` (string "hr" | "ga" | "employee") telah ditandai `@deprecated` dan hanya dipertahankan untuk kompatibilitas ke belakang (*backward compatibility*).
+  - **Proteksi Mutasi Akun Admin (`hasAdminRole` di `src/lib/permissions.ts` & `userService.ts`)**: Akun karyawan yang turut memegang role administratif (`SUPER_ADMIN`, `HR_ADMIN`, `GA_ADMIN`) dilindungi dari jalur manajemen karyawan biasa: `POST /api/auth/send-password` menolak `403` (reset password admin wajib lewat `/api/users`), `employeeStatusService.changeEmployeeStatus()` menolak `403` bila pelaksana tidak memiliki `user.manage` (tetap mempertahankan `409` untuk super admin aktif terakhir), dan `bulk-import/executor.ts` melempar `BulkImportPermissionError` (`403`) bila impor massal mencoba mengubah status akun admin. Di dalam `/api/users`, `assertResettableAdminUser()` & `resetAdminUserPassword()` menolak reset password terhadap `SUPER_ADMIN` (`409`) maupun akun sendiri (`409`), dan tombol Reset Password di `/dashboard/users` dinonaktifkan untuk `SUPER_ADMIN` serta akun nonaktif.
 - **Boundary Koreksi Presensi**:
   - List semua dan approve/reject koreksi hanya untuk username `WIG001` + permission `hr.manage` (`canManageCorrections` di `src/app/api/attendance/correction/route.ts`).
   - Karyawan hanya dapat melihat/mengajukan koreksi miliknya sendiri; row lama dengan `assignedManagerId = NULL` tetap kompatibel.
@@ -54,13 +69,13 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
   - Endpoint mutasi memanggil `canManageGreenMeeting()` dan hanya menerima permission `ga.manage`, role `GA_ADMIN`, atau override role `SUPER_ADMIN`. Writer notulen baru khusus `TUGAS` ber-deadline; `INFORMASI` ditolak (arsip read-only).
   - Portal `/dashboard/green-meeting` dan `/employee/green-meeting` tidak menyediakan kontrol mutasi; seluruh pengelolaan operasional ada pada portal GA multi-page.
 - **Boundary Inspeksi Harian (Core Cleaning Loop)**:
-  - Portal `/cleaning` memerlukan permission `cleaning.execute` melalui route guard di `proxy.ts` dan pemeriksaan `requireAuth()` di setiap API route.
+  - Portal `/cleaning` memerlukan **role `CLEANING_WORKER` DAN permission `cleaning.execute`** melalui predikat tunggal `canAccessCleaningPortal()` di `src/lib/permissions.ts`, yang dipakai bersama oleh `getLandingPath()`, route guard Edge `src/proxy.ts`, `src/app/cleaning/layout.tsx`, dan `src/app/outsource/layout.tsx`, serta pemeriksaan `requireAuth()` di setiap API route.
   - Petugas hanya dapat melihat ruangan dengan penetapan aktif dan mengubah item hanya pada tanggal WIB hari ini. Pencabutan penetapan segera menghilangkan akses termasuk riwayat.
   - Administrasi di `/ga/cleaning/*` memerlukan username `WIG002` DAN permission `ga.manage`. Tidak ada fallback role atau akun lain.
   - Atasan tertinggi (pemantau, max 5, karyawan internal aktif): read-only lintas ruangan tanpa paraf/TTD; kelola daftar hanya via WIG002 (`GET/POST/DELETE settings/top-viewers`); key tunggal lama sebagai fallback baca.
   - Akun outsource dibuat tanpa relasi employee dan wajib menggunakan password 8–128 karakter. Jalur modern `/api/ga/outsource-users` (eksklusif `WIG002`, ADR-023) langsung menetapkan `OUTSOURCE_USER` (`outsource.portal`) beserta matriks RBAC modul E-Checklist; sedangkan jalur legacy `/api/ga/cleaning/outsource-users` tidak memberikan role saat pembuatan awal dan membatasi kepemilikan via `createdByUserId`.
   - Penetapan petugas (`CleaningWorkerAssignment`) menyinkronkan role `CLEANING_WORKER` secara transaksional bersama mutasi assignment (tanpa mencabut `CLEANING_WORKER` dari akun ber-`OUTSOURCE_USER` yang dikelola manual oleh `WIG002`). Assignment terjadwal dapat memberikan role lebih awal, tetapi service petugas tetap menolak ruangan sebelum `startsOnWibDate` efektif.
-  - `src/proxy.ts` mengimpor konstanta `PERMISSIONS` dan `SYSTEM_ROLES` langsung dari `@/lib/permissions` (hanya tipe `SessionPayload` yang diduplikasi secara lokal agar tetap kompatibel dengan Edge Runtime tanpa mengimpor `src/lib/auth.ts` atau Prisma).
+  - `src/proxy.ts` mengimpor predikat akses, `getLandingPath()`, dan `resolveSafeRedirectPath()` langsung dari `@/lib/permissions` (hanya tipe `SessionPayload` yang diduplikasi secara lokal agar tetap kompatibel dengan Edge Runtime tanpa mengimpor `src/lib/auth.ts` atau Prisma). Parameter `?redirect=` pada `/` divalidasi oleh `resolveSafeRedirectPath()` (menolak open redirect, URL eksternal, `/api`, serta lintas portal/izin tidak sah termasuk `/dashboard/users` tanpa `user.manage`).
 - **Boundary Inspeksi Alat (Equipment)**:
   - Single source of truth otorisasi Equipment berada di `src/lib/services/equipmentAuth.ts` (`isEquipmentMasterAdmin`, `hasEmployeePortalAccess`, `EQUIPMENT_SETTINGS_SCOPES`) dan `src/lib/middleware/equipmentGuard.ts` (`requireGaEquipmentAdminAuth`, `requireEquipmentSettingsAuth`, `requireEmployeeEquipmentAuth`).
   - Master (template, item template, unit, produk & pemetaan alat, penugasan, daftar QC, daftar approver, daftar top viewer) dikelola oleh username `WIG002` + `ga.manage` **atau** karyawan internal aktif yang ditunjuk WIG002 di `AppSetting` `equipment.settingsDelegates` (maks 10, per-tab scope `templates|units|products|assignments|atasan`, opsional `expiresOnWibDate` WIB inklusif, dievaluasi live tanpa cache agar pencabutan/penonaktifan langsung berlaku). Pengelolaan daftar PIC delegasi (`/api/ga/equipment/settings/delegates` dan tab `Delegasi PIC`) tetap **ketat `WIG002`-only** untuk mencegah delegasi transitif.
@@ -130,6 +145,10 @@ File `next.config.ts` menerapkan header keamanan HTTP standar industri pada selu
 - `Referrer-Policy: strict-origin-when-cross-origin`
 - `Permissions-Policy: camera=*, geolocation=*, microphone=()` (mengizinkan kamera dan GPS untuk presensi, memblokir mikrofon)
 - `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` (HSTS)
+
+### Proteksi Cache Auth & RBAC (PWA Workbox & `no-store`)
+- `next.config.ts` mengonfigurasi Workbox `runtimeCaching` berstrategi `NetworkOnly` untuk seluruh `GET /api/auth*` (`auth-live`) serta `/api/users*`, `/api/ga/outsource-users*`, `/api/outsource/capabilities*`, dan `*capabilities` (`rbac-live`) agar aturan default `NetworkFirst` 24 jam `@ducanh2912/next-pwa` tidak pernah menyimpan data sesi/identitas/RBAC ke CacheStorage.
+- Endpoint sensitif (`GET /api/auth/me`, `/api/auth/profile`, `/api/auth/passkeys`, `/api/auth/avatar/[filename]`, `/api/users`, `/api/ga/outsource-users`, `/api/outsource/capabilities`) mengirim header `Cache-Control: private, no-store`, klien memanggil dengan `cache: "no-store"`, dan seluruh jalur logout memanggil `clearAuthApiCaches()` (`src/lib/authEvents.ts`) untuk membersihkan residu cache auth/RBAC dari browser.
 
 ---
 

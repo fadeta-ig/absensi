@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => {
         userAccount: { findUnique: vi.fn(), update: vi.fn() },
         userRoleAssignment: { count: vi.fn(), findFirst: vi.fn(), create: vi.fn(), delete: vi.fn() },
         pushSubscription: { deleteMany: vi.fn() },
+        passkeyCredential: { deleteMany: vi.fn() },
+        passkeyChallenge: { deleteMany: vi.fn() },
         employeeStatusHistory: { create: vi.fn() },
         auditLog: { create: vi.fn() },
         cleaningWorkerAssignment: { findMany: vi.fn(), update: vi.fn(), count: vi.fn() },
@@ -62,6 +64,8 @@ describe("employeeStatusService.changeEmployeeStatus", () => {
         mocks.tx.userRoleAssignment.count.mockResolvedValue(2);
         mocks.tx.employee.updateMany.mockResolvedValue({ count: 0 });
         mocks.tx.pushSubscription.deleteMany.mockResolvedValue({ count: 1 });
+        mocks.tx.passkeyCredential.deleteMany.mockResolvedValue({ count: 1 });
+        mocks.tx.passkeyChallenge.deleteMany.mockResolvedValue({ count: 0 });
         mocks.tx.userAccount.update.mockResolvedValue({});
         mocks.tx.cleaningWorkerAssignment.findMany.mockResolvedValue([]);
         mocks.tx.cleaningWorkerAssignment.count.mockResolvedValue(0);
@@ -103,6 +107,12 @@ describe("employeeStatusService.changeEmployeeStatus", () => {
             data: { isActive: false, sessionVersion: { increment: 1 } },
         }));
         expect(mocks.tx.pushSubscription.deleteMany).toHaveBeenCalledWith({
+            where: { userId: activeEmployee.userAccount.id },
+        });
+        expect(mocks.tx.passkeyCredential.deleteMany).toHaveBeenCalledWith({
+            where: { userId: activeEmployee.userAccount.id },
+        });
+        expect(mocks.tx.passkeyChallenge.deleteMany).toHaveBeenCalledWith({
             where: { userId: activeEmployee.userAccount.id },
         });
         expect(mocks.tx.employeeStatusHistory.create).toHaveBeenCalledOnce();
@@ -156,5 +166,72 @@ describe("employeeStatusService.changeEmployeeStatus", () => {
             isActive: false, reason: "Akhir masa kerja", effectiveDate: "2026-07-16",
         }, auditActor)).rejects.toMatchObject({ status: 409 } satisfies Partial<EmployeeStatusError>);
         expect(mocks.tx.employee.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects HR_ADMIN without user.manage from deactivating an admin-linked employee (BUG-04)", async () => {
+        for (const adminRole of ["GA_ADMIN", "HR_ADMIN", "SUPER_ADMIN"]) {
+            vi.clearAllMocks();
+            mocks.tx.employee.findUnique.mockResolvedValue({
+                ...activeEmployee,
+                userAccount: {
+                    ...activeEmployee.userAccount,
+                    roles: [{ role: { code: "EMPLOYEE_USER" } }, { role: { code: adminRole } }],
+                },
+            });
+            mocks.tx.userAccount.findUnique.mockResolvedValue(activeHrAccount);
+            mocks.tx.employee.findMany.mockResolvedValue([]);
+            mocks.tx.userRoleAssignment.count.mockResolvedValue(2);
+
+            await expect(changeEmployeeStatus(activeEmployee.id, {
+                isActive: false, reason: "Nonaktif sepihak", effectiveDate: "2026-07-16",
+            }, auditActor)).rejects.toMatchObject({ status: 403 } satisfies Partial<EmployeeStatusError>);
+            expect(mocks.tx.employee.update).not.toHaveBeenCalled();
+        }
+    });
+
+    it("rejects HR_ADMIN without user.manage from reactivating an inactive admin-linked employee (BUG-04)", async () => {
+        mocks.tx.employee.findUnique.mockResolvedValue({
+            ...activeEmployee,
+            isActive: false,
+            userAccount: {
+                ...activeEmployee.userAccount,
+                isActive: false,
+                roles: [{ role: { code: "GA_ADMIN" } }],
+            },
+        });
+
+        await expect(changeEmployeeStatus(activeEmployee.id, {
+            isActive: true, reason: "Aktifkan kembali", effectiveDate: "2026-07-16",
+        }, auditActor)).rejects.toMatchObject({ status: 403 } satisfies Partial<EmployeeStatusError>);
+        expect(mocks.tx.employee.update).not.toHaveBeenCalled();
+    });
+
+    it("allows an actor with hr.manage and user.manage to deactivate a GA_ADMIN-linked employee (BUG-04)", async () => {
+        mocks.tx.employee.findUnique.mockResolvedValue({
+            ...activeEmployee,
+            userAccount: {
+                ...activeEmployee.userAccount,
+                roles: [{ role: { code: "GA_ADMIN" } }],
+            },
+        });
+        mocks.tx.userAccount.findUnique.mockResolvedValue({
+            id: auditActor.userId,
+            isActive: true,
+            roles: [
+                {
+                    role: {
+                        permissions: [
+                            { permission: { code: "hr.manage" } },
+                            { permission: { code: "user.manage" } },
+                        ],
+                    },
+                },
+            ],
+        });
+
+        const result = await changeEmployeeStatus(activeEmployee.id, {
+            isActive: false, reason: "Resign", effectiveDate: "2026-07-16",
+        }, auditActor);
+        expect(result.employee.isActive).toBe(false);
     });
 });

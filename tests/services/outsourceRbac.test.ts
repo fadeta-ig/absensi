@@ -19,6 +19,8 @@ vi.mock("@/lib/prisma", () => ({
             findFirst: vi.fn(),
         },
         passkeyCredential: { deleteMany: vi.fn() },
+        passkeyChallenge: { deleteMany: vi.fn() },
+        pushSubscription: { deleteMany: vi.fn() },
         cleaningWorkerAssignment: {
             count: vi.fn(),
             deleteMany: vi.fn(),

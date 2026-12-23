@@ -2,7 +2,7 @@
 
 > **Purpose**: Things that are easy to get wrong or surprising.  
 > **Source of Truth**: Verified technical gotchas, Edge runtime peculiarities, and historical migration artifacts.  
-> **Last Verified**: 2026-12-22
+> **Last Verified**: 2026-12-23
 
 Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragile areas*), dan hal-hal yang wajib dihindari oleh developer maupun AI agent saat memodifikasi codebase ini.
 
@@ -129,4 +129,11 @@ Dokumen ini mencatat perilaku tidak terduga, kesalahan umum, area rentan (*fragi
   - **Jangan** menganggap tombol terkunci / respons `503 CAPA_COMING_SOON` sebagai bug dan **jangan** mengubah `CAPA_INTERNAL_ENABLED` menjadi `true` tanpa instruksi eksplisit dari user.
   - **Jangan** menghapus kode, model Prisma, maupun test suite CAPA Internal (`tests/capa-*.test.ts`).
   - Baca panduan lengkap peta kunci & checklist aktivasi di [docs/specs/CAPA_INTERNAL_STATUS.md](./specs/CAPA_INTERNAL_STATUS.md).
+
+---
+
+## 14. Proxy IP Rate Limit & Workbox PWA Caching untuk Endpoint Auth/RBAC
+
+- **Gotcha Proxy IP (`src/lib/middleware/rateLimit.ts`)**: Produksi (`hris.wijayainovasi.co.id`) berjalan langsung di belakang Nginx + Certbot **tanpa Cloudflare**; Nginx menimpa `X-Real-IP` dengan `$remote_addr`, tetapi menggunakan `X-Forwarded-For $proxy_add_x_forwarded_for` (append kanan) dan tidak men-strip `CF-Connecting-IP`. Karena itu, `getClientIp()` **mengabaikan `CF-Connecting-IP` secara default** kecuali `TRUST_CF_CONNECTING_IP=true`, memprioritaskan `X-Real-IP`, dan fallback ke hop **paling kanan** `X-Forwarded-For`. Jangan mengembalikan prioritas ke `x-forwarded-for[0]` atau mempercayai `cf-connecting-ip` tanpa proxy Cloudflare aktif.
+- **Gotcha PWA Workbox (`next.config.ts`)**: `@ducanh2912/next-pwa` dengan `extendDefaultRuntimeCaching: true` membawa aturan bawaan `"apis"` (`NetworkFirst`, `maxAgeSeconds: 86400`) untuk seluruh `GET /api/*` (kecuali `/api/auth/callback`). Setiap endpoint `GET` baru yang mengembalikan data sesi, identitas, atau kapabilitas RBAC **wajib** termasuk dalam aturan `NetworkOnly` di `next.config.ts` (`/api/auth*`, `/api/users*`, `/api/ga/outsource-users*`, `/api/outsource/capabilities*`, `*capabilities`) dan mengirim `Cache-Control: private, no-store` agar tidak tersaji basi lintas akun pada perangkat bersama.
 

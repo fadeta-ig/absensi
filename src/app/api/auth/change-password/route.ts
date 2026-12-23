@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, validateBody, serverErrorResponse } from "@/lib/middleware/apiGuard";
+import { checkRateLimit, checkScopedRateLimit } from "@/lib/middleware/rateLimit";
 import { changePasswordSchema } from "@/lib/validations/validationSchemas";
 import { sendPasswordChangedEmail } from "@/lib/services/emailService";
 import bcrypt from "bcryptjs";
@@ -10,6 +11,11 @@ export async function POST(request: NextRequest) {
     try {
         const session = await requireAuth();
         if (!session) return unauthorizedResponse();
+
+        const ipLimited = checkRateLimit(request.headers, "change-password:ip", 30, 60_000);
+        if (ipLimited) return ipLimited;
+        const userLimited = checkScopedRateLimit(request.headers, "change-password", session.userId, 5, 60_000);
+        if (userLimited) return userLimited;
 
         const result = await validateBody(request, changePasswordSchema);
         if ("error" in result) return result.error;
@@ -36,16 +42,22 @@ export async function POST(request: NextRequest) {
         }
 
         const hashedPassword = await bcrypt.hash(newPassword, 12);
-        await prisma.userAccount.update({
-            where: { id: user.id },
-            data: {
-                passwordHash: hashedPassword,
-                passwordChangedAt: new Date(),
-                sessionVersion: { increment: 1 },
-            },
+        const changedAt = new Date();
+        // Ganti password = putus seluruh sesi, passkey, challenge aktif, dan push subscription secara atomik.
+        await prisma.$transaction(async (tx) => {
+            await tx.userAccount.update({
+                where: { id: user.id },
+                data: {
+                    passwordHash: hashedPassword,
+                    passwordChangedAt: changedAt,
+                    sessionVersion: { increment: 1 },
+                },
+            });
+            await tx.passkeyCredential.deleteMany({ where: { userId: user.id } });
+            await tx.passkeyChallenge.deleteMany({ where: { userId: user.id } });
+            await tx.pushSubscription.deleteMany({ where: { userId: user.id } });
         });
 
-        const changedAt = new Date();
         // Dispatch background email notification
         sendPasswordChangedEmail(user.email, user.displayName, changedAt).catch((error) => {
             logger.warn("Password changed notification email failed", {
@@ -55,10 +67,13 @@ export async function POST(request: NextRequest) {
             });
         });
 
-        const response = NextResponse.json({
-            success: true,
-            message: "Anda akan logout terlebih dulu di seluruh perangkat yang sudah login secara otomatis untuk keamanan.",
-        });
+        const response = NextResponse.json(
+            {
+                success: true,
+                message: "Kata sandi diperbarui. Seluruh sesi dan passkey perangkat sebelumnya dicabut otomatis demi keamanan.",
+            },
+            { headers: { "Cache-Control": "private, no-store" } }
+        );
         response.cookies.delete("session");
         return response;
     } catch (err) {

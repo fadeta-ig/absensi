@@ -8,7 +8,7 @@ export async function GET() {
 
     try {
         const data = await listCredentials(session);
-        return NextResponse.json({ success: true, data });
+        return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "private, no-store" } });
     } catch (err) {
         if (err instanceof PasskeyError) {
             return NextResponse.json({ error: err.message }, { status: err.statusCode });

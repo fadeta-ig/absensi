@@ -30,7 +30,8 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
 import { CAPA_COMING_SOON_SHORT_BADGE, CAPA_INTERNAL_ENABLED } from "@/lib/constants/capaFeature";
-import { notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { clearAuthApiCaches, notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { canManageHr, getLandingPath } from "@/lib/permissions";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 
 const navItems: NavItem[] = [
@@ -83,7 +84,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         setUser(null);
 
         try {
-            const meRes = await fetch("/api/auth/me", { credentials: "same-origin" });
+            const meRes = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
 
             if (!meRes.ok) {
                 storeAuthRedirectMessage("Sesi Anda berakhir atau belum login. Silakan masuk kembali.");
@@ -92,9 +93,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             }
 
             const data = await meRes.json();
-            if (!data.permissions?.includes("hr.manage")) {
+            const principal = {
+                roles: Array.isArray(data.roles) ? data.roles : [],
+                permissions: Array.isArray(data.permissions) ? data.permissions : [],
+                employeeId: data.employeeId ?? null,
+            };
+            if (!canManageHr(principal)) {
                 storeAuthRedirectMessage("Akses dialihkan sesuai role akun Anda.");
-                router.replace(data.permissions?.includes("ga.manage") ? "/ga" : "/employee");
+                router.replace(getLandingPath(principal));
                 return;
             }
 
@@ -136,9 +142,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         setLoggingOut(true);
         toast("Memproses logout...", "info");
         try {
-            void unsubscribePush();
-            const res = await fetch("/api/auth/logout", { method: "POST" });
+            await unsubscribePush();
+            const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal logout."));
+            await clearAuthApiCaches();
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {

@@ -15,7 +15,9 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/components/Toast";
 import { EmployeeDraftProvider } from "@/components/employee/EmployeeDraftContext";
 import { storeAuthRedirectMessage } from "@/lib/authRedirectMessage";
-import { notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { clearAllEmployeeDrafts } from "@/lib/formPersistence";
+import { clearAuthApiCaches, notifyAuthChanged, subscribeAuthChanged } from "@/lib/authEvents";
+import { canUseOutsourcePortal, getLandingPath } from "@/lib/permissions";
 import { unsubscribePush } from "@/lib/pushClient";
 import {
     getFriendlyClientErrorMessage,
@@ -58,30 +60,25 @@ export default function OutsourceLayout({ children }: { children: React.ReactNod
         setCaps(null);
 
         try {
-            const res = await fetch("/api/auth/me");
+            const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
             if (!res.ok) {
                 storeAuthRedirectMessage("Sesi Anda berakhir atau belum masuk. Silakan masuk kembali.");
                 router.replace("/");
                 return;
             }
             const data = await res.json();
-            if (!data.permissions?.includes("outsource.portal")) {
+            const principal = {
+                roles: Array.isArray(data.roles) ? data.roles : [],
+                permissions: Array.isArray(data.permissions) ? data.permissions : [],
+                employeeId: data.employeeId ?? null,
+            };
+            if (!canUseOutsourcePortal(principal)) {
                 storeAuthRedirectMessage("Halaman ini tidak tersedia untuk akun Anda. Anda dialihkan ke beranda yang sesuai.");
-                router.replace(
-                    data.permissions?.includes("hr.manage")
-                        ? "/dashboard"
-                        : data.permissions?.includes("ga.manage")
-                            ? "/ga"
-                            : data.permissions?.includes("cleaning.execute")
-                                ? "/cleaning"
-                                : data.employeeId && data.permissions?.includes("employee.self")
-                                    ? "/employee"
-                                    : "/"
-                );
+                router.replace(getLandingPath(principal));
                 return;
             }
             setUser(data);
-            const capRes = await fetch("/api/outsource/capabilities");
+            const capRes = await fetch("/api/outsource/capabilities", { credentials: "same-origin", cache: "no-store" });
             if (capRes.ok) {
                 const capJson = await capRes.json();
                 setCaps(capJson?.data ?? null);
@@ -105,6 +102,7 @@ export default function OutsourceLayout({ children }: { children: React.ReactNod
         () =>
             subscribeAuthChanged((event) => {
                 if (event.reason === "logout") {
+                    clearAllEmployeeDrafts();
                     setUser(null);
                     setCaps(null);
                     setLoading(false);
@@ -121,9 +119,11 @@ export default function OutsourceLayout({ children }: { children: React.ReactNod
         setLoggingOut(true);
         toast("Sedang keluar...", "info");
         try {
-            void unsubscribePush();
-            const res = await fetch("/api/auth/logout", { method: "POST" });
+            await unsubscribePush();
+            const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
             if (!res.ok) throw new Error(await getResponseErrorMessage(res, "Gagal keluar dari akun."));
+            clearAllEmployeeDrafts();
+            await clearAuthApiCaches();
             notifyAuthChanged("logout");
             router.replace("/");
         } catch (error) {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getActiveSession, type SessionPayload } from "@/lib/auth";
 import { ZodSchema, ZodError } from "zod";
 import logger, { serializeError } from "@/lib/logger";
-import { sanitizeObject } from "./sanitize";
+import { DEFAULT_UNSANITIZED_KEYS, sanitizeObject } from "./sanitize";
 
 // SessionPayload is now imported from @/lib/auth (single source of truth)
 export type { SessionPayload } from "@/lib/auth";
@@ -92,22 +92,32 @@ export async function parseFormData(
     }
 }
 
+export interface ValidateBodyOptions {
+    /** Top-level or nested keys whose raw value must bypass HTML stripping & trimming (e.g. opaque WebAuthn payloads). */
+    skipSanitizeKeys?: readonly string[];
+}
+
 /**
  * Validate request body against a Zod schema.
- * Input otomatis di-sanitize (strip HTML tags) sebelum validasi Zod.
+ * Input otomatis di-sanitize (strip HTML tags) sebelum validasi Zod,
+ * kecuali field password (`DEFAULT_UNSANITIZED_KEYS`) dan `options.skipSanitizeKeys`.
  * Returns parsed data on success, or a NextResponse error on failure.
  */
 export async function validateBody<T>(
     request: Request,
     schema: ZodSchema<T>,
     /** Pre-parsed body — pass this to skip request.json() when body was already consumed. */
-    preParsedBody?: unknown
+    preParsedBody?: unknown,
+    options?: ValidateBodyOptions
 ): Promise<{ data: T } | { error: NextResponse }> {
     try {
         const raw = preParsedBody ?? await request.json();
+        const skipKeys = options?.skipSanitizeKeys?.length
+            ? new Set([...DEFAULT_UNSANITIZED_KEYS, ...options.skipSanitizeKeys])
+            : DEFAULT_UNSANITIZED_KEYS;
         // Sanitize semua string values dari HTML tags untuk mencegah XSS
         const body = typeof raw === "object" && raw !== null
-            ? sanitizeObject(raw as Record<string, unknown>)
+            ? sanitizeObject(raw as Record<string, unknown>, skipKeys)
             : raw;
         const data = schema.parse(body);
         return { data };

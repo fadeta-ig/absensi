@@ -13,7 +13,9 @@ export async function POST(request: NextRequest) {
         const limited = checkRateLimit(request.headers, "passkey-register", 20, 60_000);
         if (limited) return limited;
 
-        const result = await validateBody(request, passkeyRegisterVerifySchema);
+        const result = await validateBody(request, passkeyRegisterVerifySchema, undefined, {
+            skipSanitizeKeys: ["response"],
+        });
         if ("error" in result) return result.error;
 
         const out = await verifyRegistration(

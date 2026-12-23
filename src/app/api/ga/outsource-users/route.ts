@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
         }
 
         const data = await listOutsourceUsersForAdmin(session, { q, status, module: moduleFilter });
-        return NextResponse.json({ success: true, data });
+        return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "private, no-store" } });
     } catch (err) {
         if (err instanceof OutsourceUserError) {
             return NextResponse.json({ error: err.message }, { status: err.statusCode });

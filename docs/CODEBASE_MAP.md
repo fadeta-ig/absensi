@@ -14,7 +14,6 @@ Dokumen ini menyediakan peta mental komprehensif mengenai struktur repository, b
 hriswig/
 ├── prisma/                    # Schema database Prisma & script seeding
 ├── public/                    # Aset statis browser (icons, manifest, logo, uploads)
-├── scripts/                   # Script otomasi dan utilitas deployment
 ├── src/                       # Kode sumber aplikasi utama
 │   ├── app/                   # Next.js 16 App Router (halaman, layout, & API routes)
 │   │   ├── api/               # Endpoint backend API RESTful (39 submodul, 265 route.ts)

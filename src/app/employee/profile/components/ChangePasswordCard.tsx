@@ -3,8 +3,11 @@ import { useRouter } from "next/navigation";
 import { CheckCircle, Eye, EyeOff, Loader2, Lock, ShieldCheck, LogIn } from "lucide-react";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { clearAllEmployeeDrafts } from "@/lib/formPersistence";
+import { clearCompanyCalendarCache } from "@/hooks/useCompanyCalendar";
+import { clearNewsDetailCache } from "@/components/news/EmployeeNewsSheetContext";
+import { unsubscribePush } from "@/lib/pushClient";
 import { useToast } from "@/components/Toast";
-import { notifyAuthChanged } from "@/lib/authEvents";
+import { clearAuthApiCaches, notifyAuthChanged } from "@/lib/authEvents";
 import { SettingCard } from "@/components/ui/SettingCard";
 import { NoticeBox } from "@/components/ui/NoticeBox";
 
@@ -23,20 +26,18 @@ export function ChangePasswordCard({ locked = false }: { locked?: boolean }) {
     const [formError, setFormError] = useState<string | null>(null);
 
     useEffect(() => {
-        if (!isSuccess) return;
-        const timer = setInterval(() => {
-            setCountdown((prev) => {
-                if (prev <= 1) {
-                    clearInterval(timer);
-                    notifyAuthChanged("logout");
-                    router.replace("/");
-                    return 0;
-                }
-                return prev - 1;
-            });
+        if (!isSuccess || countdown <= 0) return;
+        const timer = setTimeout(() => {
+            setCountdown((prev) => Math.max(0, prev - 1));
         }, 1000);
-        return () => clearInterval(timer);
-    }, [isSuccess, router]);
+        return () => clearTimeout(timer);
+    }, [isSuccess, countdown]);
+
+    useEffect(() => {
+        if (!isSuccess || countdown > 0) return;
+        notifyAuthChanged("logout");
+        router.replace("/");
+    }, [isSuccess, countdown, router]);
 
     const handleRedirectNow = () => {
         notifyAuthChanged("logout");
@@ -69,11 +70,21 @@ export function ChangePasswordCard({ locked = false }: { locked?: boolean }) {
             }
 
             const data = await res.json().catch(() => null);
-            const successMsg = data?.message || "Anda akan logout terlebih dulu di seluruh perangkat yang sudah login secara otomatis untuk keamanan.";
+            const successMsg = data?.message || "Kata sandi diperbarui. Seluruh sesi dan passkey perangkat sebelumnya dicabut otomatis demi keamanan.";
+
+            clearAllEmployeeDrafts();
+            clearCompanyCalendarCache();
+            clearNewsDetailCache();
+            // Server sudah menghapus PushSubscription secara atomik di /api/auth/change-password;
+            // cukup hentikan langganan lokal browser tanpa menembak DELETE berstatus 401.
+            void unsubscribePush(3000, { skipServerDelete: true });
+            void clearAuthApiCaches();
+            // Segera logout tab lain tanpa menunggu hitung mundur 3 detik di tab aktif.
+            notifyAuthChanged("logout", { otherTabsOnly: true });
 
             setMessage({ type: "success", text: successMsg });
+            setCountdown(3);
             setIsSuccess(true);
-            clearAllEmployeeDrafts();
             setCurrentPassword("");
             setNewPassword("");
             setConfirmPassword("");

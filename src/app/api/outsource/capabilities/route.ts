@@ -40,28 +40,31 @@ export async function GET() {
             getEmployeeEquipmentCapabilities(session),
         ]);
 
-        return NextResponse.json({
-            success: true,
-            data: {
-                canExecuteCleaning,
-                cleaningRoomsCount,
-                canOverviewCleaning,
-                canExecuteEquipment:
-                    session.permissions.includes(PERMISSIONS.EQUIPMENT_EXECUTE) && eqCaps.canExecute,
-                hasEquipmentExecutePerm: session.permissions.includes(PERMISSIONS.EQUIPMENT_EXECUTE),
-                canQcEquipment:
-                    session.permissions.includes(PERMISSIONS.EQUIPMENT_QC) && eqCaps.canReview,
-                hasEquipmentQcPerm: session.permissions.includes(PERMISSIONS.EQUIPMENT_QC),
-                canApproveEquipment:
-                    session.permissions.includes(PERMISSIONS.EQUIPMENT_APPROVE) && eqCaps.canApprove,
-                hasEquipmentApprovePerm: session.permissions.includes(PERMISSIONS.EQUIPMENT_APPROVE),
-                canOverviewEquipment:
-                    session.permissions.includes(PERMISSIONS.EQUIPMENT_OVERVIEW) && eqCaps.canTopView,
-                executeCompanies: eqCaps.executeCompanies,
-                qcCompanies: eqCaps.reviewCompanies,
-                approveCompanies: eqCaps.approveCompanies,
+        return NextResponse.json(
+            {
+                success: true,
+                data: {
+                    canExecuteCleaning,
+                    cleaningRoomsCount,
+                    canOverviewCleaning,
+                    canExecuteEquipment:
+                        session.permissions.includes(PERMISSIONS.EQUIPMENT_EXECUTE) && eqCaps.canExecute,
+                    hasEquipmentExecutePerm: session.permissions.includes(PERMISSIONS.EQUIPMENT_EXECUTE),
+                    canQcEquipment:
+                        session.permissions.includes(PERMISSIONS.EQUIPMENT_QC) && eqCaps.canReview,
+                    hasEquipmentQcPerm: session.permissions.includes(PERMISSIONS.EQUIPMENT_QC),
+                    canApproveEquipment:
+                        session.permissions.includes(PERMISSIONS.EQUIPMENT_APPROVE) && eqCaps.canApprove,
+                    hasEquipmentApprovePerm: session.permissions.includes(PERMISSIONS.EQUIPMENT_APPROVE),
+                    canOverviewEquipment:
+                        session.permissions.includes(PERMISSIONS.EQUIPMENT_OVERVIEW) && eqCaps.canTopView,
+                    executeCompanies: eqCaps.executeCompanies,
+                    qcCompanies: eqCaps.reviewCompanies,
+                    approveCompanies: eqCaps.approveCompanies,
+                },
             },
-        });
+            { headers: { "Cache-Control": "private, no-store" } }
+        );
     } catch (err) {
         return serverErrorResponse("OutsourceCapabilitiesGET", err);
     }

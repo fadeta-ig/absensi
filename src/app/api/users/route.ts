@@ -13,6 +13,7 @@ import { canManageUsers, SYSTEM_ROLES } from "@/lib/permissions";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
 import { sendPasswordEmail } from "@/lib/services/emailService";
 import {
+    assertResettableAdminUser,
     createAdminUser,
     listAdministrativeUsers,
     listEligibleAdminEmployees,
@@ -81,7 +82,10 @@ export async function GET() {
             listAdministrativeUsers(),
             listEligibleAdminEmployees(),
         ]);
-        return NextResponse.json({ users: users.map(serializeUser), eligibleEmployees });
+        return NextResponse.json(
+            { users: users.map(serializeUser), eligibleEmployees },
+            { headers: { "Cache-Control": "private, no-store" } }
+        );
     } catch (error) {
         return serverErrorResponse("UsersGET", error);
     }
@@ -153,25 +157,32 @@ export async function PATCH(request: NextRequest) {
         if ("error" in result) return result.error;
 
         if (result.data.action === "reset_password") {
+            const target = await assertResettableAdminUser(result.data.id, session.userId);
             const plainPassword = generatePassword();
             const passwordHash = await bcrypt.hash(plainPassword, 12);
-            const user = await resetAdminUserPassword(result.data.id, session.userId, passwordHash);
-            const { revokeAllForUser } = await import("@/lib/services/passkeyService");
-            await revokeAllForUser(user.id).catch(() => undefined);
-            const emailSent = await sendPasswordEmail(user.email, user.displayName, plainPassword, {
-                employeeId: user.employeeId ?? undefined,
-                username: user.username,
+            const emailSent = await sendPasswordEmail(target.email, target.displayName, plainPassword, {
+                employeeId: target.employeeId ?? undefined,
+                username: target.username,
             });
+            if (!emailSent) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        emailSent: false,
+                        error: "Email password baru gagal terkirim. Password lama user tidak diubah — periksa konfigurasi SMTP.",
+                    },
+                    { status: 502 }
+                );
+            }
+            const user = await resetAdminUserPassword(result.data.id, session.userId, passwordHash);
             await logAction("RESET_ADMIN_PASSWORD", "USER_ACCOUNT", actorFromSession(session), user.id, {
                 username: user.username,
-                emailSent,
+                emailSent: true,
             });
             return NextResponse.json({
                 success: true,
-                emailSent,
-                message: emailSent
-                    ? "Password baru berhasil dikirim melalui email."
-                    : "Password berhasil direset, tetapi email gagal dikirim.",
+                emailSent: true,
+                message: "Password baru berhasil dikirim melalui email.",
             });
         }
 
