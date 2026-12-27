@@ -1,6 +1,7 @@
 "use client";
 
 import { memo } from "react";
+import Image from "next/image";
 
 interface SnowFlakeSpec {
     id: number;
@@ -172,7 +173,7 @@ export const ChristmasGarlandLights = memo(function ChristmasGarlandLights({
             <svg
                 viewBox="0 0 1440 48"
                 preserveAspectRatio="xMidYMin slice"
-                className="w-full h-10 sm:h-11 block"
+                className="w-full h-9 sm:h-10 lg:h-11 block"
             >
                 {/* 6 lengkungan garland simetris 240px */}
                 <path
@@ -287,7 +288,7 @@ export const ChristmasSantaSleigh = memo(function ChristmasSantaSleigh({
             data-testid="christmas-santa-sleigh"
         >
             <div
-                className="w-[188px] sm:w-[228px] will-change-transform"
+                className="w-[152px] sm:w-[196px] lg:w-[228px] will-change-transform"
                 style={{ animation: "christmasSantaFly 24s linear -4s infinite" }}
             >
                 <svg viewBox="0 0 240 68" className="w-full h-auto block" fill="none">
@@ -508,6 +509,114 @@ export const ChristmasCornerScene = memo(function ChristmasCornerScene({
                     <rect x="26" y="17" width="18" height="3" fill="#800020" />
                 </g>
             </svg>
+        </div>
+    );
+});
+
+/** Emblem 2D karangan pinus Natal Swiss (khusus mobile login, 0px tambahan tinggi vertikal di samping heading). */
+export const MobileChristmasWreath = memo(function MobileChristmasWreath({
+    className = "",
+}: {
+    className?: string;
+}) {
+    return (
+        <div
+            className={`relative w-[56px] h-[56px] min-[390px]:w-[62px] min-[390px]:h-[62px] shrink-0 select-none pointer-events-none print:hidden ${className}`}
+            style={{
+                transformOrigin: "50% 6%",
+                animation: "christmasCharmSway 6.5s ease-in-out infinite",
+            }}
+            data-testid="mobile-christmas-wreath"
+        >
+            <Image
+                src="/assets/login-mobile-christmas-wreath.webp"
+                alt="Ornamen karangan pinus Natal WITS"
+                fill
+                sizes="(max-width: 1023px) 64px, 0px"
+                className="object-contain"
+                priority
+            />
+            <svg
+                viewBox="0 0 256 256"
+                className="pointer-events-none absolute inset-0 w-full h-full"
+                aria-hidden="true"
+            >
+                <defs>
+                    <radialGradient id="mobile-wreath-star-glow" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stopColor="#FFF4D6" stopOpacity="0.9" />
+                        <stop offset="55%" stopColor="#D4A574" stopOpacity="0.32" />
+                        <stop offset="100%" stopColor="#D4A574" stopOpacity="0" />
+                    </radialGradient>
+                </defs>
+                <circle
+                    cx="124.4"
+                    cy="38.1"
+                    r="26"
+                    fill="url(#mobile-wreath-star-glow)"
+                    style={{ animation: "christmasTwinkle 3.2s ease-in-out infinite" }}
+                />
+            </svg>
+        </div>
+    );
+});
+
+/** Panorama 2D bukit salju, pohon Natal, kado, & manusia salju yang menempel rapi di atas footer mobile login. */
+export const MobileChristmasHorizon = memo(function MobileChristmasHorizon({
+    className = "",
+}: {
+    className?: string;
+}) {
+    return (
+        <div
+            className={`lg:hidden pointer-events-none select-none print:hidden w-full shrink-0 overflow-hidden relative z-[4] ${className}`}
+            data-testid="mobile-christmas-horizon"
+        >
+            <div className="relative w-full max-w-[460px] mx-auto aspect-[960/244] sm:[mask-image:linear-gradient(to_right,transparent,black_7%,black_93%,transparent)]">
+                <Image
+                    src="/assets/login-mobile-christmas-horizon.webp"
+                    alt="Dekorasi pohon Natal dan manusia salju WITS"
+                    fill
+                    sizes="(max-width: 1023px) 100vw, 0px"
+                    className="object-contain object-bottom"
+                    priority
+                />
+                <svg
+                    viewBox="0 0 960 244"
+                    className="pointer-events-none absolute inset-0 w-full h-full"
+                    aria-hidden="true"
+                >
+                    <defs>
+                        <radialGradient id="mobile-horizon-star-glow" cx="50%" cy="50%" r="50%">
+                            <stop offset="0%" stopColor="#FFF5DB" stopOpacity="0.92" />
+                            <stop offset="55%" stopColor="#D4A574" stopOpacity="0.34" />
+                            <stop offset="100%" stopColor="#D4A574" stopOpacity="0" />
+                        </radialGradient>
+                    </defs>
+                    {/* Pendar hangat bintang puncak pohon Natal kiri */}
+                    <circle
+                        cx="98.5"
+                        cy="32.7"
+                        r="26"
+                        fill="url(#mobile-horizon-star-glow)"
+                        style={{ animation: "christmasTwinkle 3.4s ease-in-out infinite" }}
+                    />
+                    {/* Kilau lembut pada ornamen pohon kiri */}
+                    <circle
+                        cx="84"
+                        cy="98"
+                        r="7"
+                        fill="#FFF6E0"
+                        style={{ animation: "christmasTwinkle 2.8s ease-in-out 0.6s infinite" }}
+                    />
+                    <circle
+                        cx="116"
+                        cy="126"
+                        r="6.5"
+                        fill="#FFF6E0"
+                        style={{ animation: "christmasTwinkle 3.1s ease-in-out 1.4s infinite" }}
+                    />
+                </svg>
+            </div>
         </div>
     );
 });

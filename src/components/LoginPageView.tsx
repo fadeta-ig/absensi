@@ -16,6 +16,8 @@ import {
   ChristmasGarlandLights,
   ChristmasSantaSleigh,
   ChristmasSnowfall,
+  MobileChristmasHorizon,
+  MobileChristmasWreath,
 } from "@/components/ChristmasDecorations";
 import { ACTIVE_SEASONAL_THEME, type SeasonalTheme } from "@/lib/constants/seasonalTheme";
 
@@ -254,7 +256,7 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
       {isChristmas && <ChristmasSnowfall />}
 
       {/* Santa & kereta rusa melintas halus di langit atas */}
-      {isChristmas && <ChristmasSantaSleigh className="top-16 lg:top-10 z-[6]" />}
+      {isChristmas && <ChristmasSantaSleigh className="top-[58px] lg:top-10 z-[6]" />}
 
       {/* Diorama pohon Natal, manusia salju melambai, & kado di pojok kanan bawah desktop (di atas footer) */}
       {isChristmas && <ChristmasCornerScene className="bottom-[66px] right-3 z-[6]" />}
@@ -338,7 +340,7 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
         <div className="h-[3px] w-full bg-[var(--primary)] shrink-0" aria-hidden="true" />
 
         {/* Mobile Header (compact, crisp, zero wasted vertical space) */}
-        <header className="lg:hidden px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between gap-3 bg-[var(--card)] relative z-10">
+        <header className="lg:hidden px-4 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--border)] flex items-center justify-between gap-3 bg-[var(--card)] relative z-10 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 relative rounded overflow-hidden shrink-0 border border-[var(--border)]">
               <Image
@@ -355,182 +357,178 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
                 WITS
               </p>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate leading-none">
-                Portal Internal
+                Wijaya Integrated Talent System
               </p>
             </div>
           </div>
           <EntityMarks compact />
         </header>
 
-        {/* Mobile Festive 2D Christmas Showcase (lampu gantung + ilustrasi 2D kantor Natal besar) */}
-        {isChristmas && (
-          <section
-            className="lg:hidden relative bg-[var(--background)] border-b border-[var(--border)] overflow-hidden"
-            aria-label="Ilustrasi kantor bertema Natal"
-          >
-            <div
-              className="pointer-events-none absolute inset-0 opacity-[0.38] dark:opacity-[0.18]"
-              style={{
-                backgroundImage:
-                  "linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)",
-                backgroundSize: "40px 40px",
-              }}
-              aria-hidden="true"
-            />
-            <div className="relative z-10">
+        {/* Mobile Body: zero-scroll layout — lampu gantung di tepi atas, form di tengah, horizon salju di dasar */}
+        <div className="relative flex-1 flex flex-col">
+          {/* Lampu Natal gantung + charm di bawah header mobile (overlay 0px ekstra tinggi kotak) */}
+          {isChristmas && (
+            <div className="lg:hidden pointer-events-none absolute top-0 inset-x-0 z-10">
               <ChristmasGarlandLights />
             </div>
-            <div className="relative px-4 -mt-4 pb-2">
-              <LoginOfficeShowcase theme="christmas" variant="mobile" />
-            </div>
-          </section>
-        )}
+          )}
 
-        {/* Form Container */}
-        <main
-          className={`flex-1 flex flex-col justify-center px-5 sm:px-8 lg:px-12 xl:px-16 relative z-10 ${
-            isChristmas ? "py-5 lg:py-12" : "py-8"
-          }`}
-        >
-          <div className="w-full max-w-[380px] mx-auto">
-            {/* Swiss Left-Aligned Form Heading */}
-            <div className={isChristmas ? "mb-6 lg:mb-8" : "mb-8"}>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--primary)]">
-                Akses Akun
-              </p>
-              <h1 className="text-[26px] sm:text-[28px] font-semibold tracking-[-0.025em] text-[var(--text-primary)] leading-tight mt-1.5">
-                Masuk ke WITS
-              </h1>
-              <p className="text-sm text-[var(--text-muted)] mt-2 leading-relaxed">
-                Masukkan ID karyawan atau username dan kata sandi Anda.
-              </p>
-            </div>
-
-            {/* Inline Error Alert */}
-            {error && (
+          {/* Form Container */}
+          <main
+            className={`flex-1 flex flex-col justify-center px-5 sm:px-8 lg:px-12 xl:px-16 relative z-10 ${
+              isChristmas ? "pt-9 pb-2 sm:py-10 lg:py-12" : "py-6 sm:py-8 lg:py-12"
+            }`}
+          >
+            <div className="w-full max-w-[380px] mx-auto">
+              {/* Swiss Left-Aligned Form Heading (+ 2D pine wreath emblem on mobile Christmas, 0px extra vertical height) */}
               <div
-                role="alert"
-                aria-live="polite"
-                className="mb-6 flex items-start gap-2.5 px-3.5 py-3 rounded-md border border-[var(--destructive-border)] border-l-2 border-l-[var(--destructive)] bg-[var(--destructive-bg)] text-[var(--destructive-text)] text-sm leading-snug"
+                className={`flex items-center justify-between gap-3 ${
+                  isChristmas ? "mb-3.5 sm:mb-6 lg:mb-8" : "mb-6 sm:mb-8"
+                }`}
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {/* Auth Form */}
-            <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-              <div className="space-y-2">
-                <label
-                  htmlFor="username"
-                  className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)]"
-                >
-                  ID Karyawan atau Username
-                </label>
-                <input
-                  id="username"
-                  type="text"
-                  autoComplete="username webauthn"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={username}
-                  onChange={(e) => {
-                    setUsername(e.target.value);
-                    if (error) setError("");
-                  }}
-                  placeholder="Contoh: ID-24010001"
-                  className="w-full h-12 px-3.5 bg-[var(--background)] border border-[var(--input)] rounded-md text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/80 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 transition-colors disabled:opacity-55"
-                  required
-                  disabled={loading}
-                />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--primary)]">
+                    Akses Akun
+                  </p>
+                  <h1 className="text-[22px] min-[390px]:text-[24px] sm:text-[28px] font-semibold tracking-[-0.025em] text-[var(--text-primary)] leading-tight mt-1 sm:mt-1.5">
+                    Masuk ke WITS
+                  </h1>
+                  <p className="text-[13px] sm:text-sm text-[var(--text-muted)] mt-1 sm:mt-2 leading-snug sm:leading-relaxed">
+                    Masukkan ID karyawan atau username dan kata sandi Anda.
+                  </p>
+                </div>
+                {isChristmas && <MobileChristmasWreath className="lg:hidden" />}
               </div>
 
-              <div className="space-y-2">
-                <label
-                  htmlFor="password"
-                  className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)]"
+              {/* Inline Error Alert */}
+              {error && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="mb-3.5 sm:mb-6 flex items-start gap-2.5 px-3 py-2.5 sm:px-3.5 sm:py-3 rounded-md border border-[var(--destructive-border)] border-l-2 border-l-[var(--destructive)] bg-[var(--destructive-bg)] text-[var(--destructive-text)] text-xs sm:text-sm leading-snug"
                 >
-                  Kata Sandi
-                </label>
-                <div className="relative">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {/* Auth Form */}
+              <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4 lg:space-y-5" noValidate>
+                <div className="space-y-1.5 lg:space-y-2">
+                  <label
+                    htmlFor="username"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)]"
+                  >
+                    ID Karyawan atau Username
+                  </label>
                   <input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    value={password}
+                    id="username"
+                    type="text"
+                    autoComplete="username webauthn"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={username}
                     onChange={(e) => {
-                      setPassword(e.target.value);
+                      setUsername(e.target.value);
                       if (error) setError("");
                     }}
-                    placeholder="Masukkan kata sandi"
-                    className="w-full h-12 pl-3.5 pr-12 bg-[var(--background)] border border-[var(--input)] rounded-md text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/80 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 transition-colors disabled:opacity-55"
+                    placeholder="Contoh: ID-24010001"
+                    className="w-full h-11 sm:h-12 px-3.5 bg-[var(--background)] border border-[var(--input)] rounded-md text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/80 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 transition-colors disabled:opacity-55"
                     required
                     disabled={loading}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 inline-flex items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                    aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
-                    disabled={loading}
+                </div>
+
+                <div className="space-y-1.5 lg:space-y-2">
+                  <label
+                    htmlFor="password"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--text-secondary)]"
                   >
-                    {showPassword ? (
-                      <EyeOff className="w-4 h-4" />
+                    Kata Sandi
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (error) setError("");
+                      }}
+                      placeholder="Masukkan kata sandi"
+                      className="w-full h-11 sm:h-12 pl-3.5 pr-12 bg-[var(--background)] border border-[var(--input)] rounded-md text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/80 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 transition-colors disabled:opacity-55"
+                      required
+                      disabled={loading}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 inline-flex items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                      aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                      disabled={loading}
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-0.5 sm:pt-1 space-y-2.5 sm:space-y-4">
+                  <button
+                    type="submit"
+                    className="w-full h-11 sm:h-12 inline-flex items-center justify-center gap-2 px-4 bg-[var(--primary)] text-white text-sm font-semibold rounded-md hover:bg-[var(--primary-light)] active:scale-[0.99] transition-all disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100"
+                    disabled={!policyAgreed || loading || cooldown > 0}
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Memproses…</span>
+                      </>
+                    ) : cooldown > 0 ? (
+                      <span className="tabular-nums">Tunggu {cooldown} detik</span>
                     ) : (
-                      <Eye className="w-4 h-4" />
+                      <>
+                        <span>Masuk</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
                     )}
                   </button>
+
+                  <PasskeyLoginButton
+                    username={username}
+                    disabled={!policyAgreed || loading || cooldown > 0}
+                    allowAutofill={policyAgreed}
+                    showDivider
+                    onError={(msg) => setError(msg)}
+                    onSuccess={(result: PasskeyAuthSuccessPayload) => {
+                      void handleResolvedLanding(result, { skipLoginBroadcast: true });
+                    }}
+                  />
                 </div>
-              </div>
+              </form>
+            </div>
+          </main>
 
-              <div className="pt-1 space-y-4">
-                <button
-                  type="submit"
-                  className="w-full h-12 inline-flex items-center justify-center gap-2 px-4 bg-[var(--primary)] text-white text-sm font-semibold rounded-md hover:bg-[var(--primary-light)] active:scale-[0.99] transition-all disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100"
-                  disabled={!policyAgreed || loading || cooldown > 0}
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Memproses…</span>
-                    </>
-                  ) : cooldown > 0 ? (
-                    <span className="tabular-nums">Tunggu {cooldown} detik</span>
-                  ) : (
-                    <>
-                      <span>Masuk</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-
-                <PasskeyLoginButton
-                  username={username}
-                  disabled={!policyAgreed || loading || cooldown > 0}
-                  allowAutofill={policyAgreed}
-                  showDivider
-                  onError={(msg) => setError(msg)}
-                  onSuccess={(result: PasskeyAuthSuccessPayload) => {
-                    void handleResolvedLanding(result, { skipLoginBroadcast: true });
-                  }}
-                />
-              </div>
-            </form>
-          </div>
-        </main>
+          {/* Horizon 2D salju, pohon Natal, kado, & manusia salju menempel rapi di dasar (mobile only) */}
+          {isChristmas && <MobileChristmasHorizon />}
+        </div>
 
         {/* Structural Footer — Calm, Non-Distracting Help & Policy Link */}
-        <footer className="px-5 py-4 sm:px-8 lg:px-12 lg:py-6 xl:px-16 border-t border-[var(--border)] bg-[var(--background)]/60 safe-area-bottom relative z-10">
-          <div className="w-full max-w-[380px] mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs text-[var(--text-muted)]">
-            <p>
+        <footer className="px-4 py-2.5 sm:px-8 sm:py-4 lg:px-12 lg:py-6 xl:px-16 border-t border-[var(--border)] bg-[var(--background)]/60 safe-area-bottom relative z-10 shrink-0">
+          <div className="w-full max-w-[380px] mx-auto flex items-center justify-between gap-3 text-[11px] sm:text-xs text-[var(--text-muted)]">
+            <p className="min-w-0 leading-snug">
               Belum punya kata sandi? Hubungi{" "}
               <span className="font-semibold text-[var(--text-secondary)]">tim HR</span>.
             </p>
             <button
               type="button"
               onClick={() => setReviewingPolicy(true)}
-              className="inline-flex items-center gap-1.5 self-start sm:self-auto font-medium text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
+              className="inline-flex items-center gap-1.5 shrink-0 font-medium text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Kebijakan Mutu</span>

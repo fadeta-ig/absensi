@@ -171,7 +171,7 @@ describe("Swiss LoginPage & QualityPolicyModal UX flows", () => {
         expect(mocks.notifyAuthChanged).toHaveBeenCalledWith("login");
     });
 
-    it("renders full Christmas decorations (snowfall, garland lights, 2D Christmas office on desktop & mobile) with zero greeting text when theme is christmas", async () => {
+    it("renders full Christmas decorations (desktop 2D office + mobile compact wreath & horizon, never mobile office banner) with zero greeting text when theme is christmas", async () => {
         expect(ACTIVE_SEASONAL_THEME).toBe("christmas");
         globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 })) as unknown as typeof fetch;
 
@@ -184,13 +184,24 @@ describe("Swiss LoginPage & QualityPolicyModal UX flows", () => {
         expect(screen.getByTestId("christmas-corner-scene")).toBeInTheDocument();
         expect(screen.getAllByTestId("christmas-garland")).toHaveLength(2);
         expect(screen.getByTestId("login-office-showcase-desktop")).toHaveAttribute("data-theme", "christmas");
-        expect(screen.getByTestId("login-office-showcase-mobile")).toHaveAttribute("data-theme", "christmas");
+        expect(screen.queryByTestId("login-office-showcase-mobile")).not.toBeInTheDocument();
 
-        const christmasImages = screen.getAllByAltText(/Ilustrasi ruang kerja modern WITS bertema Natal/i);
-        expect(christmasImages).toHaveLength(2);
-        for (const img of christmasImages) {
-            expect(img).toHaveAttribute("src", "/assets/login-office-christmas-2d.webp");
-        }
+        // login-office-christmas-2d.webp hanya tampil untuk panel desktop, tidak dipakai di mobile
+        const christmasOfficeImages = screen.getAllByAltText(/Ilustrasi ruang kerja modern WITS bertema Natal/i);
+        expect(christmasOfficeImages).toHaveLength(1);
+        expect(christmasOfficeImages[0]).toHaveAttribute("src", "/assets/login-office-christmas-2d.webp");
+
+        // Mobile memakai aset 2D Natal baru yang ringkas tanpa scroll
+        expect(screen.getByTestId("mobile-christmas-wreath")).toBeInTheDocument();
+        expect(screen.getByAltText("Ornamen karangan pinus Natal WITS")).toHaveAttribute(
+            "src",
+            "/assets/login-mobile-christmas-wreath.webp"
+        );
+        expect(screen.getByTestId("mobile-christmas-horizon")).toBeInTheDocument();
+        expect(screen.getByAltText("Dekorasi pohon Natal dan manusia salju WITS")).toHaveAttribute(
+            "src",
+            "/assets/login-mobile-christmas-horizon.webp"
+        );
 
         // Strict user decision: zero Christmas greeting text on login screen
         expect(screen.queryByText(/Selamat Natal|Merry Christmas|Season/i)).not.toBeInTheDocument();
@@ -208,6 +219,8 @@ describe("Swiss LoginPage & QualityPolicyModal UX flows", () => {
         expect(screen.queryByTestId("christmas-santa-sleigh")).not.toBeInTheDocument();
         expect(screen.queryByTestId("christmas-corner-scene")).not.toBeInTheDocument();
         expect(screen.queryByTestId("christmas-garland")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("mobile-christmas-wreath")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("mobile-christmas-horizon")).not.toBeInTheDocument();
         expect(screen.queryByTestId("login-office-showcase-mobile")).not.toBeInTheDocument();
 
         const defaultImg = screen.getByAltText("Ilustrasi ruang kerja modern WITS");

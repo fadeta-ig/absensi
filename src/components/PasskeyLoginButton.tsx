@@ -184,7 +184,7 @@ export default function PasskeyLoginButton({
             type="button"
             onClick={() => { void handleClick(); }}
             disabled={disabled || loading}
-            className="w-full h-12 inline-flex items-center justify-center gap-2.5 px-4 bg-[var(--card)] !border !border-solid !border-[var(--border)] text-[var(--text-primary)] text-sm font-semibold rounded-md hover:!border-[var(--text-primary)]/40 hover:bg-[var(--secondary)]/60 active:scale-[0.99] transition-all disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100"
+            className="w-full h-11 sm:h-12 inline-flex items-center justify-center gap-2.5 px-4 bg-[var(--card)] !border !border-solid !border-[var(--border)] text-[var(--text-primary)] text-sm font-semibold rounded-md hover:!border-[var(--text-primary)]/40 hover:bg-[var(--secondary)]/60 active:scale-[0.99] transition-all disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100"
         >
             {loading ? (
                 <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)]" />
@@ -204,7 +204,7 @@ export default function PasskeyLoginButton({
     if (!showDivider) return button;
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-2.5 sm:space-y-4">
             <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)]" aria-hidden="true">
                 <span className="flex-1 border-t border-[var(--border)]" />
                 <span>atau</span>
