@@ -35,6 +35,7 @@ vi.mock("@/lib/authRedirectMessage", () => ({
 }));
 
 import SeasonalPortalEffects from "@/components/SeasonalPortalEffects";
+import { ChristmasBottomNavSnow } from "@/components/ChristmasDecorations";
 import AppShell from "@/components/layout/AppShell";
 
 const sampleUser = {
@@ -113,5 +114,18 @@ describe("Global SeasonalPortalEffects & AppShell scoping", () => {
         expect(screen.queryByTestId("christmas-corner-scene")).not.toBeInTheDocument();
         expect(screen.queryByTestId("christmas-garland")).not.toBeInTheDocument();
         expect(screen.getByText("Konten HR")).toBeInTheDocument();
+    });
+
+    it("renders custom SVG snow cap with festive accents for MobileBottomNav only when theme is christmas", () => {
+        const { rerender } = render(<ChristmasBottomNavSnow theme="christmas" />);
+
+        const snowCap = screen.getByTestId("christmas-bottom-nav-snow");
+        expect(snowCap).toHaveClass("pointer-events-none", "print:hidden");
+        expect(snowCap).toHaveAttribute("aria-hidden", "true");
+        // Contains sculpted snow blanket + mini props SVGs (zero external image downloads)
+        expect(snowCap.querySelectorAll("svg").length).toBeGreaterThanOrEqual(4);
+
+        rerender(<ChristmasBottomNavSnow theme="default" />);
+        expect(screen.queryByTestId("christmas-bottom-nav-snow")).not.toBeInTheDocument();
     });
 });

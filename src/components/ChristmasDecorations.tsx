@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import Image from "next/image";
+import { ACTIVE_SEASONAL_THEME, type SeasonalTheme } from "@/lib/constants/seasonalTheme";
 
 interface SnowFlakeSpec {
     id: number;
@@ -617,6 +618,298 @@ export const MobileChristmasHorizon = memo(function MobileChristmasHorizon({
                     />
                 </svg>
             </div>
+        </div>
+    );
+});
+
+const NAV_SNOW_SPARKLES: readonly { id: number; leftPct: number; topPx: number; size: number; color: string; delaySec: number; durationSec: number }[] = [
+    { id: 1, leftPct: 22, topPx: -16, size: 9, color: "#E8C5A0", delaySec: 0.2, durationSec: 3.0 },
+    { id: 2, leftPct: 38, topPx: -14, size: 8, color: "#93C5FD", delaySec: 1.1, durationSec: 3.4 },
+    { id: 3, leftPct: 62, topPx: -14, size: 8, color: "#93C5FD", delaySec: 0.6, durationSec: 3.2 },
+    { id: 4, leftPct: 78, topPx: -16, size: 9, color: "#E8C5A0", delaySec: 1.5, durationSec: 2.9 },
+];
+
+/**
+ * Selimut salju 3D berlapis + es gantung + ornamen Natal mini
+ * (pohon Natal & kado kiri, daun holly & buah beri tengah, snowman melambai & permen tongkat kanan)
+ * khusus menghiasi tepi atas MobileBottomNav. 100% custom SVG, pointer-events-none, print:hidden.
+ */
+export const ChristmasBottomNavSnow = memo(function ChristmasBottomNavSnow({
+    theme = ACTIVE_SEASONAL_THEME,
+}: {
+    theme?: SeasonalTheme;
+}) {
+    if (theme !== "christmas") return null;
+
+    return (
+        <div
+            className="pointer-events-none select-none print:hidden absolute inset-0 z-20 overflow-visible"
+            aria-hidden="true"
+            data-testid="christmas-bottom-nav-snow"
+        >
+            {/* Lapisan kilau es lembut tepat di bawah tepi atas kapsul nav */}
+            <div className="absolute inset-x-4 top-0 h-3.5 rounded-t-[2rem] bg-gradient-to-b from-sky-100/55 via-white/35 to-transparent dark:from-sky-200/20 dark:via-white/10 dark:to-transparent" />
+
+            {/* ── Lapisan 1A: Bukit Salju Latar (di belakang pohon & snowman untuk efek tertanam 3D) ── */}
+            <svg
+                viewBox="0 0 360 34"
+                preserveAspectRatio="none"
+                className="absolute -top-[14px] left-[10px] right-[10px] w-[calc(100%-20px)] h-[30px] block"
+                fill="none"
+            >
+                <defs>
+                    <linearGradient id="nav-snow-back-grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#EFF6FC" />
+                        <stop offset="100%" stopColor="#C9DDF0" />
+                    </linearGradient>
+                </defs>
+                <path
+                    d="M 4 17
+                       C 14 7, 34 4, 56 8
+                       C 76 11, 92 4, 118 6
+                       C 142 8, 158 3, 180 4
+                       C 202 3, 218 8, 242 6
+                       C 268 4, 284 11, 304 8
+                       C 326 4, 346 7, 356 17
+                       L 352 19 L 8 19 Z"
+                    fill="url(#nav-snow-back-grad)"
+                    stroke="#B7CDE2"
+                    strokeOpacity="0.65"
+                    strokeWidth="0.7"
+                />
+            </svg>
+
+            {/* ── Lapisan 1B: Pohon Natal Mini Bersalju + Kado (tertanam di bahu kiri gundukan salju) ── */}
+            <svg
+                viewBox="0 0 56 44"
+                className="absolute left-[18px] sm:left-[26px] -top-[37px] w-[46px] h-[36px] block drop-shadow-[0_1px_2px_rgba(30,41,59,0.2)]"
+                fill="none"
+            >
+                {/* Batang pohon */}
+                <rect x="17.5" y="34" width="5" height="8" rx="1" fill="#7A5238" />
+                {/* 3 lapis daun pinus */}
+                <polygon points="20,6 10,19 30,19" fill="#2D6A4F" />
+                <polygon points="20,14 7,28 33,28" fill="#1F4D3A" />
+                <polygon points="20,22 4,36 36,36" fill="#2D6A4F" />
+                {/* Salju lembut menempel di ujung cabang pohon */}
+                <path d="M 14 14 Q 20 11 26 14 Q 23 16.5 20 15.5 Q 17 16.5 14 14 Z" fill="#FFFFFF" fillOpacity="0.92" />
+                <path d="M 10 24 Q 15 22 20 24.5 Q 25 22 30 24 Q 25 26 20 25.5 Q 15 26 10 24 Z" fill="#FFFFFF" fillOpacity="0.88" />
+                <path d="M 6.5 34 Q 13 31.5 20 34 Q 27 31.5 33.5 34 Q 27 36 20 35.5 Q 13 36 6.5 34 Z" fill="#FFFFFF" fillOpacity="0.86" />
+                {/* Bintang puncak berkilau */}
+                <circle
+                    cx="20"
+                    cy="5.5"
+                    r="5.5"
+                    fill="rgba(232,197,160,0.52)"
+                    style={{ animation: "christmasTwinkle 2.8s ease-in-out infinite" }}
+                />
+                <polygon
+                    points="20,1 21.3,4.2 24.8,4.5 22.1,6.7 22.9,10 20,8.2 17.1,10 17.9,6.7 15.2,4.5 18.7,4.2"
+                    fill="#D4A574"
+                />
+                {/* Bola ornamen kecil */}
+                <circle cx="16.5" cy="18" r="1.5" fill="#9B1B30" />
+                <circle cx="24" cy="21" r="1.4" fill="#FFF7E6" style={{ animation: "christmasBulbPulse 2.4s ease-in-out 0.3s infinite" }} />
+                <circle cx="13.5" cy="30" r="1.6" fill="#E8C5A0" />
+                <circle cx="25.5" cy="31" r="1.6" fill="#9B1B30" />
+                {/* Kotak kado burgundy berpita emas di salju */}
+                <g transform="translate(33, 27)">
+                    <rect x="0" y="2" width="13" height="12" rx="1.6" fill="#800020" />
+                    <rect x="5.3" y="2" width="2.4" height="12" fill="#E8C5A0" />
+                    <rect x="0" y="6.3" width="13" height="2.2" fill="#E8C5A0" />
+                    <path d="M 6.5 2 C 4 -0.5, 1.5 1.8, 5.2 2 M 6.5 2 C 9 -0.5, 11.5 1.8, 7.8 2" stroke="#E8C5A0" strokeWidth="1.3" strokeLinecap="round" />
+                </g>
+            </svg>
+
+            {/* ── Lapisan 1C: Manusia Salju Mini Melambai + Permen Tongkat (tertanam di bahu kanan salju) ── */}
+            <svg
+                viewBox="0 0 58 46"
+                className="absolute right-[18px] sm:right-[26px] -top-[38px] w-[48px] h-[38px] block drop-shadow-[0_1px_2px_rgba(30,41,59,0.2)]"
+                fill="none"
+            >
+                {/* Permen tongkat merah-putih terselip di salju sebelah kiri snowman */}
+                <g transform="translate(5, 19) rotate(-14 6 12)">
+                    <path
+                        d="M 10 6 C 10 2, 3.5 2, 3.5 6 L 3.5 22"
+                        stroke="#FFFFFF"
+                        strokeWidth="3.6"
+                        strokeLinecap="round"
+                    />
+                    <path
+                        d="M 10 6 C 10 2, 3.5 2, 3.5 6 L 3.5 22"
+                        stroke="#9B1B30"
+                        strokeWidth="3.6"
+                        strokeDasharray="2.6 2.6"
+                        strokeLinecap="round"
+                    />
+                </g>
+
+                {/* Manusia salju mini duduk di gundukan salju */}
+                <g transform="translate(18, 2)">
+                    {/* Badan & kepala salju */}
+                    <circle cx="17" cy="31" r="10.5" fill="#FFFFFF" stroke="#B6CCE0" strokeWidth="1.15" />
+                    <circle cx="17" cy="17.5" r="7.5" fill="#FFFFFF" stroke="#B6CCE0" strokeWidth="1.15" />
+                    {/* Lengan kanan melambai ceria */}
+                    <g
+                        style={{
+                            transformOrigin: "24.5px 27.5px",
+                            animation: "christmasSnowmanWave 3.4s ease-in-out infinite",
+                        }}
+                    >
+                        <path d="M 24.5 27.5 L 33 20.5 M 30.2 22.8 L 32 19 M 31.2 21.8 L 34.4 22.6" stroke="#6B4833" strokeWidth="1.65" strokeLinecap="round" />
+                    </g>
+                    {/* Lengan kiri */}
+                    <path d="M 9 28 L 3 23.5" stroke="#6B4833" strokeWidth="1.65" strokeLinecap="round" />
+                    {/* Kancing kecil */}
+                    <circle cx="17" cy="29.5" r="1.2" fill="#1A1A2E" />
+                    <circle cx="17" cy="34.2" r="1.2" fill="#1A1A2E" />
+                    {/* Syal burgundy WITS */}
+                    <rect x="9.8" y="22.5" width="14.4" height="3.6" rx="1.8" fill="#800020" />
+                    <path d="M 20.2 25 L 22 32.5 L 18.8 33 L 17.5 25.5 Z" fill="#9B1B30" />
+                    {/* Wajah ceria: mata, pipi merona, hidung wortel, senyum */}
+                    <circle cx="14.2" cy="16" r="1.05" fill="#1A1A2E" />
+                    <circle cx="19.8" cy="16" r="1.05" fill="#1A1A2E" />
+                    <circle cx="12.2" cy="18" r="1.35" fill="#FCA5A5" opacity="0.7" />
+                    <circle cx="21.8" cy="18" r="1.35" fill="#FCA5A5" opacity="0.7" />
+                    <polygon points="17,17.2 22.2,18.5 17,19.6" fill="#EA580C" />
+                    <path d="M 14.5 20.4 Q 17 22.2 19.5 20.4" stroke="#1A1A2E" strokeWidth="0.95" strokeLinecap="round" />
+                    {/* Topi silinder kecil berpita emas + titik salju */}
+                    <rect x="9.5" y="10" width="15" height="2.2" rx="1.1" fill="#1A1A2E" />
+                    <rect x="12" y="3" width="10" height="7.4" rx="1.3" fill="#1A1A2E" />
+                    <rect x="12" y="8" width="10" height="1.9" fill="#D4A574" />
+                    <path d="M 13 3.4 Q 17 1.8 21 3.4" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" />
+                </g>
+            </svg>
+
+            {/* ── Lapisan 2: Selimut Salju Depan + Tetesan Salju + Es Gantung (di celah antar ikon) ── */}
+            <svg
+                viewBox="0 0 360 34"
+                preserveAspectRatio="none"
+                className="absolute -top-[14px] left-[10px] right-[10px] w-[calc(100%-20px)] h-[30px] block drop-shadow-[0_2px_4px_rgba(71,106,142,0.22)] dark:drop-shadow-[0_2px_8px_rgba(147,197,253,0.28)]"
+                fill="none"
+            >
+                <defs>
+                    <linearGradient id="nav-snow-front-grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#FFFFFF" />
+                        <stop offset="58%" stopColor="#F4F9FE" />
+                        <stop offset="100%" stopColor="#D7E7F6" />
+                    </linearGradient>
+                    <linearGradient id="nav-icicle-grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#E0F2FE" stopOpacity="0.95" />
+                        <stop offset="55%" stopColor="#BAE6FD" stopOpacity="0.72" />
+                        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.9" />
+                    </linearGradient>
+                </defs>
+
+                {/* Es gantung kristal kecil di celah antar tombol navigasi (20%, 40%, 60%, 80%) */}
+                <g style={{ animation: "christmasIcicleGlint 3.6s ease-in-out infinite" }}>
+                    <path d="M 69 19 L 72 29.5 L 75 19 Z" fill="url(#nav-icicle-grad)" />
+                    <path d="M 141.5 19 L 144 27.5 L 146.5 19 Z" fill="url(#nav-icicle-grad)" />
+                    <path d="M 213.5 19 L 216 27.5 L 218.5 19 Z" fill="url(#nav-icicle-grad)" />
+                    <path d="M 285 19 L 288 29.5 L 291 19 Z" fill="url(#nav-icicle-grad)" />
+                </g>
+
+                {/* Selimut salju utama yang menyelimuti & meleleh halus di tepi atas kapsul */}
+                <path
+                    d="M 1 19
+                       C 6 11, 18 7, 36 8
+                       C 54 9, 64 5, 86 7
+                       C 106 9, 120 5, 144 8
+                       C 162 10, 170 6, 180 6
+                       C 190 6, 198 10, 216 8
+                       C 240 5, 254 9, 274 7
+                       C 296 5, 306 9, 324 8
+                       C 342 7, 354 11, 359 19
+                       C 356 22, 349 21, 344 19
+                       C 339 17, 336 24, 329 24
+                       C 322 24, 320 18, 312 18
+                       C 304 18, 301 21, 294 21
+                       C 286 21, 283 17, 274 17
+                       C 265 17, 261 23, 254 23
+                       C 246 23, 243 18, 234 18
+                       C 225 18, 220 22, 212 21
+                       C 204 20, 198 17, 190 18
+                       C 184 19, 184 22.5, 180 22.5
+                       C 176 22.5, 176 19, 170 18
+                       C 162 17, 156 20, 148 21
+                       C 140 22, 135 18, 126 18
+                       C 117 18, 114 23, 106 23
+                       C 99 23, 95 17, 86 17
+                       C 77 17, 74 21, 66 21
+                       C 59 21, 56 18, 48 18
+                       C 40 18, 38 24, 31 24
+                       C 24 24, 21 17, 16 19
+                       C 11 21, 4 22, 1 19 Z"
+                    fill="url(#nav-snow-front-grad)"
+                    stroke="#B6CCE0"
+                    strokeOpacity="0.88"
+                    strokeWidth="0.95"
+                    strokeLinejoin="round"
+                />
+
+                {/* Kilau putih puncak salju (specular highlight) */}
+                <path
+                    d="M 18 11 C 28 8.5, 42 9.5, 52 10.5
+                       M 78 9 C 92 7.5, 108 9.5, 122 8.5
+                       M 164 9.5 C 174 7.5, 186 7.5, 196 9.5
+                       M 238 8.5 C 252 9.5, 268 7.5, 282 9
+                       M 308 10.5 C 318 9.5, 332 8.5, 342 11"
+                    stroke="#FFFFFF"
+                    strokeOpacity="0.95"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                />
+            </svg>
+
+            {/* ── Lapisan 3: Mahkota Daun Holly & Buah Beri Burgundy (Puncak Tengah) ── */}
+            <svg
+                viewBox="0 0 48 24"
+                className="absolute left-1/2 -translate-x-1/2 -top-[18px] w-[40px] h-[20px] block drop-shadow-[0_1px_2px_rgba(30,41,59,0.16)]"
+                fill="none"
+            >
+                {/* Daun holly kiri & kanan */}
+                <path
+                    d="M 23 14 C 18 7, 10 6, 4 11 C 9 12, 9 16, 13 17 C 16 15.5, 19 17.5, 23 14 Z"
+                    fill="#1F4D3A"
+                />
+                <path
+                    d="M 25 14 C 30 7, 38 6, 44 11 C 39 12, 39 16, 35 17 C 32 15.5, 29 17.5, 25 14 Z"
+                    fill="#2D6A4F"
+                />
+                <path d="M 22 14 L 8 11.5 M 26 14 L 40 11.5" stroke="#4D8B6E" strokeWidth="0.9" strokeLinecap="round" />
+                {/* 3 buah beri burgundy WITS mengilap */}
+                <circle cx="21.5" cy="14.5" r="2.8" fill="#800020" />
+                <circle cx="26.5" cy="14.5" r="2.8" fill="#9B1B30" />
+                <circle cx="24" cy="11.2" r="3" fill="#800020" />
+                <circle cx="23" cy="10.2" r="0.85" fill="#FFFFFF" fillOpacity="0.85" />
+                <circle cx="20.7" cy="13.7" r="0.7" fill="#FFFFFF" fillOpacity="0.8" />
+                <circle cx="25.7" cy="13.7" r="0.7" fill="#FFFFFF" fillOpacity="0.8" />
+                {/* Bintang kecil emas berkelip di puncak */}
+                <path
+                    d="M 24 1 L 25 3.6 L 27.6 4.6 L 25 5.6 L 24 8.2 L 23 5.6 L 20.4 4.6 L 23 3.6 Z"
+                    fill="#D4A574"
+                    style={{ animation: "christmasNavSparkle 3.2s ease-in-out 0.5s infinite", transformOrigin: "24px 4.6px" }}
+                />
+            </svg>
+
+            {/* ── Lapisan 4: Kilau Bintang Salju Halus di Atas Bukit Salju ── */}
+            {NAV_SNOW_SPARKLES.map((sparkle) => (
+                <svg
+                    key={sparkle.id}
+                    viewBox="0 0 12 12"
+                    width={sparkle.size}
+                    height={sparkle.size}
+                    className="absolute -translate-x-1/2"
+                    style={{
+                        left: `${sparkle.leftPct}%`,
+                        top: `${sparkle.topPx}px`,
+                        animation: `christmasNavSparkle ${sparkle.durationSec}s ease-in-out ${sparkle.delaySec}s infinite`,
+                    }}
+                    fill={sparkle.color}
+                >
+                    <path d="M 6 0 L 7.2 4.4 L 12 6 L 7.2 7.6 L 6 12 L 4.8 7.6 L 0 6 L 4.8 4.4 Z" />
+                </svg>
+            ))}
         </div>
     );
 });

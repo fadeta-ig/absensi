@@ -624,6 +624,16 @@ select:focus-visible,
   50%      { opacity: 1; }
 }
 
+@keyframes christmasNavSparkle {
+  0%, 100% { opacity: 0.28; transform: scale(0.72) rotate(0deg); }
+  50%      { opacity: 1; transform: scale(1.16) rotate(18deg); }
+}
+
+@keyframes christmasIcicleGlint {
+  0%, 100% { opacity: 0.48; }
+  50%      { opacity: 0.95; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
