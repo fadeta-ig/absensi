@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useMemo, useRef, useCallback, Suspense } from "react";
 import { formatDisplayDate, formatDisplayTime } from "@/lib/utils";
-import { toWIBDateString } from "@/lib/timezone";
 import { stripGelar } from "@/lib/utils/formatters";
 import {
     Clock4,
@@ -14,6 +13,7 @@ import {
     CheckSquare,
     Square,
     Loader2,
+    Download,
     FileSpreadsheet,
     Calendar,
     RotateCcw,
@@ -27,7 +27,6 @@ import ResponsiveSheet from "@/components/ui/ResponsiveSheet";
 import { NoticeBox } from "@/components/ui/NoticeBox";
 import { StepperTimeline } from "@/components/ui/StepperTimeline";
 import { Table, TableHeader, TableBody, TableRow, TableHead } from "@/components/ui/table";
-import { exportToExcel } from "@/lib/export";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
 import { useTablePagination } from "@/hooks/useTablePagination";
 import { getThisMonthRange, getLastMonthRange, getThisYearRange, isDateInRange } from "@/lib/datePresets";
@@ -38,6 +37,8 @@ import {
     getOvertimeSourceLabel,
     OVERTIME_MAX_APPROVE_HOURS,
 } from "@/lib/constants/overtimeLabels";
+import { evaluateOvertimePasal26Limits, type WorkDaySystem } from "@/lib/services/overtimeCalcService";
+import { exportOvertimeRecords, type OvertimeExportFormat } from "./exportOvertime";
 
 interface OvertimeRequest {
     id: string;
@@ -45,7 +46,12 @@ interface OvertimeRequest {
     source?: "manager_assigned" | "employee_request";
     assignedManagerId?: string | null;
     assignedManager?: { employeeId: string; name: string } | null;
-    employee?: { name: string; department?: string };
+    employee?: {
+        name: string;
+        department?: string;
+        position?: string;
+        positionRel?: { name: string } | null;
+    };
     date: string;
     startTime: string;
     endTime: string;
@@ -53,6 +59,9 @@ interface OvertimeRequest {
     approvedHours?: number | null;
     isHoliday: boolean;
     overtimePay: number;
+    workDaySystem?: WorkDaySystem;
+    isShortestWorkday?: boolean;
+    monthlySalaryBasis?: number;
     reason: string;
     status: "pending" | "approved" | "rejected";
     createdByNameSnapshot?: string | null;
@@ -70,6 +79,19 @@ const STATUS_BADGE_CLASS: Record<string, string> = {
     rejected: "badge-danger",
 };
 
+const SCOPE_LABELS: Record<"all" | "hr_direct" | "manager_flow" | "unacknowledged", string> = {
+    all: "Semua Alur",
+    hr_direct: "Langsung ke HR",
+    manager_flow: "Alur Atasan",
+    unacknowledged: "Belum Diketahui HR",
+};
+
+const FILTER_STATUS_LABELS: Record<string, string> = {
+    pending: "Menunggu",
+    approved: "Disetujui",
+    rejected: "Ditolak",
+};
+
 const fmtCurrency = (val: number) =>
     new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(val);
 
@@ -77,11 +99,13 @@ function DashboardOvertimeContent() {
     const [requests, setRequests] = useState<OvertimeRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
+    const [filterEmployeeId, setFilterEmployeeId] = useState("all");
     const [filterStatus, setFilterStatus] = useState("all");
     const [filterScope, setFilterScope] = useState<"all" | "hr_direct" | "manager_flow" | "unacknowledged">("all");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
-    const [datePreset, setDatePreset] = useState<"all" | "this_month" | "last_month" | "this_year" | "custom">("all");
+    const [selectedMonth, setSelectedMonth] = useState("");
+    const [datePreset, setDatePreset] = useState<"all" | "this_month" | "last_month" | "this_year" | "month" | "custom">("all");
     const [selectedReq, setSelectedReq] = useState<OvertimeRequest | null>(null);
     const [updating, setUpdating] = useState<string | null>(null);
     const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
@@ -90,9 +114,10 @@ function DashboardOvertimeContent() {
     const [isHolidayInput, setIsHolidayInput] = useState<boolean>(false);
     const [decisionNoteInput, setDecisionNoteInput] = useState<string>("");
 
-    // Multi-select
+    // Multi-select & export
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [bulkProcessing, setBulkProcessing] = useState(false);
+    const [exportingFormat, setExportingFormat] = useState<OvertimeExportFormat | null>(null);
 
     const toast = useToast();
     const confirm = useConfirm();
@@ -268,29 +293,68 @@ function DashboardOvertimeContent() {
         });
     };
 
-    // Eligible HR-direct pending rows (without assignedManagerId)
+    const employeeOptions = useMemo(() => {
+        const map = new Map<string, string>();
+        for (const r of requests) {
+            if (!map.has(r.employeeId)) {
+                map.set(r.employeeId, r.employee?.name || r.employeeId);
+            }
+        }
+        return Array.from(map.entries())
+            .map(([employeeId, name]) => ({ employeeId, name }))
+            .sort((a, b) => a.name.localeCompare(b.name, "id"));
+    }, [requests]);
+
+    const filtered = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return requests.filter((r) => {
+            const matchEmployee = filterEmployeeId === "all" || r.employeeId === filterEmployeeId;
+            const matchSearch =
+                !q ||
+                r.employeeId.toLowerCase().includes(q) ||
+                (r.employee?.name || "").toLowerCase().includes(q) ||
+                (r.assignedManager?.name || "").toLowerCase().includes(q) ||
+                (r.decidedByNameSnapshot || "").toLowerCase().includes(q) ||
+                r.reason.toLowerCase().includes(q);
+            const matchStatus = filterStatus === "all" || r.status === filterStatus;
+            const matchScope =
+                filterScope === "all" ||
+                (filterScope === "hr_direct"
+                    ? !r.assignedManagerId
+                    : filterScope === "manager_flow"
+                        ? Boolean(r.assignedManagerId)
+                        : Boolean(r.assignedManagerId) && r.status !== "pending" && !r.hrAcknowledgedAt);
+            const matchDate = isDateInRange(r.date, startDate || undefined, endDate || undefined);
+            return matchEmployee && matchSearch && matchStatus && matchScope && matchDate;
+        });
+    }, [requests, filterEmployeeId, search, filterStatus, filterScope, startDate, endDate]);
+
+    // Hanya baris yang tampil dalam filter aktif yang dihitung sebagai seleksi aktif
+    const activeSelectedRecords = useMemo(
+        () => filtered.filter((r) => selectedIds.has(r.id)),
+        [filtered, selectedIds],
+    );
+    const activeSelectedCount = activeSelectedRecords.length;
+
+    // Eligible HR-direct pending rows (without assignedManagerId) dalam filter aktif
     const selectedPendingHrDirect = useMemo(
-        () => requests.filter((r) => selectedIds.has(r.id) && r.status === "pending" && !r.assignedManagerId),
-        [requests, selectedIds],
+        () => activeSelectedRecords.filter((r) => r.status === "pending" && !r.assignedManagerId),
+        [activeSelectedRecords],
     );
 
-    // Eligible unacknowledged manager-flow rows
+    // Eligible unacknowledged manager-flow rows dalam filter aktif
     const selectedUnacknowledged = useMemo(
         () =>
-            requests.filter(
-                (r) =>
-                    selectedIds.has(r.id) &&
-                    Boolean(r.assignedManagerId) &&
-                    r.status !== "pending" &&
-                    !r.hrAcknowledgedAt,
+            activeSelectedRecords.filter(
+                (r) => Boolean(r.assignedManagerId) && r.status !== "pending" && !r.hrAcknowledgedAt,
             ),
-        [requests, selectedIds],
+        [activeSelectedRecords],
     );
 
     const handleBulkStatusUpdate = (status: "approved" | "rejected") => {
         if (selectedPendingHrDirect.length === 0 || bulkProcessing) return;
         const targetIds = selectedPendingHrDirect.map((r) => r.id);
-        const skippedCount = selectedIds.size - targetIds.length;
+        const skippedCount = activeSelectedCount - targetIds.length;
         const actionLabel = status === "approved" ? "menyetujui" : "menolak";
         confirm({
             title: status === "approved" ? "Setujui Pengajuan Lembur HR" : "Tolak Pengajuan Lembur HR",
@@ -341,70 +405,33 @@ function DashboardOvertimeContent() {
         });
     };
 
-    const handleBulkExportExcel = () => {
-        const selectedRecords = requests.filter((r) => selectedIds.has(r.id));
-        if (selectedRecords.length === 0) return;
+    const handleExport = async (format: OvertimeExportFormat, onlySelected: boolean) => {
+        const targetRecords = onlySelected ? activeSelectedRecords : filtered;
+        if (targetRecords.length === 0 || exportingFormat !== null || bulkProcessing) return;
 
-        const columns = [
-            { key: "employeeId", label: "NIP" },
-            { key: "employeeName", label: "Nama Karyawan" },
-            { key: "sourceLabel", label: "Sumber" },
-            { key: "managerName", label: "Atasan Langsung" },
-            { key: "date", label: "Tanggal Lembur" },
-            { key: "time", label: "Jam Lembur" },
-            { key: "hours", label: "Jam Pengajuan" },
-            { key: "approvedHours", label: "Jam Disetujui" },
-            { key: "isHoliday", label: "Tipe Hari" },
-            { key: "overtimePay", label: "Upah Lembur" },
-            { key: "reason", label: "Alasan" },
-            { key: "statusLabel", label: "Status" },
-            { key: "hrAckLabel", label: "Status HR" },
-            { key: "createdAt", label: "Tgl Dibuat" },
-        ];
-
-        const data = selectedRecords.map((r) => ({
-            employeeId: r.employeeId,
-            employeeName: r.employee?.name || r.employeeId,
-            sourceLabel: getOvertimeSourceLabel(r.source),
-            managerName: r.assignedManager?.name || "-",
-            date: formatDisplayDate(r.date),
-            time: `${formatDisplayTime(r.startTime)} - ${formatDisplayTime(r.endTime)}`,
-            hours: r.hours,
-            approvedHours: r.approvedHours ?? r.hours,
-            isHoliday: r.isHoliday ? "Hari Libur" : "Hari Kerja",
-            overtimePay: r.overtimePay || 0,
-            reason: r.reason,
-            statusLabel: getOvertimeApprovalStatusLabel(r),
-            hrAckLabel: getOvertimeHrAcknowledgeLabel(r),
-            createdAt: formatDisplayDate(r.createdAt),
-        }));
-
-        exportToExcel(data, columns, `Data_Lembur_Export_${toWIBDateString()}`, "Lembur");
-        toast(`${selectedRecords.length} data lembur diekspor ke Excel.`, "success");
+        setExportingFormat(format);
+        try {
+            await exportOvertimeRecords(format, targetRecords, {
+                onlySelected,
+                startDate: startDate || undefined,
+                endDate: endDate || undefined,
+                scopeLabel: filterScope !== "all" ? SCOPE_LABELS[filterScope] : undefined,
+                statusLabel: filterStatus !== "all" ? FILTER_STATUS_LABELS[filterStatus] : undefined,
+            });
+            toast(
+                `${targetRecords.length} data lembur berhasil diekspor ke ${format === "pdf" ? "PDF" : "Excel"}.`,
+                "success",
+            );
+        } catch (err) {
+            reportClientError("DashboardOvertimePage", `Gagal ekspor lembur ke ${format}`, err, {
+                count: targetRecords.length,
+                onlySelected,
+            });
+            toast(`Gagal mengekspor data lembur ke ${format === "pdf" ? "PDF" : "Excel"}. Coba lagi.`, "error");
+        } finally {
+            setExportingFormat(null);
+        }
     };
-
-    const filtered = useMemo(() => {
-        const q = search.trim().toLowerCase();
-        return requests.filter((r) => {
-            const matchSearch =
-                !q ||
-                r.employeeId.toLowerCase().includes(q) ||
-                (r.employee?.name || "").toLowerCase().includes(q) ||
-                (r.assignedManager?.name || "").toLowerCase().includes(q) ||
-                (r.decidedByNameSnapshot || "").toLowerCase().includes(q) ||
-                r.reason.toLowerCase().includes(q);
-            const matchStatus = filterStatus === "all" || r.status === filterStatus;
-            const matchScope =
-                filterScope === "all" ||
-                (filterScope === "hr_direct"
-                    ? !r.assignedManagerId
-                    : filterScope === "manager_flow"
-                        ? Boolean(r.assignedManagerId)
-                        : Boolean(r.assignedManagerId) && r.status !== "pending" && !r.hrAcknowledgedAt);
-            const matchDate = isDateInRange(r.date, startDate || undefined, endDate || undefined);
-            return matchSearch && matchStatus && matchScope && matchDate;
-        });
-    }, [requests, search, filterStatus, filterScope, startDate, endDate]);
 
     const {
         currentPage,
@@ -417,10 +444,11 @@ function DashboardOvertimeContent() {
         totalItems: filtered.length,
     });
 
-    const prevFiltersRef = useRef({ search, filterStatus, filterScope, startDate, endDate });
+    const prevFiltersRef = useRef({ filterEmployeeId, search, filterStatus, filterScope, startDate, endDate });
     useEffect(() => {
         const prev = prevFiltersRef.current;
         if (
+            prev.filterEmployeeId !== filterEmployeeId ||
             prev.search !== search ||
             prev.filterStatus !== filterStatus ||
             prev.filterScope !== filterScope ||
@@ -428,9 +456,9 @@ function DashboardOvertimeContent() {
             prev.endDate !== endDate
         ) {
             resetPage();
-            prevFiltersRef.current = { search, filterStatus, filterScope, startDate, endDate };
+            prevFiltersRef.current = { filterEmployeeId, search, filterStatus, filterScope, startDate, endDate };
         }
-    }, [search, filterStatus, filterScope, startDate, endDate, resetPage]);
+    }, [filterEmployeeId, search, filterStatus, filterScope, startDate, endDate, resetPage]);
 
     const totalPages = Math.ceil(filtered.length / pageSize) || 1;
     const paginatedRequests = useMemo(() => {
@@ -482,6 +510,7 @@ function DashboardOvertimeContent() {
 
     const handleDatePreset = (preset: "all" | "this_month" | "last_month" | "this_year") => {
         setDatePreset(preset);
+        setSelectedMonth("");
         if (preset === "all") {
             setStartDate("");
             setEndDate("");
@@ -489,10 +518,12 @@ function DashboardOvertimeContent() {
             const range = getThisMonthRange();
             setStartDate(range.start);
             setEndDate(range.end);
+            setSelectedMonth(range.start.slice(0, 7));
         } else if (preset === "last_month") {
             const range = getLastMonthRange();
             setStartDate(range.start);
             setEndDate(range.end);
+            setSelectedMonth(range.start.slice(0, 7));
         } else {
             const range = getThisYearRange();
             setStartDate(range.start);
@@ -500,16 +531,38 @@ function DashboardOvertimeContent() {
         }
     };
 
+    const handleMonthPickerChange = (ym: string) => {
+        setSelectedMonth(ym);
+        const match = /^(\d{4})-(\d{2})$/.exec(ym);
+        if (!match) {
+            setStartDate("");
+            setEndDate("");
+            setDatePreset("all");
+            return;
+        }
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        setStartDate(`${match[1]}-${match[2]}-01`);
+        setEndDate(`${match[1]}-${match[2]}-${String(lastDay).padStart(2, "0")}`);
+        setDatePreset("month");
+    };
+
     const resetAllFilters = () => {
         setSearch("");
+        setFilterEmployeeId("all");
         setFilterStatus("all");
         setFilterScope("all");
         setStartDate("");
         setEndDate("");
+        setSelectedMonth("");
         setDatePreset("all");
     };
 
-    const hasActiveFilters = Boolean(search || filterStatus !== "all" || filterScope !== "all" || startDate || endDate);
+    const hasActiveFilters = Boolean(
+        filterEmployeeId !== "all" || search || filterStatus !== "all" || filterScope !== "all" || startDate || endDate,
+    );
+    const filteredEmployeeCount = useMemo(() => new Set(filtered.map((r) => r.employeeId)).size, [filtered]);
     const canHrDecideSelected = Boolean(selectedReq && !selectedReq.assignedManagerId && selectedReq.status === "pending");
     const canHrAckSelected = Boolean(
         selectedReq && selectedReq.assignedManagerId && selectedReq.status !== "pending" && !selectedReq.hrAcknowledgedAt,
@@ -518,6 +571,16 @@ function DashboardOvertimeContent() {
         Number.isFinite(approvedHoursInput) &&
         approvedHoursInput >= 0.1 &&
         approvedHoursInput <= OVERTIME_MAX_APPROVE_HOURS;
+    const hrDecisionPasal26Eval = useMemo(() => {
+        if (!canHrDecideSelected || !selectedReq || !isApprovedHoursValid) return null;
+        return evaluateOvertimePasal26Limits({
+            date: selectedReq.date,
+            hours: approvedHoursInput,
+            isHoliday: isHolidayInput,
+            existingRecords: requests.filter((r) => r.employeeId === selectedReq.employeeId),
+            excludeId: selectedReq.id,
+        });
+    }, [canHrDecideSelected, selectedReq, isApprovedHoursValid, approvedHoursInput, isHolidayInput, requests]);
     const hrDirectTotalCount = useMemo(
         () => requests.filter((r) => !r.assignedManagerId).length,
         [requests],
@@ -535,6 +598,36 @@ function DashboardOvertimeContent() {
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
                         Pantau perintah lembur atasan, tandai Diketahui HR, dan proses pengajuan lembur tanpa atasan langsung.
                     </p>
+                </div>
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => void handleExport("excel", false)}
+                        className="btn btn-secondary btn-sm"
+                        disabled={filtered.length === 0 || exportingFormat !== null || bulkProcessing}
+                        title={`Ekspor Excel per karyawan (${filteredEmployeeCount} orang, format sama dengan PDF + rumus PP 35/2021 siap edit manual)`}
+                    >
+                        {exportingFormat === "excel" ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                        )}
+                        Export Excel{filteredEmployeeCount > 0 ? ` (${filteredEmployeeCount} org)` : ""}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void handleExport("pdf", false)}
+                        className="btn btn-primary btn-sm"
+                        disabled={filtered.length === 0 || exportingFormat !== null || bulkProcessing}
+                        title={`Ekspor PDF per karyawan (${filteredEmployeeCount} orang, ${filtered.length} data sesuai filter aktif)`}
+                    >
+                        {exportingFormat === "pdf" ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                            <Download className="w-3.5 h-3.5" />
+                        )}
+                        Export PDF{filteredEmployeeCount > 0 ? ` (${filteredEmployeeCount} org)` : ""}
+                    </button>
                 </div>
             </div>
 
@@ -615,6 +708,19 @@ function DashboardOvertimeContent() {
                         />
                     </div>
                     <select
+                        className="form-select sm:w-64"
+                        value={filterEmployeeId}
+                        onChange={(e) => setFilterEmployeeId(e.target.value)}
+                        aria-label="Filter Karyawan"
+                    >
+                        <option value="all">Semua Karyawan ({employeeOptions.length})</option>
+                        {employeeOptions.map((emp) => (
+                            <option key={emp.employeeId} value={emp.employeeId}>
+                                {emp.name} ({emp.employeeId})
+                            </option>
+                        ))}
+                    </select>
+                    <select
                         className="form-select sm:w-44"
                         value={filterStatus}
                         onChange={(e) => setFilterStatus(e.target.value)}
@@ -629,14 +735,24 @@ function DashboardOvertimeContent() {
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border)]">
                     <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] mr-1">
                         <Calendar className="w-3.5 h-3.5" />
-                        <span>Tanggal:</span>
+                        <span>Per Bulan:</span>
                     </div>
+                    <input
+                        type="month"
+                        className="form-input !w-auto !py-1.5 text-xs"
+                        value={selectedMonth}
+                        onChange={(e) => handleMonthPickerChange(e.target.value)}
+                        title="Pilih Bulan Tertentu"
+                        aria-label="Filter Bulan"
+                    />
+                    <span className="text-xs text-[var(--text-muted)] ml-1">Rentang:</span>
                     <input
                         type="date"
                         className="form-input !w-auto !py-1.5 text-xs"
                         value={startDate}
                         onChange={(e) => {
                             setStartDate(e.target.value);
+                            setSelectedMonth("");
                             setDatePreset("custom");
                         }}
                         title="Tanggal Mulai"
@@ -648,14 +764,16 @@ function DashboardOvertimeContent() {
                         value={endDate}
                         onChange={(e) => {
                             setEndDate(e.target.value);
+                            setSelectedMonth("");
                             setDatePreset("custom");
                         }}
                         title="Tanggal Akhir"
                     />
 
-                    <div className="flex items-center gap-1 ml-1">
+                    <div className="flex flex-wrap items-center gap-1 ml-1">
                         {(
                             [
+                                { key: "all", label: "Semua" },
                                 { key: "this_month", label: "Bulan Ini" },
                                 { key: "last_month", label: "Bulan Lalu" },
                                 { key: "this_year", label: "Tahun Ini" },
@@ -895,14 +1013,14 @@ function DashboardOvertimeContent() {
 
             {/* Bulk Action Bar */}
             <BulkActionBar
-                selectedCount={selectedIds.size}
+                selectedCount={activeSelectedCount}
                 totalCount={filtered.length}
                 allSelected={isAllFilteredSelected}
                 onSelectAll={selectAllFiltered}
                 onClearSelection={clearSelection}
                 itemLabel="lembur"
                 subtitle={
-                    selectedIds.size > 0
+                    activeSelectedCount > 0
                         ? `${selectedPendingHrDirect.length} perlu ACC HR · ${selectedUnacknowledged.length} belum diketahui`
                         : undefined
                 }
@@ -911,7 +1029,7 @@ function DashboardOvertimeContent() {
                     <button
                         type="button"
                         onClick={() => void handleAcknowledge(selectedUnacknowledged.map((r) => r.id))}
-                        disabled={bulkProcessing}
+                        disabled={bulkProcessing || exportingFormat !== null}
                         className="btn btn-sm !bg-indigo-600 hover:!bg-indigo-700 !text-white !border-0 flex items-center gap-1.5"
                     >
                         {bulkProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCheck className="w-3.5 h-3.5" />}
@@ -923,7 +1041,7 @@ function DashboardOvertimeContent() {
                         <button
                             type="button"
                             onClick={() => void handleBulkStatusUpdate("approved")}
-                            disabled={bulkProcessing}
+                            disabled={bulkProcessing || exportingFormat !== null}
                             className="btn btn-sm !bg-emerald-600 hover:!bg-emerald-700 !text-white !border-0 flex items-center gap-1.5"
                         >
                             {bulkProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
@@ -932,7 +1050,7 @@ function DashboardOvertimeContent() {
                         <button
                             type="button"
                             onClick={() => void handleBulkStatusUpdate("rejected")}
-                            disabled={bulkProcessing}
+                            disabled={bulkProcessing || exportingFormat !== null}
                             className="btn btn-sm !bg-red-600 hover:!bg-red-700 !text-white !border-0 flex items-center gap-1.5"
                         >
                             {bulkProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
@@ -942,12 +1060,29 @@ function DashboardOvertimeContent() {
                 )}
                 <button
                     type="button"
-                    onClick={handleBulkExportExcel}
-                    disabled={bulkProcessing}
-                    className="btn btn-sm !bg-blue-600 hover:!bg-blue-700 !text-white !border-0 flex items-center gap-1.5"
+                    onClick={() => void handleExport("pdf", true)}
+                    disabled={bulkProcessing || exportingFormat !== null}
+                    className="btn btn-primary btn-sm flex items-center gap-1.5 disabled:opacity-60"
                 >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    Export Excel
+                    {exportingFormat === "pdf" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                        <Download className="w-3.5 h-3.5" />
+                    )}
+                    Ekspor PDF ({activeSelectedCount})
+                </button>
+                <button
+                    type="button"
+                    onClick={() => void handleExport("excel", true)}
+                    disabled={bulkProcessing || exportingFormat !== null}
+                    className="btn btn-secondary btn-sm flex items-center gap-1.5 border border-[var(--border)] disabled:opacity-60"
+                >
+                    {exportingFormat === "excel" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                    )}
+                    Ekspor Excel ({activeSelectedCount})
                 </button>
             </BulkActionBar>
 
@@ -1040,9 +1175,10 @@ function DashboardOvertimeContent() {
                                 </p>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[var(--secondary)]/50">
-                                <p className="text-[var(--text-muted)]">Durasi & Upah</p>
+                                <p className="text-[var(--text-muted)]">Durasi &amp; Upah</p>
                                 <p className="font-semibold text-[var(--text-primary)] mt-0.5">
                                     {selectedReq.approvedHours ?? selectedReq.hours} jam
+                                    {selectedReq.workDaySystem ? ` · ${selectedReq.workDaySystem} hari kerja` : ""}
                                     {selectedReq.overtimePay > 0 ? ` · ${fmtCurrency(selectedReq.overtimePay)}` : ""}
                                 </p>
                             </div>
@@ -1102,6 +1238,15 @@ function DashboardOvertimeContent() {
                                         </label>
                                     </div>
                                 </div>
+                                {hrDecisionPasal26Eval && hrDecisionPasal26Eval.warnings.length > 0 && (
+                                    <NoticeBox kind="warning">
+                                        <ul className="list-disc pl-4 space-y-0.5">
+                                            {hrDecisionPasal26Eval.warnings.map((msg) => (
+                                                <li key={msg}>{msg}</li>
+                                            ))}
+                                        </ul>
+                                    </NoticeBox>
+                                )}
                                 <div className="form-group">
                                     <label className="form-label">Catatan Keputusan (Opsional)</label>
                                     <textarea

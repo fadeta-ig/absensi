@@ -48,6 +48,8 @@ import {
     createManagerAssignedOvertimes,
     createOvertimeRequest,
     deleteOvertimeRequest,
+    getManagerOvertimeRequests,
+    getOvertimeRequests,
     updateOvertimeRequest,
 } from "@/lib/services/overtimeService";
 import {
@@ -488,6 +490,95 @@ describe("Overtime 3-Flow Manager & HR Workflow", () => {
             expect(getOvertimeApprovalStatusLabel({ status: "pending", assignedManagerId: null })).toBe("Menunggu HR");
             expect(getOvertimeHrAcknowledgeLabel({ status: "approved", assignedManagerId: "MGR1", hrAcknowledgedAt: null })).toBe("Belum Diketahui HR");
             expect(getOvertimeHrAcknowledgeLabel({ status: "approved", assignedManagerId: null, hrAcknowledgedAt: null })).toBe("Ditangani HR");
+        });
+
+        it("computes PP 35/2021 pay using 6-day shift shortest workday + active earning allowances, and never leaks wage basis to managers", async () => {
+            const sixDayShift = {
+                id: "shift-op",
+                name: "Operational",
+                days: [
+                    { dayOfWeek: 0, startTime: "08:00", endTime: "16:00", isOff: true },
+                    { dayOfWeek: 1, startTime: "08:00", endTime: "16:00", isOff: false },
+                    { dayOfWeek: 2, startTime: "08:00", endTime: "16:00", isOff: false },
+                    { dayOfWeek: 3, startTime: "08:00", endTime: "16:00", isOff: false },
+                    { dayOfWeek: 4, startTime: "08:00", endTime: "16:00", isOff: false },
+                    { dayOfWeek: 5, startTime: "08:00", endTime: "16:00", isOff: false },
+                    { dayOfWeek: 6, startTime: "08:00", endTime: "13:00", isOff: false },
+                ],
+            };
+
+            // 2026-12-19 = Sabtu (hari terpendek). Basic 4.190.000 + Tunjangan Tetap 1.000.000 = 5.190.000 -> 30.000/jam.
+            // 7 jam hari libur pada hari kerja terpendek = 5*2 + 1*3 + 1*4 = 17 * 30.000 = 510.000
+            mocks.employeeFindUnique
+                .mockResolvedValueOnce({
+                    basicSalary: 4_190_000,
+                    name: "Andi Operational",
+                    isActive: true,
+                    shift: sixDayShift,
+                    payrollComponents: [
+                        { amount: 1_000_000, component: { type: "earning", isActive: true } },
+                        { amount: 250_000, component: { type: "deduction", isActive: true } },
+                    ],
+                })
+                .mockResolvedValueOnce({ managerId: null, manager: null });
+
+            mocks.overtimeCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) =>
+                makeDbRow({
+                    ...data,
+                    id: "ot-pp35-short",
+                    employee: {
+                        id: "uuid-op",
+                        name: "Andi Operational",
+                        employeeId: "ID-OP-01",
+                        basicSalary: 4_190_000,
+                        departmentRel: { name: "Operasional" },
+                        positionRel: { name: "Operator" },
+                        shift: sixDayShift,
+                        payrollComponents: [{ amount: 1_000_000, component: { type: "earning", isActive: true } }],
+                    },
+                }),
+            );
+
+            const created = await createOvertimeRequest(
+                {
+                    employeeId: "ID-OP-01",
+                    date: "2026-12-19",
+                    startTime: "08:00",
+                    endTime: "15:00",
+                    reason: "Produksi hari libur di Sabtu",
+                    isHoliday: true,
+                },
+                empActor,
+            );
+            expect(created.overtimePay).toBe(510_000);
+            expect(created.workDaySystem).toBe(6);
+            expect(created.isShortestWorkday).toBe(true);
+
+            // HR query exposes monthlySalaryBasis, whereas Manager query MUST NOT expose it
+            const rowWithShift = makeDbRow({
+                id: "ot-pp35-short",
+                date: new Date("2026-12-19T00:00:00.000Z"),
+                employee: {
+                    id: "uuid-op",
+                    name: "Andi Operational",
+                    employeeId: "ID-OP-01",
+                    basicSalary: 4_190_000,
+                    departmentRel: { name: "Operasional" },
+                    positionRel: { name: "Operator" },
+                    shift: sixDayShift,
+                    payrollComponents: [{ amount: 1_000_000, component: { type: "earning", isActive: true } }],
+                },
+            });
+            mocks.overtimeFindMany.mockResolvedValueOnce([rowWithShift]).mockResolvedValueOnce([rowWithShift]);
+
+            const hrRows = await getOvertimeRequests(undefined, { includeWageBasis: true });
+            expect(hrRows[0].monthlySalaryBasis).toBe(5_190_000);
+            expect(hrRows[0].workDaySystem).toBe(6);
+            expect(hrRows[0].isShortestWorkday).toBe(true);
+
+            const mgrRows = await getManagerOvertimeRequests("ID-25040046");
+            expect(mgrRows[0].monthlySalaryBasis).toBeUndefined();
+            expect(mgrRows[0].workDaySystem).toBe(6);
         });
     });
 });

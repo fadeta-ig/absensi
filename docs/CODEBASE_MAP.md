@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta repository dan lokasi implementation penting.  
 > **Source of Truth**: Struktur file dan direktori aktual repository.  
-> **Last Verified**: 2026-12-27
+> **Last Verified**: 2026-12-28
 
 Dokumen ini menyediakan peta mental komprehensif mengenai struktur repository, batas-batas modul, tanggung jawab layer, dan lokasi file implementasi penting bagi AI agent dan pengembang.
 
@@ -96,6 +96,8 @@ hriswig/
 - **Important Files**:
   - `src/app/dashboard/employees/page.tsx`: Katalog dan tabel direktori karyawan.
   - `src/app/dashboard/attendance/page.tsx` & `exportAttendance.ts`: Monitoring presensi harian, rekap kehadiran, dan helper ekspor Excel/PDF lazy-loaded terpusat (termasuk bulk export `BulkActionBar` di tab Log, Belum Hadir, dan Koreksi).
+  - `src/app/dashboard/overtime/page.tsx` & `exportOvertime.ts`: Manajemen perintah/pengajuan lembur HR (3 alur + `StepperTimeline` + Tandai Diketahui HR, filter Karyawan, Per Bulan, & Rentang Tanggal, peringatan non-blocking Pasal 26) serta helper ekspor **PDF & Excel per karyawan berformat identik** (A4 Landscape, 1 karyawan = 1 halaman PDF / 1 worksheet `ExcelJS` dengan blok `Nama`/`Jabatan`/`Skema Kerja`, merge vertikal `Upah per Bulan`/`Upah per Jam`, sub-kolom `Perhitungan Lembur Hari Kerja` `1`/`2-dst` & `Hari Libur` adaptif 6 hari `1-7`/`8`/`9-dst` atau 5 hari `1-8`/`9`/`10-dst` termasuk hari terpendek, `TOTAL JAM LEMBUR`, pengisian otomatis nominal Rp PP 35/2021 jika gaji master > 0 atau dikosongkan jika gaji = 0, serta rumus Excel aktif PP 35/2021 siap edit manual) secara lazy-loaded melalui tombol header maupun `BulkActionBar` (seleksi tersinkron dengan filter aktif).
+  - `src/app/dashboard/overtime-calculator/page.tsx`: Simulasi kalkulator lembur penuh PP No. 35 Tahun 2021 (Pasal 26–33: upah bulanan + aturan lantai 75% tunjangan tidak tetap, upah harian ×25/×21, satuan hasil vs UMK/UMP, hari kerja terpendek 6 hari, serta breakdown per tier & per jam) berbagi engine tunggal `overtimeCalcService.ts`.
   - `src/app/dashboard/payroll/page.tsx`: Pemrosesan dan penerbitan slip gaji bulanan.
   - `src/app/dashboard/users/page.tsx`: Manajemen akun login sistem dan role RBAC.
   - `src/app/dashboard/capa-settings/page.tsx`: Pengaturan daftar akun Tim QA/APJ & Kepala Bagian Quality untuk modul CAPA Internal (`WIG001` / `user.manage`) — saat ini terkunci (`CapaComingSoonCard`) oleh `CAPA_INTERNAL_ENABLED = false`.
@@ -198,7 +200,7 @@ hriswig/
 - **Important Files**:
   - `attendanceService.ts`: Validasi presensi 3-faktor dan persistensi `AttendanceRecord`.
   - `attendanceAbsentResolver.ts`: Klasifikasi status ketidakhadiran karyawan (cuti, libur shift, libur nasional, dan alpa/belum hadir).
-  - `overtimeCalcService.ts` & `overtimeService.ts`: Perhitungan jam lembur dan nominal upah.
+  - `overtimeCalcService.ts` & `overtimeService.ts`: Engine murni PP No. 35 Tahun 2021 (Pasal 26–33: dasar upah bulanan/75%/harian/satuan hasil, deteksi shift 5 vs 6 hari kerja & hari kerja terpendek, tarif & tier breakdown, peringatan non-blocking Pasal 26) serta layanan persistensi lembur 3 alur dengan batch shift resolver (zero N+1) dan pembatasan privasi `monthlySalaryBasis` khusus HR.
   - `pph21Service.ts`: Perhitungan pajak bulanan berbasis tabel TER Kategori A, B, C.
   - `bpjsService.ts`: Perhitungan pemotongan iuran BPJS Kesehatan dan Ketenagakerjaan.
   - `assetService.ts`: Siklus hidup aset, mutasi, inspeksi, dan dokumen BAST.

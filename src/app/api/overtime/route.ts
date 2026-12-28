@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
         }
 
         if (canManageHr(session) || session.role === "hr") {
-            const overtime = await getOvertimeRequests();
+            const overtime = await getOvertimeRequests(undefined, { includeWageBasis: true });
             return NextResponse.json(overtime, { headers: OVERTIME_NO_STORE_HEADERS });
         }
 

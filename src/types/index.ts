@@ -345,6 +345,10 @@ export type OvertimeRequest = {
     approvedHours?: number | null;
     isHoliday: boolean;
     overtimePay: number;
+    workDaySystem?: 5 | 6;
+    isShortestWorkday?: boolean;
+    /** Dasar upah bulanan lembur (gaji pokok + tunjangan tetap). Hanya dikirim ke portal HR. */
+    monthlySalaryBasis?: number;
     reason: string;
     status: "pending" | "approved" | "rejected";
     createdByEmployeeId?: string | null;

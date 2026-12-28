@@ -3,7 +3,13 @@ import { OvertimeRequest, OvertimeSource } from "@/types";
 import { Prisma } from "@prisma/client";
 import { toDateString, toTimeString } from "@/lib/utils";
 import { addCalendarDays, isValidCalendarDate, toUTCDateKey, wibDateTimeToDate } from "@/lib/timezone";
-import { calculateOvertimePay } from "./overtimeCalcService";
+import {
+    calculateOvertimePay,
+    deriveShiftWorkDayContext,
+    resolveOvertimeBaseMonthlyWage,
+    type OvertimeShiftDayLike,
+    type WorkDaySystem,
+} from "./overtimeCalcService";
 import {
     calculateOvertimeDurationHours,
     OVERTIME_MAX_APPROVE_HOURS,
@@ -110,6 +116,13 @@ export interface DeletedOvertimeResult {
 
 // ─── Internal Helpers ─────────────────────────────────────────
 
+const SHIFT_DAYS_SELECT = {
+    dayOfWeek: true,
+    startTime: true,
+    endTime: true,
+    isOff: true,
+} as const;
+
 const OVERTIME_STANDARD_INCLUDE = {
     employee: {
         select: {
@@ -118,6 +131,51 @@ const OVERTIME_STANDARD_INCLUDE = {
             employeeId: true,
             departmentRel: { select: { name: true } },
             positionRel: { select: { name: true } },
+            shift: {
+                select: {
+                    id: true,
+                    name: true,
+                    days: { select: SHIFT_DAYS_SELECT },
+                },
+            },
+        },
+    },
+    assignedManager: {
+        select: {
+            employeeId: true,
+            name: true,
+            isActive: true,
+        },
+    },
+} as const;
+
+const OVERTIME_HR_INCLUDE = {
+    employee: {
+        select: {
+            id: true,
+            name: true,
+            employeeId: true,
+            basicSalary: true,
+            departmentRel: { select: { name: true } },
+            positionRel: { select: { name: true } },
+            shift: {
+                select: {
+                    id: true,
+                    name: true,
+                    days: { select: SHIFT_DAYS_SELECT },
+                },
+            },
+            payrollComponents: {
+                select: {
+                    amount: true,
+                    component: {
+                        select: {
+                            type: true,
+                            isActive: true,
+                        },
+                    },
+                },
+            },
         },
     },
     assignedManager: {
@@ -132,6 +190,113 @@ const OVERTIME_STANDARD_INCLUDE = {
 type OvertimeRowWithRelations = Prisma.OvertimeRequestGetPayload<{
     include: typeof OVERTIME_STANDARD_INCLUDE;
 }>;
+
+type OvertimeRowWithHrRelations = Prisma.OvertimeRequestGetPayload<{
+    include: typeof OVERTIME_HR_INCLUDE;
+}>;
+
+interface EmployeeWageLike {
+    basicSalary?: number | null;
+    payrollComponents?: ReadonlyArray<{
+        amount: number;
+        component?: { type?: string | null; isActive?: boolean | null } | null;
+    }> | null;
+}
+
+function computeEmployeeMonthlyWageBasis(employee?: EmployeeWageLike | null): number {
+    if (!employee) return 0;
+    const basicSalary = typeof employee.basicSalary === "number" && Number.isFinite(employee.basicSalary)
+        ? employee.basicSalary
+        : 0;
+    let fixedAllowances = 0;
+    if (Array.isArray(employee.payrollComponents)) {
+        for (const pc of employee.payrollComponents) {
+            if (
+                pc &&
+                typeof pc.amount === "number" &&
+                pc.amount > 0 &&
+                pc.component?.type === "earning" &&
+                pc.component?.isActive !== false
+            ) {
+                fixedAllowances += pc.amount;
+            }
+        }
+    }
+    return resolveOvertimeBaseMonthlyWage({
+        mode: "monthly",
+        basicSalary,
+        fixedAllowances,
+    }).baseMonthlyWage;
+}
+
+interface ShiftAssignmentRowLike {
+    employeeId: string;
+    effectiveFrom: Date;
+    effectiveTo: Date | null;
+    shift?: { days?: OvertimeShiftDayLike[] | null } | null;
+}
+
+async function resolveShiftDaysForOvertimeDate(
+    tx: Prisma.TransactionClient | typeof prisma,
+    employeeId: string,
+    dateStr: string,
+    fallbackShiftDays?: readonly OvertimeShiftDayLike[] | null,
+    defaultShiftCache?: { loaded: boolean; days: readonly OvertimeShiftDayLike[] | null },
+): Promise<readonly OvertimeShiftDayLike[] | null> {
+    const shiftAssignmentDelegate = (tx as unknown as {
+        shiftAssignment?: {
+            findMany?: (args: Record<string, unknown>) => Promise<ShiftAssignmentRowLike[]>;
+        };
+    }).shiftAssignment;
+
+    if (typeof shiftAssignmentDelegate?.findMany === "function") {
+        const keyDate = toUTCDateKey(dateStr);
+        const rows = await shiftAssignmentDelegate.findMany({
+            where: {
+                employeeId,
+                effectiveFrom: { lte: keyDate },
+                OR: [{ effectiveTo: null }, { effectiveTo: { gt: keyDate } }],
+            },
+            orderBy: { effectiveFrom: "desc" },
+            include: { shift: { select: { days: { select: SHIFT_DAYS_SELECT } } } },
+        });
+        const assignedDays = Array.isArray(rows) ? rows[0]?.shift?.days : null;
+        if (assignedDays && assignedDays.length > 0) {
+            return assignedDays;
+        }
+    }
+
+    if (fallbackShiftDays && fallbackShiftDays.length > 0) {
+        return fallbackShiftDays;
+    }
+
+    const workShiftDelegate = (tx as unknown as {
+        workShift?: {
+            findFirst?: (args: Record<string, unknown>) => Promise<{ days?: OvertimeShiftDayLike[] | null } | null>;
+        };
+    }).workShift;
+
+    if (typeof workShiftDelegate?.findFirst === "function") {
+        if (defaultShiftCache) {
+            if (!defaultShiftCache.loaded) {
+                const def = await workShiftDelegate.findFirst({
+                    where: { isDefault: true },
+                    select: { days: { select: SHIFT_DAYS_SELECT } },
+                });
+                defaultShiftCache.days = def?.days ?? null;
+                defaultShiftCache.loaded = true;
+            }
+            return defaultShiftCache.days;
+        }
+        const def = await workShiftDelegate.findFirst({
+            where: { isDefault: true },
+            select: { days: { select: SHIFT_DAYS_SELECT } },
+        });
+        return def?.days ?? null;
+    }
+
+    return null;
+}
 
 function toIsoOrNull(value: Date | string | null | undefined): string | null {
     if (!value) return null;
@@ -183,10 +348,30 @@ function toOvertimeRequest(
     };
 }
 
-function toOvertimeWithEmployee(row: OvertimeRowWithRelations): OvertimeRequestWithEmployee {
+function toOvertimeWithEmployee(
+    row: OvertimeRowWithRelations | OvertimeRowWithHrRelations,
+    meta?: {
+        workDaySystem?: WorkDaySystem;
+        isShortestWorkday?: boolean;
+        monthlySalaryBasis?: number;
+    },
+): OvertimeRequestWithEmployee {
     const base = toOvertimeRequest(row);
+    const shiftCtx = meta?.workDaySystem !== undefined
+        ? {
+            workDaySystem: meta.workDaySystem,
+            isShortestWorkday: Boolean(meta.isShortestWorkday),
+        }
+        : deriveShiftWorkDayContext(
+            (row.employee as { shift?: { days?: OvertimeShiftDayLike[] } | null } | null)?.shift?.days,
+            base.date,
+        );
+
     return {
         ...base,
+        workDaySystem: shiftCtx.workDaySystem,
+        isShortestWorkday: shiftCtx.isShortestWorkday,
+        ...(meta?.monthlySalaryBasis !== undefined ? { monthlySalaryBasis: meta.monthlySalaryBasis } : {}),
         employee: row.employee
             ? {
                 id: row.employee.id,
@@ -231,25 +416,125 @@ function buildWibTimestamps(
     };
 }
 
-function computePayFromBasicSalary(basicSalary: number, hours: number, isHoliday: boolean): number {
-    if (basicSalary <= 0 || hours <= 0) return 0;
+function computePayFromWageBasis(
+    monthlySalary: number,
+    hours: number,
+    isHoliday: boolean,
+    workDaySystem: WorkDaySystem = 5,
+    isShortestWorkday = false,
+): number {
+    if (monthlySalary <= 0 || hours <= 0) return 0;
     return calculateOvertimePay({
-        monthlySalary: basicSalary,
+        monthlySalary,
         hours,
         isHoliday,
-        workDaySystem: 5,
+        workDaySystem,
+        isShortestWorkday,
     }).totalPay;
 }
 
 // ─── Query Functions ──────────────────────────────────────────
 
-export async function getOvertimeRequests(employeeId?: string): Promise<OvertimeRequestWithEmployee[]> {
+async function enrichOvertimeRowsWithShiftAndWage(
+    rows: Array<OvertimeRowWithRelations | OvertimeRowWithHrRelations>,
+    includeWageBasis: boolean,
+): Promise<OvertimeRequestWithEmployee[]> {
+    if (rows.length === 0) return [];
+
+    // Batch-resolve ShiftAssignment untuk seluruh karyawan/rentang tanggal (zero N+1)
+    const assignmentsByEmployee = new Map<string, ShiftAssignmentRowLike[]>();
+    const shiftAssignmentDelegate = (prisma as unknown as {
+        shiftAssignment?: {
+            findMany?: (args: Record<string, unknown>) => Promise<ShiftAssignmentRowLike[]>;
+        };
+    }).shiftAssignment;
+
+    if (typeof shiftAssignmentDelegate?.findMany === "function") {
+        const employeeIds = Array.from(new Set(rows.map((r) => r.employeeId)));
+        let minDate = rows[0].date;
+        let maxDate = rows[0].date;
+        for (const r of rows) {
+            if (r.date < minDate) minDate = r.date;
+            if (r.date > maxDate) maxDate = r.date;
+        }
+        const assignmentRows = await shiftAssignmentDelegate.findMany({
+            where: {
+                employeeId: { in: employeeIds },
+                effectiveFrom: { lte: maxDate },
+                OR: [{ effectiveTo: null }, { effectiveTo: { gt: minDate } }],
+            },
+            orderBy: { effectiveFrom: "desc" },
+            include: { shift: { select: { days: { select: SHIFT_DAYS_SELECT } } } },
+        });
+        if (Array.isArray(assignmentRows)) {
+            for (const a of assignmentRows) {
+                const list = assignmentsByEmployee.get(a.employeeId) ?? [];
+                list.push(a);
+                assignmentsByEmployee.set(a.employeeId, list);
+            }
+        }
+    }
+
+    let defaultShiftDays: readonly OvertimeShiftDayLike[] | null | undefined;
+    const workShiftDelegate = (prisma as unknown as {
+        workShift?: {
+            findFirst?: (args: Record<string, unknown>) => Promise<{ days?: OvertimeShiftDayLike[] | null } | null>;
+        };
+    }).workShift;
+
+    const results: OvertimeRequestWithEmployee[] = [];
+    for (const row of rows) {
+        const dateStr = toDateString(row.date);
+        const keyDate = toUTCDateKey(dateStr);
+        const empAssignments = assignmentsByEmployee.get(row.employeeId) ?? [];
+        const covering = empAssignments.find(
+            (a) => a.effectiveFrom <= keyDate && (!a.effectiveTo || keyDate < a.effectiveTo),
+        );
+
+        let effectiveDays: readonly OvertimeShiftDayLike[] | null | undefined =
+            covering?.shift?.days && covering.shift.days.length > 0
+                ? covering.shift.days
+                : (row.employee as { shift?: { days?: OvertimeShiftDayLike[] } | null } | null)?.shift?.days;
+
+        if ((!effectiveDays || effectiveDays.length === 0) && typeof workShiftDelegate?.findFirst === "function") {
+            if (defaultShiftDays === undefined) {
+                const def = await workShiftDelegate.findFirst({
+                    where: { isDefault: true },
+                    select: { days: { select: SHIFT_DAYS_SELECT } },
+                });
+                defaultShiftDays = def?.days ?? null;
+            }
+            effectiveDays = defaultShiftDays;
+        }
+
+        const shiftCtx = deriveShiftWorkDayContext(effectiveDays, dateStr);
+        const monthlySalaryBasis = includeWageBasis
+            ? computeEmployeeMonthlyWageBasis(row.employee as EmployeeWageLike | null)
+            : undefined;
+
+        results.push(
+            toOvertimeWithEmployee(row, {
+                workDaySystem: shiftCtx.workDaySystem,
+                isShortestWorkday: shiftCtx.isShortestWorkday,
+                monthlySalaryBasis,
+            }),
+        );
+    }
+
+    return results;
+}
+
+export async function getOvertimeRequests(
+    employeeId?: string,
+    options?: { includeWageBasis?: boolean },
+): Promise<OvertimeRequestWithEmployee[]> {
+    const includeWageBasis = Boolean(options?.includeWageBasis);
     const rows = await prisma.overtimeRequest.findMany({
         where: employeeId ? { employeeId } : undefined,
-        include: OVERTIME_STANDARD_INCLUDE,
+        include: includeWageBasis ? OVERTIME_HR_INCLUDE : OVERTIME_STANDARD_INCLUDE,
         orderBy: { createdAt: "desc" },
     });
-    return rows.map((row) => toOvertimeWithEmployee(row));
+    return enrichOvertimeRowsWithShiftAndWage(rows, includeWageBasis);
 }
 
 export async function getOvertimeRequestById(id: string): Promise<OvertimeRequest | undefined> {
@@ -285,8 +570,9 @@ export async function getManagerOvertimeRequests(
         orderBy: { createdAt: "desc" },
     });
 
-    return rows.map((row) => ({
-        ...toOvertimeWithEmployee(row),
+    const enriched = await enrichOvertimeRowsWithShiftAndWage(rows, false);
+    return enriched.map((row) => ({
+        ...row,
         canDecide:
             row.status === "pending" &&
             row.assignedManagerId === managerEmployeeId &&
@@ -343,14 +629,39 @@ export async function createOvertimeRequest(
     const runCreate = async (tx: Prisma.TransactionClient | typeof prisma): Promise<OvertimeRequestWithEmployee> => {
         const employee = await tx.employee.findUnique({
             where: { employeeId: input.employeeId },
-            select: { basicSalary: true, name: true, isActive: true },
+            select: {
+                basicSalary: true,
+                name: true,
+                isActive: true,
+                shift: { select: { days: { select: SHIFT_DAYS_SELECT } } },
+                payrollComponents: {
+                    select: {
+                        amount: true,
+                        component: { select: { type: true, isActive: true } },
+                    },
+                },
+            },
         });
         if (!employee || !employee.isActive) {
             throw new OvertimeForbiddenError("Data karyawan tidak aktif atau tidak ditemukan.");
         }
 
         const assignedManagerId = await resolveActiveAssignedManagerId(tx, input.employeeId);
-        const overtimePay = computePayFromBasicSalary(employee.basicSalary, hours, isHoliday);
+        const shiftDays = await resolveShiftDaysForOvertimeDate(
+            tx,
+            input.employeeId,
+            input.date,
+            employee.shift?.days,
+        );
+        const { workDaySystem, isShortestWorkday } = deriveShiftWorkDayContext(shiftDays, input.date);
+        const wageBasis = computeEmployeeMonthlyWageBasis(employee);
+        const overtimePay = computePayFromWageBasis(
+            wageBasis,
+            hours,
+            isHoliday,
+            workDaySystem,
+            isShortestWorkday,
+        );
 
         const row = await tx.overtimeRequest.create({
             data: {
@@ -421,6 +732,13 @@ export async function createManagerAssignedOvertimes(
                 isActive: true,
                 managerId: true,
                 basicSalary: true,
+                shift: { select: { days: { select: SHIFT_DAYS_SELECT } } },
+                payrollComponents: {
+                    select: {
+                        amount: true,
+                        component: { select: { type: true, isActive: true } },
+                    },
+                },
             },
         });
 
@@ -439,11 +757,27 @@ export async function createManagerAssignedOvertimes(
         }
 
         const now = new Date();
+        const defaultShiftCache = { loaded: false, days: null as readonly OvertimeShiftDayLike[] | null };
         const created: OvertimeRequestWithEmployee[] = [];
 
         for (const targetId of uniqueEmployeeIds) {
             const emp = targetMap.get(targetId)!;
-            const overtimePay = computePayFromBasicSalary(emp.basicSalary, hours, isHoliday);
+            const shiftDays = await resolveShiftDaysForOvertimeDate(
+                tx,
+                emp.employeeId,
+                input.date,
+                emp.shift?.days,
+                defaultShiftCache,
+            );
+            const { workDaySystem, isShortestWorkday } = deriveShiftWorkDayContext(shiftDays, input.date);
+            const wageBasis = computeEmployeeMonthlyWageBasis(emp);
+            const overtimePay = computePayFromWageBasis(
+                wageBasis,
+                hours,
+                isHoliday,
+                workDaySystem,
+                isShortestWorkday,
+            );
             const row = await tx.overtimeRequest.create({
                 data: {
                     employeeId: emp.employeeId,
@@ -507,6 +841,13 @@ export async function updateOvertimeRequest(
                         basicSalary: true,
                         departmentRel: { select: { name: true } },
                         positionRel: { select: { name: true } },
+                        shift: { select: { days: { select: SHIFT_DAYS_SELECT } } },
+                        payrollComponents: {
+                            select: {
+                                amount: true,
+                                component: { select: { type: true, isActive: true } },
+                            },
+                        },
                     },
                 },
                 assignedManager: {
@@ -585,10 +926,35 @@ export async function updateOvertimeRequest(
         let nextApprovedHours: number | null | undefined;
         let nextOvertimePay: number | undefined;
 
+        const needsPayRecalc =
+            nextStatus === "approved" ||
+            (nextStatus !== "rejected" && (isScheduleChanged || data.isHoliday !== undefined));
+
+        let resolvedWorkDaySystem: WorkDaySystem = 5;
+        let resolvedIsShortestWorkday = false;
+        if (needsPayRecalc) {
+            const shiftDays = await resolveShiftDaysForOvertimeDate(
+                tx,
+                existing.employeeId,
+                effectiveDateStr,
+                existing.employee.shift?.days,
+            );
+            const ctx = deriveShiftWorkDayContext(shiftDays, effectiveDateStr);
+            resolvedWorkDaySystem = ctx.workDaySystem;
+            resolvedIsShortestWorkday = ctx.isShortestWorkday;
+        }
+        const existingWageBasis = computeEmployeeMonthlyWageBasis(existing.employee);
+
         if (nextStatus === "approved") {
             const approvedHrs = data.approvedHours ?? existing.approvedHours ?? baseHours;
             nextApprovedHours = approvedHrs;
-            nextOvertimePay = computePayFromBasicSalary(existing.employee.basicSalary, approvedHrs, nextIsHoliday);
+            nextOvertimePay = computePayFromWageBasis(
+                existingWageBasis,
+                approvedHrs,
+                nextIsHoliday,
+                resolvedWorkDaySystem,
+                resolvedIsShortestWorkday,
+            );
         } else if (nextStatus === "rejected") {
             nextApprovedHours = null;
             nextOvertimePay = 0;
@@ -596,7 +962,13 @@ export async function updateOvertimeRequest(
             const estimateHours = existing.status === "approved"
                 ? (existing.approvedHours ?? baseHours)
                 : baseHours;
-            nextOvertimePay = computePayFromBasicSalary(existing.employee.basicSalary, estimateHours, nextIsHoliday);
+            nextOvertimePay = computePayFromWageBasis(
+                existingWageBasis,
+                estimateHours,
+                nextIsHoliday,
+                resolvedWorkDaySystem,
+                resolvedIsShortestWorkday,
+            );
         }
 
         const decidedAtNow = isDecisionTransition ? new Date() : undefined;

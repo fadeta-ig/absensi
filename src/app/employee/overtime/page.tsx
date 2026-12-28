@@ -29,6 +29,7 @@ import {
     getOvertimeStatusTone,
     OVERTIME_MAX_CREATE_HOURS,
 } from "@/lib/constants/overtimeLabels";
+import { evaluateOvertimePasal26Limits } from "@/lib/services/overtimeCalcService";
 
 interface OvertimeRequest {
     id: string;
@@ -184,6 +185,16 @@ export default function EmployeeOvertimePage() {
             : durationPreview > OVERTIME_MAX_CREATE_HOURS
                 ? `Maksimal durasi lembur ${OVERTIME_MAX_CREATE_HOURS} jam per hari.`
                 : "";
+
+    const pasal26Eval = useMemo(() => {
+        if (durationError || !form.date) return null;
+        return evaluateOvertimePasal26Limits({
+            date: form.date,
+            hours: durationPreview,
+            isHoliday: form.isHoliday,
+            existingRecords: requests,
+        });
+    }, [durationError, form.date, durationPreview, form.isHoliday, requests]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -513,9 +524,20 @@ export default function EmployeeOvertimePage() {
                     {durationError ? (
                         <NoticeBox kind="warning">{durationError}</NoticeBox>
                     ) : (
-                        <p className="text-xs text-[var(--text-secondary)]">
-                            Estimasi durasi: <strong className="text-[var(--text-primary)]">{durationPreview} jam</strong>
-                        </p>
+                        <div className="space-y-2">
+                            <p className="text-xs text-[var(--text-secondary)]">
+                                Estimasi durasi: <strong className="text-[var(--text-primary)]">{durationPreview} jam</strong>
+                            </p>
+                            {pasal26Eval && pasal26Eval.warnings.length > 0 && (
+                                <NoticeBox kind="warning">
+                                    <ul className="list-disc pl-4 space-y-0.5">
+                                        {pasal26Eval.warnings.map((msg) => (
+                                            <li key={msg}>{msg}</li>
+                                        ))}
+                                    </ul>
+                                </NoticeBox>
+                            )}
+                        </div>
                     )}
 
                     <div className="form-group">

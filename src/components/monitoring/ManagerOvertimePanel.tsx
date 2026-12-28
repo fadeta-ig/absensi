@@ -41,6 +41,7 @@ import {
     OVERTIME_MAX_APPROVE_HOURS,
     OVERTIME_MAX_CREATE_HOURS,
 } from "@/lib/constants/overtimeLabels";
+import { evaluateOvertimePasal26Limits } from "@/lib/services/overtimeCalcService";
 
 export interface ManagerOvertimeItem {
     id: string;
@@ -254,6 +255,62 @@ export function ManagerOvertimePanel({ onPendingCountChange }: ManagerOvertimePa
             : assignDuration > OVERTIME_MAX_CREATE_HOURS
                 ? `Maksimal durasi lembur ${OVERTIME_MAX_CREATE_HOURS} jam per hari.`
                 : "";
+
+    const assignPasal26Warnings = useMemo(() => {
+        if (assignDurationError || assignIsHoliday || !assignDate) return [];
+        const chosenIds = Array.from(chosenEmployeeIds);
+        if (chosenIds.length === 0) {
+            return evaluateOvertimePasal26Limits({
+                date: assignDate,
+                hours: assignDuration,
+                isHoliday: assignIsHoliday,
+            }).warnings;
+        }
+        const dailyExceededNames: string[] = [];
+        const weeklyExceededNames: string[] = [];
+        for (const empId of chosenIds) {
+            const empEval = evaluateOvertimePasal26Limits({
+                date: assignDate,
+                hours: assignDuration,
+                isHoliday: assignIsHoliday,
+                existingRecords: items.filter((item) => item.employeeId === empId),
+            });
+            const sub = subordinates.find((s) => s.employeeId === empId);
+            const label = stripGelar(sub?.name || empId);
+            if (empEval.exceedsDailyLimit) {
+                dailyExceededNames.push(`${label} (${empEval.projectedDailyHours}j)`);
+            }
+            if (empEval.exceedsWeeklyLimit) {
+                weeklyExceededNames.push(`${label} (${empEval.projectedWeeklyHours}j)`);
+            }
+        }
+        const formatSample = (names: string[]) =>
+            names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3} lainnya`;
+        const out: string[] = [];
+        if (dailyExceededNames.length > 0) {
+            out.push(
+                `Melebihi batas lembur hari kerja 4 jam/hari (PP No. 35 Tahun 2021 Pasal 26) untuk: ${formatSample(dailyExceededNames)}.`,
+            );
+        }
+        if (weeklyExceededNames.length > 0) {
+            out.push(
+                `Melebihi batas lembur hari kerja 18 jam/minggu (PP No. 35 Tahun 2021 Pasal 26) untuk: ${formatSample(weeklyExceededNames)}.`,
+            );
+        }
+        return out;
+    }, [assignDurationError, assignIsHoliday, assignDate, assignDuration, chosenEmployeeIds, items, subordinates]);
+
+    const managerDecisionPasal26Eval = useMemo(() => {
+        if (!selectedItem || !isActionableForManager(selectedItem)) return null;
+        if (!Number.isFinite(approvedHoursInput) || approvedHoursInput <= 0) return null;
+        return evaluateOvertimePasal26Limits({
+            date: selectedItem.date,
+            hours: approvedHoursInput,
+            isHoliday: isHolidayInput,
+            existingRecords: items.filter((item) => item.employeeId === selectedItem.employeeId),
+            excludeId: selectedItem.id,
+        });
+    }, [selectedItem, approvedHoursInput, isHolidayInput, items]);
 
     const openDetail = (item: ManagerOvertimeItem) => {
         setSelectedItem(item);
@@ -980,9 +1037,20 @@ export function ManagerOvertimePanel({ onPendingCountChange }: ManagerOvertimePa
                     {assignDurationError ? (
                         <NoticeBox kind="warning">{assignDurationError}</NoticeBox>
                     ) : (
-                        <p className="text-xs text-[var(--text-secondary)]">
-                            Estimasi durasi: <strong className="text-[var(--text-primary)]">{assignDuration} jam</strong>
-                        </p>
+                        <div className="space-y-2">
+                            <p className="text-xs text-[var(--text-secondary)]">
+                                Estimasi durasi: <strong className="text-[var(--text-primary)]">{assignDuration} jam</strong>
+                            </p>
+                            {assignPasal26Warnings.length > 0 && (
+                                <NoticeBox kind="warning">
+                                    <ul className="list-disc pl-4 space-y-0.5">
+                                        {assignPasal26Warnings.map((msg) => (
+                                            <li key={msg}>{msg}</li>
+                                        ))}
+                                    </ul>
+                                </NoticeBox>
+                            )}
+                        </div>
                     )}
 
                     <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[var(--secondary)]/60 border border-[var(--border)] cursor-pointer">
@@ -1131,6 +1199,16 @@ export function ManagerOvertimePanel({ onPendingCountChange }: ManagerOvertimePa
                                     />
                                     <span>Hari Libur / Istirahat Mingguan</span>
                                 </label>
+
+                                {managerDecisionPasal26Eval && managerDecisionPasal26Eval.warnings.length > 0 && (
+                                    <NoticeBox kind="warning">
+                                        <ul className="list-disc pl-4 space-y-0.5">
+                                            {managerDecisionPasal26Eval.warnings.map((msg) => (
+                                                <li key={msg}>{msg}</li>
+                                            ))}
+                                        </ul>
+                                    </NoticeBox>
+                                )}
 
                                 <div className="form-group">
                                     <label className="form-label">Catatan Keputusan (Opsional)</label>
