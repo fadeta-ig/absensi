@@ -4,15 +4,6 @@ export interface Location { id: string; name: string; }
 export interface Division { id: string; name: string; }
 export interface Department { id: string; name: string; divisionId: string; division?: { name: string } }
 export interface Position { id: string; name: string; }
-export interface MasterPayrollComponent { id: string; name: string; type: "earning" | "deduction"; defaultAmount: number; isActive: boolean; }
-
-export type FormPayrollComponent = {
-    id?: string;
-    employeeId?: string;
-    componentId: string;
-    amount: number;
-    component?: MasterPayrollComponent;
-};
 
 export interface FormState {
     employeeId: string;
@@ -36,8 +27,6 @@ export interface FormState {
     shiftId: string;
     bypassLocation: boolean;
     locations: { id: string; name: string }[];
-    basicSalary: number;
-    payrollComponents: FormPayrollComponent[];
     managerId: string;
     birthPlace: string;
     birthDate: string;

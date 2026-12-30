@@ -688,6 +688,9 @@ export const masterUpdateSchema = z.object({
 export const payslipCreateSchema = z.object({
     employeeId: z.string().min(1, "ID Karyawan wajib diisi"),
     period: z.string().min(1, "Periode wajib diisi"),
+    periodStart: z.string().refine(isValidCalendarDate, "Tanggal mulai periode harus berformat YYYY-MM-DD").nullable().optional(),
+    periodEnd: z.string().refine(isValidCalendarDate, "Tanggal akhir periode harus berformat YYYY-MM-DD").nullable().optional(),
+    workingDays: z.number().int("Jumlah hari kerja harus bilangan bulat").min(0, "Jumlah hari kerja tidak boleh negatif").max(62, "Jumlah hari kerja tidak valid").nullable().optional(),
     basicSalary: z.number().min(0, "Gaji pokok tidak boleh negatif"),
     allowances: z.array(z.object({
         name: z.string(),
@@ -698,8 +701,16 @@ export const payslipCreateSchema = z.object({
         amount: z.number().min(0)
     })).default([]),
     overtime: z.number().min(0).default(0),
-    netSalary: z.number().min(0, "Gaji bersih tidak boleh negatif"),
+    netSalary: z.number().min(0, "Gaji bersih tidak boleh negatif").optional(),
     notes: z.string().nullable().optional(),
+}).refine((val) => {
+    if (val.periodStart && val.periodEnd) {
+        return val.periodEnd >= val.periodStart;
+    }
+    return true;
+}, {
+    message: "Tanggal akhir periode tidak boleh sebelum tanggal mulai",
+    path: ["periodEnd"],
 });
 
 /* ───────────────────── Attendance Correction ───────────────────── */

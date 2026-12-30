@@ -1,14 +1,30 @@
-import { AlertCircle, CheckCircle2, Loader2, Send, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, CheckCircle2, Info, Loader2, Send, Plus, Trash2 } from "lucide-react";
 import { Employee, AllowanceItem } from "../types";
+import { formatPayrollPeriodRange, getDefaultPayrollCutoffRange } from "@/lib/payslipFormat";
+import type { EmployeeAttendancePayrollSummary } from "@/lib/payrollPenalty";
+
+export interface PayrollCreateFormState {
+    employeeId: string;
+    period: string;
+    periodStart: string;
+    periodEnd: string;
+    workingDays: string;
+    basicSalary: number;
+    overtime: number;
+    notes: string;
+}
 
 export interface PayrollCreateTabProps {
     success: string;
     error: string;
     setTab: (tab: "recap" | "history") => void;
     handleSubmit: (e: React.FormEvent) => void;
-    form: { employeeId: string; period: string; basicSalary: number; overtime: number; notes: string };
-    setForm: React.Dispatch<React.SetStateAction<{ employeeId: string; period: string; basicSalary: number; overtime: number; notes: string }>>;
+    form: PayrollCreateFormState;
+    setForm: React.Dispatch<React.SetStateAction<PayrollCreateFormState>>;
     employees: Employee[];
+    workingDaysLoading: boolean;
+    attendanceSummary?: EmployeeAttendancePayrollSummary | null;
     allowances: AllowanceItem[];
     setAllowances: React.Dispatch<React.SetStateAction<AllowanceItem[]>>;
     deductions: AllowanceItem[];
@@ -22,12 +38,24 @@ export interface PayrollCreateTabProps {
 
 export function PayrollCreateTab({
     success, error, setTab, handleSubmit,
-    form, setForm, employees,
+    form, setForm, employees, workingDaysLoading, attendanceSummary,
     allowances, setAllowances,
     deductions, setDeductions,
     totalAllowances, totalDeductions, netSalary,
     loading, fmt
 }: PayrollCreateTabProps) {
+    const handlePeriodChange = (newPeriod: string) => {
+        const range = getDefaultPayrollCutoffRange(newPeriod);
+        setForm((prev) => ({
+            ...prev,
+            period: newPeriod,
+            periodStart: range.periodStart,
+            periodEnd: range.periodEnd,
+        }));
+    };
+
+    const periodPreview = formatPayrollPeriodRange(form.period, form.periodStart, form.periodEnd);
+
     return (
         <>
             {success && (
@@ -59,10 +87,59 @@ export function PayrollCreateTab({
                             </select>
                         </div>
                         <div className="form-group !mb-0">
-                            <label className="form-label">Periode</label>
-                            <input type="month" className="form-input" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} required />
+                            <label className="form-label">Bulan Slip (Periode)</label>
+                            <input type="month" className="form-input" value={form.period} onChange={(e) => handlePeriodChange(e.target.value)} required />
                         </div>
                     </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+                        <div className="form-group !mb-0">
+                            <label className="form-label">Mulai Periode Penggajian</label>
+                            <input
+                                type="date"
+                                className="form-input"
+                                value={form.periodStart}
+                                onChange={(e) => setForm({ ...form, periodStart: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div className="form-group !mb-0">
+                            <label className="form-label">Selesai Periode Penggajian</label>
+                            <input
+                                type="date"
+                                className="form-input"
+                                value={form.periodEnd}
+                                min={form.periodStart || undefined}
+                                onChange={(e) => setForm({ ...form, periodEnd: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div className="form-group !mb-0">
+                            <label className="form-label flex items-center gap-1.5">
+                                Jumlah Hari Kerja
+                                {workingDaysLoading && <Loader2 className="w-3 h-3 animate-spin text-[var(--primary)]" />}
+                            </label>
+                            <input
+                                type="number"
+                                min={0}
+                                max={62}
+                                className="form-input"
+                                value={form.workingDays}
+                                onChange={(e) => setForm({ ...form, workingDays: e.target.value })}
+                                placeholder="Otomatis dari shift"
+                            />
+                            <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                                Terisi otomatis dari jadwal shift, dapat diubah manual (mis. kurangi libur nasional).
+                            </p>
+                        </div>
+                    </div>
+
+                    {periodPreview && (
+                        <p className="text-xs text-[var(--text-muted)] mt-2">
+                            Tampil di PDF: <strong className="text-[var(--text-primary)]">{periodPreview}</strong>
+                        </p>
+                    )}
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
                         <div className="form-group !mb-0">
                             <label className="form-label">Gaji Pokok</label>
@@ -101,6 +178,31 @@ export function PayrollCreateTab({
                             <Plus className="w-3.5 h-3.5" /> Tambah
                         </button>
                     </div>
+                    {attendanceSummary && (
+                        <div className={`mb-4 p-3 rounded-lg border text-xs flex items-start justify-between gap-3 ${
+                            attendanceSummary.penaltyMode !== "disabled" && attendanceSummary.absentDays > 0
+                                ? "bg-amber-50 border-amber-200 text-amber-900"
+                                : "bg-[var(--secondary)]/50 border-[var(--border)] text-[var(--text-secondary)]"
+                        }`}>
+                            <div className="flex items-start gap-2">
+                                <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--primary)]" />
+                                <div className="space-y-0.5">
+                                    <p className="font-semibold text-[var(--text-primary)]">
+                                        Ringkasan Kehadiran: {attendanceSummary.scheduledWorkDays} hari kerja terjadwal
+                                        {attendanceSummary.absentDays > 0 ? ` · ${attendanceSummary.absentDays} hari tidak masuk` : " · Tidak ada hari alpa"}
+                                        {attendanceSummary.approvedLeaveDays > 0 ? ` · ${attendanceSummary.approvedLeaveDays} hari cuti` : ""}
+                                    </p>
+                                    <p>{attendanceSummary.formulaLabel} (nominal di bawah tetap bisa diubah manual).</p>
+                                </div>
+                            </div>
+                            <Link
+                                href="/dashboard/master-payroll?tab=penalty"
+                                className="text-[11px] font-semibold text-[var(--primary)] hover:underline shrink-0"
+                            >
+                                Atur Tarif
+                            </Link>
+                        </div>
+                    )}
                     {deductions.map((d, i) => (
                         <div key={i} className="flex items-center gap-3 mb-3">
                             <input className="form-input flex-1" placeholder="Nama potongan" value={d.name} onChange={(e) => { const n = [...deductions]; n[i].name = e.target.value; setDeductions(n); }} />

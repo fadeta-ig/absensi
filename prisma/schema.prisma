@@ -659,6 +659,9 @@ model PayslipRecord {
   id          String        @id @default(uuid())
   employeeId  String        @map("employee_id")
   period      String
+  periodStart String?       @map("period_start") @db.VarChar(10)
+  periodEnd   String?       @map("period_end") @db.VarChar(10)
+  workingDays Int?          @map("working_days")
   basicSalary Float         @map("basic_salary")
   items       PayslipItem[]
   overtime    Float         @default(0)

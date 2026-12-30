@@ -1,20 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, ArrowRight, Check, Loader2, Wallet } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Employee } from "@/types";
 import { useToast } from "@/components/Toast";
 import { getResponseErrorMessage, reportClientError } from "@/lib/clientErrors";
-import { Department, Division, FormPayrollComponent, Location, MasterPayrollComponent, Position, WorkShift, FormState } from "./employee-form/types";
+import { toWIBDateString } from "@/lib/timezone";
+import { Department, Division, Location, Position, WorkShift, FormState } from "./employee-form/types";
 import { IdentitySection } from "./employee-form/IdentitySection";
 import { JobSection } from "./employee-form/JobSection";
-import { PayrollSection } from "./employee-form/PayrollSection";
 import { LocationSection } from "./employee-form/LocationSection";
 import { PrivateDataSection } from "./employee-form/PrivateDataSection";
 import { EmployeeDocumentManager } from "./employee-form/EmployeeDocumentManager";
 import { AvatarSection } from "./employee-form/AvatarSection";
-
 
 import { useFormDraft } from "@/hooks/useFormDraft";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
@@ -39,17 +39,16 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
     const [avatarPending, setAvatarPending] = useState<string | null>(null);
     const [avatarCleared, setAvatarCleared] = useState(false);
 
-    // Master data states
+    // Master data states (murni data SDM — pengaturan gaji dikelola di /dashboard/master-payroll)
     const [shifts, setShifts] = useState<WorkShift[]>([]);
     const [masterDepts, setMasterDepts] = useState<Department[]>([]);
     const [masterDivisions, setMasterDivisions] = useState<Division[]>([]);
     const [masterPositions, setMasterPositions] = useState<Position[]>([]);
     const [masterLocations, setMasterLocations] = useState<Location[]>([]);
-    const [masterPayroll, setMasterPayroll] = useState<MasterPayrollComponent[]>([]);
     const [allEmployees, setAllEmployees] = useState<{ employeeId: string; name: string }[]>([]);
 
-    const dateInput = (value?: string | null) => value ? String(value).slice(0, 10) : "";
-    const today = new Date().toISOString().split("T")[0];
+    const dateInput = (value?: string | null) => (value ? String(value).slice(0, 10) : "");
+    const today = toWIBDateString();
 
     const draftKey = isEdit
         ? `draft_employee_edit_${initialData?.id || initialData?.employeeId || ""}`
@@ -76,9 +75,7 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
         usedLeave: initialData?.usedLeave ?? 0,
         shiftId: initialData?.shiftId || "",
         bypassLocation: initialData?.bypassLocation || false,
-        locations: initialData?.locations || [] as { id: string; name: string }[],
-        basicSalary: initialData?.basicSalary || 0,
-        payrollComponents: (initialData?.payrollComponents || []) as FormPayrollComponent[],
+        locations: initialData?.locations || ([] as { id: string; name: string }[]),
         managerId: initialData?.managerId || "",
         birthPlace: initialData?.birthPlace || "",
         birthDate: dateInput(initialData?.birthDate),
@@ -126,35 +123,23 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
                     fetch("/api/master/positions"),
                     fetch("/api/master/locations"),
                     fetch("/api/shifts"),
-                    fetch("/api/master/payroll-components"),
                     fetch("/api/employees"),
                 ]);
                 const failedResponse = responses.find((response) => !response.ok);
                 if (failedResponse) throw new Error(await getResponseErrorMessage(failedResponse, "Gagal memuat master data karyawan."));
 
-                const [d, v, p, l, s, m, emps] = await Promise.all(responses.map((response) => response.json()));
+                const [d, v, p, l, s, emps] = await Promise.all(responses.map((response) => response.json()));
                 setMasterDepts(d);
                 setMasterDivisions(v);
                 setMasterPositions(p);
                 setMasterLocations(l);
                 setShifts(s);
-                setMasterPayroll(m);
                 if (Array.isArray(emps)) setAllEmployees(emps.map((e: { employeeId: string; name: string }) => ({ employeeId: e.employeeId, name: e.name })));
 
                 // Set default shift if creating new
                 if (!isEdit && !form.shiftId) {
                     const def = s.find((x: WorkShift) => x.isDefault);
-                    if (def) setForm(f => ({ ...f, shiftId: def.id }));
-                }
-
-                // Initialize payroll components if creating new
-                if (!isEdit && form.payrollComponents.length === 0) {
-                    const comps = m.filter((x: MasterPayrollComponent) => x.isActive).map((x: MasterPayrollComponent) => ({
-                        componentId: x.id,
-                        amount: x.defaultAmount,
-                        component: x
-                    }));
-                    setForm(f => ({ ...f, payrollComponents: comps }));
+                    if (def) setForm((f) => ({ ...f, shiftId: def.id }));
                 }
             } catch (err) {
                 reportClientError("EmployeeForm", "Gagal memuat master data karyawan", err, { isEdit });
@@ -167,8 +152,8 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isEdit]);
 
-    const selectedDivision = masterDivisions.find(v => v.id === form.divisionId);
-    const availableDepartments = masterDepts.filter(d =>
+    const selectedDivision = masterDivisions.find((v) => v.id === form.divisionId);
+    const availableDepartments = masterDepts.filter((d) =>
         selectedDivision ? d.divisionId === selectedDivision.id : false
     );
 
@@ -177,11 +162,23 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
         setLoading(true);
         try {
             const method = isEdit ? "PUT" : "POST";
-            // Jangan kirim usedLeave saat edit profil agar saldo terpakai yang sudah disetujui
-            // tidak tertimpa nilai basi dari draft/form lama.
-            const { usedLeave: _omitUsedLeave, ...editableForm } = form;
+            // Defensif: jangan pernah kirim usedLeave, basicSalary, atau payrollComponents
+            // (termasuk bila ada draft lama di localStorage) agar profil SDM tidak menimpa data payroll.
+            const rawForm = form as FormState & { basicSalary?: unknown; payrollComponents?: unknown };
+            const {
+                usedLeave: _omitUsedLeave,
+                basicSalary: _omitBasicSalary,
+                payrollComponents: _omitPayrollComponents,
+                ...cleanForm
+            } = rawForm;
             void _omitUsedLeave;
-            const body = isEdit ? { ...editableForm, id: initialData?.id } : form;
+            void _omitBasicSalary;
+            void _omitPayrollComponents;
+
+            const body = isEdit
+                ? { ...cleanForm, id: initialData?.id }
+                : { ...cleanForm, usedLeave: form.usedLeave };
+
             const res = await fetch("/api/employees", {
                 method,
                 headers: { "Content-Type": "application/json" },
@@ -229,39 +226,12 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
     };
 
     const toggleLocation = (loc: Location) => {
-        const exists = form.locations.find(l => l.id === loc.id);
+        const exists = form.locations.find((l) => l.id === loc.id);
         if (exists) {
-            setForm({ ...form, locations: form.locations.filter(l => l.id !== loc.id) });
+            setForm({ ...form, locations: form.locations.filter((l) => l.id !== loc.id) });
         } else {
             setForm({ ...form, locations: [...form.locations, { id: loc.id, name: loc.name }] });
         }
-    };
-
-    const addPayrollComp = () => {
-        const first = masterPayroll.find(p => !form.payrollComponents.some(c => c.componentId === p.id));
-        if (!first) return;
-        setForm({
-            ...form,
-            payrollComponents: [...form.payrollComponents, { componentId: first.id, amount: first.defaultAmount, component: first } as FormPayrollComponent]
-        });
-    };
-
-    const removePayrollComp = (idx: number) => {
-        setForm({
-            ...form,
-            payrollComponents: form.payrollComponents.filter((_, i) => i !== idx)
-        });
-    };
-
-    const updatePayrollComp = (idx: number, field: string, value: string | number) => {
-        const next = [...form.payrollComponents];
-        if (field === "componentId") {
-            const comp = masterPayroll.find(p => p.id === value);
-            next[idx] = { ...next[idx], componentId: value as string, amount: comp?.defaultAmount || 0, component: comp };
-        } else {
-            next[idx] = { ...next[idx], [field]: value };
-        }
-        setForm({ ...form, payrollComponents: next });
     };
 
     if (fetching) return (
@@ -280,7 +250,7 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
                     </button>
                     <div>
                         <h1 className="text-xl font-bold text-[var(--text-primary)]">{isEdit ? "Edit Karyawan" : "Tambah Karyawan Baru"}</h1>
-                        <p className="text-xs text-[var(--text-muted)]">Pastikan data diisi dengan benar untuk keperluan payroll.</p>
+                        <p className="text-xs text-[var(--text-muted)]">Kelola identitas, jabatan, jam kerja, dan lokasi presensi karyawan.</p>
                     </div>
                 </div>
                 <div className="flex items-center gap-3">
@@ -315,22 +285,40 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
                     />
                 </div>
 
-                {/* Right Column (Payroll & Locations) */}
+                {/* Right Column (Locations + Read-only Payroll Shortcut on Edit) */}
                 <div className="lg:col-span-5 space-y-6">
-                    <PayrollSection
-                        form={form}
-                        setForm={setForm}
-                        masterPayroll={masterPayroll}
-                        addPayrollComp={addPayrollComp}
-                        removePayrollComp={removePayrollComp}
-                        updatePayrollComp={updatePayrollComp}
-                    />
                     <LocationSection
                         form={form}
                         setForm={setForm}
                         masterLocations={masterLocations}
                         toggleLocation={toggleLocation}
                     />
+
+                    {isEdit && initialData?.employeeId && (
+                        <div className="card p-5 space-y-3 bg-[var(--secondary)]/30 border-[var(--border)]">
+                            <div className="flex items-center gap-2">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center shrink-0">
+                                    <Wallet className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                                        Pengaturan Gaji & Komponen
+                                    </h2>
+                                    <p className="text-[11px] text-[var(--text-muted)]">Dikelola terpusat di Master Payroll</p>
+                                </div>
+                            </div>
+                            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                Gaji pokok, tunjangan/potongan tetap, dan aturan penalti kehadiran untuk karyawan ini diatur melalui menu <b>Master Payroll</b> agar terpisah dari data administrasi SDM.
+                            </p>
+                            <Link
+                                href={`/dashboard/master-payroll?tab=employees&employeeId=${encodeURIComponent(initialData.employeeId)}`}
+                                className="btn btn-secondary btn-sm w-full justify-between"
+                            >
+                                <span>Atur Gaji di Master Payroll</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                            </Link>
+                        </div>
+                    )}
                 </div>
             </div>
 

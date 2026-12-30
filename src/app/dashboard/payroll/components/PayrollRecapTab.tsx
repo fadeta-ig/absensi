@@ -3,6 +3,11 @@
 import { useMemo, useState } from "react";
 import { CheckCircle2, AlertCircle, Zap, FileSpreadsheet, FileText, CheckSquare, Square } from "lucide-react";
 import { Employee, Payslip } from "../types";
+import { getDefaultPayrollCutoffRange } from "@/lib/payslipFormat";
+import {
+    mergeAttendancePenaltyDeduction,
+    type EmployeeAttendancePayrollSummary,
+} from "@/lib/payrollPenalty";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import BulkActionBar from "@/components/ui/BulkActionBar";
 import { Table, TableHeader, TableBody, TableRow, TableHead } from "@/components/ui/table";
@@ -12,6 +17,7 @@ export interface PayrollRecapTabProps {
     payslips: Payslip[];
     selectedPeriod: string;
     overtimeRequests: { employeeId: string; date: string; overtimePay: number; status: string }[];
+    attendanceSummaries?: Record<string, EmployeeAttendancePayrollSummary>;
     fmt: (n: number) => string;
     handleBulkGenerate: (targetEmployeeIds?: string[]) => void;
     handleExportRecapExcel: (targetEmployeeIds?: string[]) => void;
@@ -24,6 +30,7 @@ export function PayrollRecapTab({
     payslips,
     selectedPeriod,
     overtimeRequests,
+    attendanceSummaries = {},
     fmt,
     handleBulkGenerate,
     handleExportRecapExcel,
@@ -144,11 +151,25 @@ export function PayrollRecapTab({
                                 paginatedEmployees.map((e) => {
                                     const hasPayslip = payslips.some(p => p.employeeId === e.employeeId && p.period === selectedPeriod);
                                     const empAllowances = e.payrollComponents?.filter(pc => pc.component.type === "earning").reduce((s, pc) => s + pc.amount, 0) || 0;
-                                    const empDeductions = e.payrollComponents?.filter(pc => pc.component.type === "deduction").reduce((s, pc) => s + pc.amount, 0) || 0;
+                                    const baseDeds = (e.payrollComponents?.filter(pc => pc.component.type === "deduction") || []).map((pc) => ({
+                                        name: pc.component.name,
+                                        amount: pc.amount,
+                                    }));
+                                    const attSummary = attendanceSummaries[e.employeeId] ?? null;
+                                    const mergedDeds = mergeAttendancePenaltyDeduction(baseDeds, attSummary);
+                                    const empDeductions = mergedDeds.reduce((s, d) => s + d.amount, 0);
+                                    const cutoff = getDefaultPayrollCutoffRange(selectedPeriod);
                                     const empOvertime = overtimeRequests
-                                        .filter(o => o.employeeId === e.employeeId && o.status === "approved" && o.date.startsWith(selectedPeriod))
+                                        .filter(o => {
+                                            if (o.employeeId !== e.employeeId || o.status !== "approved") return false;
+                                            const key = o.date.slice(0, 10);
+                                            if (cutoff.periodStart && cutoff.periodEnd) {
+                                                return key >= cutoff.periodStart && key <= cutoff.periodEnd;
+                                            }
+                                            return o.date.startsWith(selectedPeriod);
+                                        })
                                         .reduce((sum, o) => sum + (o.overtimePay || 0), 0);
-                                    const estNet = e.basicSalary + empAllowances + empOvertime - empDeductions;
+                                    const estNet = Math.max(0, e.basicSalary + empAllowances + empOvertime - empDeductions);
                                     const isSelected = selectedIds.has(e.id);
 
                                     return (
@@ -174,6 +195,12 @@ export function PayrollRecapTab({
                                                         <span>•</span>
                                                         <span>{e.department}</span>
                                                     </div>
+                                                    {attSummary && attSummary.penaltyMode !== "disabled" && attSummary.absentDays > 0 && (
+                                                        <p className="text-[10px] text-amber-700 font-medium mt-0.5">
+                                                            {attSummary.absentDays} hari alpa
+                                                            {attSummary.penaltyAmount > 0 ? ` · Potongan ${fmt(attSummary.penaltyAmount)}` : ""}
+                                                        </p>
+                                                    )}
                                                 </div>
                                             </td>
                                             <td className="text-xs">{fmt(e.basicSalary)}</td>

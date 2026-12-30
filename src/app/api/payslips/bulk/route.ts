@@ -1,14 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorResponse, validateBody } from "@/lib/middleware/apiGuard";
 import { prisma } from "@/lib/prisma";
+import { canManageHr } from "@/lib/permissions";
+import { isValidCalendarDate, toUTCDateKey } from "@/lib/timezone";
+import { getDefaultPayrollCutoffRange } from "@/lib/payslipFormat";
+import { mergeAttendancePenaltyDeduction } from "@/lib/payrollPenalty";
+import { getPayrollAttendanceSummaryBatch } from "@/lib/services/payrollAttendanceService";
 import { z } from "zod";
 import logger from "@/lib/logger";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
 const bulkPayslipSchema = z.object({
-    period:      z.string().regex(/^\d{4}-\d{2}$/, "Format periode harus YYYY-MM"),
+    period: z.string().regex(/^\d{4}-\d{2}$/, "Format periode harus YYYY-MM"),
+    periodStart: z.string().refine(isValidCalendarDate, "Tanggal mulai periode harus berformat YYYY-MM-DD").nullable().optional(),
+    periodEnd: z.string().refine(isValidCalendarDate, "Tanggal akhir periode harus berformat YYYY-MM-DD").nullable().optional(),
+    workingDaysOverride: z.number().int().min(0).max(62).nullable().optional(),
     employeeIds: z.array(z.string().min(1)).min(1, "Minimal 1 karyawan harus dipilih"),
+}).refine((val) => {
+    if (val.periodStart && val.periodEnd) {
+        return val.periodEnd >= val.periodStart;
+    }
+    return true;
+}, {
+    message: "Tanggal akhir periode tidak boleh sebelum tanggal mulai",
+    path: ["periodEnd"],
 });
 
 // ─── POST: Generate payslip massal ────────────────────────────────────────────
@@ -16,7 +32,7 @@ const bulkPayslipSchema = z.object({
 export async function POST(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "hr") return forbiddenResponse();
+    if (!canManageHr(session)) return forbiddenResponse();
 
     const failureContext: { period?: string; currentEmployeeId?: string; createdCount?: number } = {};
 
@@ -24,7 +40,11 @@ export async function POST(request: NextRequest) {
         const result = await validateBody(request, bulkPayslipSchema);
         if ("error" in result) return result.error;
 
-        const { period, employeeIds } = result.data;
+        const { period, employeeIds, workingDaysOverride } = result.data;
+        const defaultRange = getDefaultPayrollCutoffRange(period);
+        const resolvedPeriodStart = result.data.periodStart?.trim() || defaultRange.periodStart;
+        const resolvedPeriodEnd = result.data.periodEnd?.trim() || defaultRange.periodEnd;
+
         failureContext.period = period;
         failureContext.createdCount = 0;
 
@@ -47,67 +67,74 @@ export async function POST(request: NextRequest) {
             });
         }
 
-        // Fetch employee data with payroll components
-        const employees = await prisma.employee.findMany({
-            where: { employeeId: { in: toProcess }, isActive: true },
-            include: {
-                payrollComponents: {
-                    include: { component: true },
+        const startUtc = toUTCDateKey(resolvedPeriodStart);
+        const endUtc = toUTCDateKey(resolvedPeriodEnd);
+
+        // Fetch employee data, approved overtime, master fallback, & batch attendance penalty summary (zero N+1)
+        const [employees, overtimeRequests, masterComponents, attendanceSummaryMap] = await Promise.all([
+            prisma.employee.findMany({
+                where: { employeeId: { in: toProcess }, isActive: true },
+                include: {
+                    payrollComponents: {
+                        include: { component: true },
+                    },
                 },
-            },
-        });
+            }),
+            prisma.overtimeRequest.findMany({
+                where: {
+                    employeeId: { in: toProcess },
+                    status: "approved",
+                    date: { gte: startUtc, lte: endUtc },
+                },
+            }),
+            prisma.payrollComponent.findMany({
+                where: { isActive: true },
+            }),
+            getPayrollAttendanceSummaryBatch(toProcess, resolvedPeriodStart, resolvedPeriodEnd),
+        ]);
 
-        // Fetch approved overtime for period
-        const periodStart = new Date(`${period}-01T00:00:00`);
-        const periodEnd = new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0, 23, 59, 59);
-        const overtimeRequests = await prisma.overtimeRequest.findMany({
-            where: {
-                employeeId: { in: toProcess },
-                status: "approved",
-                date: { gte: periodStart, lte: periodEnd },
-            },
-        });
-
-        // Build overtime map: employeeId → total overtimePay
+        // Build overtime map: employeeId -> total overtimePay
         const overtimeMap = new Map<string, number>();
         for (const ot of overtimeRequests) {
             const current = overtimeMap.get(ot.employeeId) ?? 0;
             overtimeMap.set(ot.employeeId, current + (ot.overtimePay ?? 0));
         }
 
-        // Fetch master components for fallback
-        const masterComponents = await prisma.payrollComponent.findMany({
-            where: { isActive: true },
-        });
-
         const createdPayslips: { employeeId: string; name: string; netSalary: number }[] = [];
 
         for (const emp of employees) {
             failureContext.currentEmployeeId = emp.employeeId;
-            // Determine allowances and deductions
             let allowances: { name: string; amount: number }[];
-            let deductions: { name: string; amount: number }[];
+            let baseDeductions: { name: string; amount: number }[];
 
             if (emp.payrollComponents.length > 0) {
                 allowances = emp.payrollComponents
                     .filter((pc) => pc.component.type === "earning")
                     .map((pc) => ({ name: pc.component.name, amount: pc.amount }));
-                deductions = emp.payrollComponents
+                baseDeductions = emp.payrollComponents
                     .filter((pc) => pc.component.type === "deduction")
                     .map((pc) => ({ name: pc.component.name, amount: pc.amount }));
             } else {
                 allowances = masterComponents
                     .filter((c) => c.type === "earning")
                     .map((c) => ({ name: c.name, amount: c.defaultAmount }));
-                deductions = masterComponents
+                baseDeductions = masterComponents
                     .filter((c) => c.type === "deduction")
                     .map((c) => ({ name: c.name, amount: c.defaultAmount }));
             }
 
+            const attendanceSummary = attendanceSummaryMap.get(emp.employeeId) ?? null;
+            // Gabungkan potongan kehadiran otomatis tanpa dobel dengan komponen tetap
+            const deductions = mergeAttendancePenaltyDeduction(baseDeductions, attendanceSummary);
+
             const totalAllowances = allowances.reduce((sum, a) => sum + a.amount, 0);
             const totalDeductions = deductions.reduce((sum, d) => sum + d.amount, 0);
             const overtime = overtimeMap.get(emp.employeeId) ?? 0;
-            const netSalary = emp.basicSalary + totalAllowances + overtime - totalDeductions;
+            const netSalary = Math.max(0, emp.basicSalary + totalAllowances + overtime - totalDeductions);
+            const workingDays =
+                typeof workingDaysOverride === "number"
+                    ? workingDaysOverride
+                    : (attendanceSummary?.effectiveWorkingDays ?? null);
 
             const items = [
                 ...allowances.filter((a) => a.amount > 0).map((a) => ({ type: "ALLOWANCE" as const, name: a.name, amount: a.amount })),
@@ -118,6 +145,9 @@ export async function POST(request: NextRequest) {
                 data: {
                     employeeId: emp.employeeId,
                     period,
+                    periodStart: resolvedPeriodStart,
+                    periodEnd: resolvedPeriodEnd,
+                    workingDays,
                     basicSalary: emp.basicSalary,
                     overtime,
                     netSalary,
@@ -136,6 +166,8 @@ export async function POST(request: NextRequest) {
 
         logger.info("Bulk payslip generated", {
             period,
+            periodStart: resolvedPeriodStart,
+            periodEnd: resolvedPeriodEnd,
             created: createdPayslips.length,
             skipped: existingPayslips.length,
             by: session.username,

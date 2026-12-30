@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileText, Download, X, Eye } from "lucide-react";
 import { exportPayslipPdf } from "@/lib/export";
+import { formatOfficialNip, formatPayrollPeriodRange } from "@/lib/payslipFormat";
 import { formatDisplayDate } from "@/lib/utils";
 import DataTablePagination from "@/components/ui/DataTablePagination";
 import EmptyState from "@/components/ui/EmptyState";
@@ -14,9 +15,20 @@ import AccessibleModal from "@/components/ui/AccessibleModal";
 
 interface PayslipItem { type: "ALLOWANCE" | "DEDUCTION"; name: string; amount: number; }
 interface Payslip {
-    id: string; employeeId: string; period: string;
-    basicSalary: number; items: PayslipItem[];
-    overtime: number; netSalary: number; issuedDate: string; notes?: string;
+    id: string;
+    employeeId: string;
+    employeeName?: string;
+    employeePosition?: string;
+    period: string;
+    periodStart?: string | null;
+    periodEnd?: string | null;
+    workingDays?: number | null;
+    basicSalary: number;
+    items: PayslipItem[];
+    overtime: number;
+    netSalary: number;
+    issuedDate: string;
+    notes?: string | null;
 }
 
 export default function PayslipPage() {
@@ -60,18 +72,27 @@ export default function PayslipPage() {
     const totalAllowances = (items: PayslipItem[]) => allowances(items).reduce((s, a) => s + a.amount, 0);
     const totalDeductions = (items: PayslipItem[]) => deductions(items).reduce((s, d) => s + d.amount, 0);
 
-    const handleDownloadPdf = (p: Payslip) => {
-        exportPayslipPdf({
-            employeeId: p.employeeId,
-            period: p.period,
-            basicSalary: p.basicSalary,
-            overtime: p.overtime,
-            allowances: (p.items || []).filter(i => i.type === "ALLOWANCE"),
-            deductions: (p.items || []).filter(i => i.type === "DEDUCTION"),
-            netSalary: p.netSalary,
-            issuedDate: p.issuedDate,
-            notes: p.notes,
-        });
+    const handleDownloadPdf = async (p: Payslip) => {
+        try {
+            await exportPayslipPdf({
+                employeeId: p.employeeId,
+                employeeName: p.employeeName,
+                employeePosition: p.employeePosition,
+                period: p.period,
+                periodStart: p.periodStart,
+                periodEnd: p.periodEnd,
+                workingDays: p.workingDays,
+                basicSalary: p.basicSalary,
+                overtime: p.overtime,
+                allowances: (p.items || []).filter(i => i.type === "ALLOWANCE"),
+                deductions: (p.items || []).filter(i => i.type === "DEDUCTION"),
+                netSalary: p.netSalary,
+                issuedDate: p.issuedDate,
+                notes: p.notes,
+            });
+        } catch (err) {
+            reportClientError("PayslipPage", "Gagal mengunduh PDF slip gaji employee", err, { payslipId: p.id });
+        }
     };
 
     return (
@@ -94,8 +115,8 @@ export default function PayslipPage() {
                         <div key={p.id} className="emp-surface p-5">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm font-bold text-[var(--text-primary)]">Periode: {p.period}</p>
-                                    <p className="text-xs text-[var(--text-muted)] mt-1">Diterbitkan: {formatDisplayDate(p.issuedDate)}</p>
+                                    <p className="text-sm font-bold text-[var(--text-primary)]">{formatPayrollPeriodRange(p.period, p.periodStart, p.periodEnd)}</p>
+                                    <p className="text-xs text-[var(--text-muted)] mt-1">Periode {p.period} · Diterbitkan: {formatDisplayDate(p.issuedDate)}</p>
                                 </div>
                                 <div className="text-right">
                                     <p className="text-lg font-extrabold text-[var(--primary)]">{fmt(p.netSalary)}</p>
@@ -103,7 +124,7 @@ export default function PayslipPage() {
                                         <button onClick={() => setSelected(p)} className="btn btn-ghost btn-sm text-[var(--primary)]">
                                             <Eye className="w-3.5 h-3.5" /> Detail
                                         </button>
-                                        <button onClick={() => handleDownloadPdf(p)} className="btn btn-ghost btn-sm text-[var(--primary)]">
+                                        <button onClick={() => void handleDownloadPdf(p)} className="btn btn-ghost btn-sm text-[var(--primary)]">
                                             <Download className="w-3.5 h-3.5" /> PDF
                                         </button>
                                     </div>
@@ -135,9 +156,38 @@ export default function PayslipPage() {
 
                         <div className="space-y-4">
                             {/* Company Header */}
-                            <div className="text-center pb-4 border-b border-[var(--border)]">
-                                <p className="text-sm font-bold text-[var(--text-primary)]">PT Wijaya Inovasi Gemilang</p>
+                            <div className="text-center pb-3 border-b border-[var(--border)]">
+                                <p className="text-sm font-bold text-[var(--text-primary)]">PT WIJAYA INOVASI GEMILANG</p>
                                 <p className="text-xs text-[var(--text-muted)]">Slip Gaji Karyawan</p>
+                            </div>
+
+                            <div className="bg-[var(--secondary)]/60 rounded-lg p-3 text-xs space-y-1">
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-[var(--text-muted)]">Periode Penggajian</span>
+                                    <span className="font-semibold text-[var(--text-primary)] text-right">{formatPayrollPeriodRange(selected.period, selected.periodStart, selected.periodEnd)}</span>
+                                </div>
+                                {selected.employeeName && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-[var(--text-muted)]">Nama</span>
+                                        <span className="font-semibold text-[var(--text-primary)] text-right">{selected.employeeName}</span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-[var(--text-muted)]">Nomor Induk Pegawai</span>
+                                    <span className="font-mono font-semibold text-[var(--text-primary)]">{formatOfficialNip(selected.employeeId)}</span>
+                                </div>
+                                {selected.employeePosition && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-[var(--text-muted)]">Jabatan</span>
+                                        <span className="font-medium text-[var(--text-primary)] text-right">{selected.employeePosition}</span>
+                                    </div>
+                                )}
+                                {typeof selected.workingDays === "number" && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-[var(--text-muted)]">Jumlah Hari Kerja</span>
+                                        <span className="font-semibold text-[var(--text-primary)]">{selected.workingDays} Hari</span>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Items */}
@@ -202,7 +252,7 @@ export default function PayslipPage() {
                                 )}
                             </div>
 
-                            <button onClick={() => handleDownloadPdf(selected)} className="btn btn-primary w-full mt-4">
+                            <button onClick={() => void handleDownloadPdf(selected)} className="btn btn-primary w-full mt-4">
                                 <Download className="w-4 h-4" /> Download PDF
                             </button>
                         </div>

@@ -1,5 +1,6 @@
 import { Search, Filter, RotateCcw, Calendar } from "lucide-react";
 import { Division, Department } from "../types";
+import { toWIBDateString } from "@/lib/timezone";
 
 export interface PayrollFiltersProps {
     search: string;
@@ -23,12 +24,15 @@ export function PayrollFilters({
     masterDivisions, availableDepartments,
     tab
 }: PayrollFiltersProps) {
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonth = toWIBDateString().slice(0, 7);
 
     const getPreviousMonth = () => {
-        const d = new Date();
-        d.setMonth(d.getMonth() - 1);
-        return d.toISOString().slice(0, 7);
+        const [yStr, mStr] = currentMonth.split("-");
+        const y = Number(yStr);
+        const m = Number(mStr);
+        const prevYear = m === 1 ? y - 1 : y;
+        const prevMonth = m === 1 ? 12 : m - 1;
+        return `${String(prevYear).padStart(4, "0")}-${String(prevMonth).padStart(2, "0")}`;
     };
 
     const resetFilters = () => {

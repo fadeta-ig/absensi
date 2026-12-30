@@ -16,7 +16,7 @@ export interface PayrollHistoryTabProps {
     employees: Employee[];
     setPayslips: React.Dispatch<React.SetStateAction<Payslip[]>>;
     setSelected: (p: Payslip) => void;
-    handlePayslipPdf: (p: Payslip) => void;
+    handlePayslipPdf: (p: Payslip) => void | Promise<void>;
     handleExportHistory: () => void;
     fmt: (n: number) => string;
 }
@@ -53,6 +53,7 @@ export function PayrollHistoryTab({
     }, [filteredHistoryPayslips, currentPage, pageSize]);
 
     const getEmpName = (empId: string) => employees.find((e) => e.employeeId === empId)?.name || empId;
+    const getEmpPosition = (empId: string) => employees.find((e) => e.employeeId === empId)?.position || "-";
 
     const isAllCurrentPageSelected = paginatedPayslips.length > 0 && paginatedPayslips.every(p => selectedIds.has(p.id));
     const isAllFilteredSelected = filteredHistoryPayslips.length > 0 && filteredHistoryPayslips.every(p => selectedIds.has(p.id));
@@ -88,8 +89,12 @@ export function PayrollHistoryTab({
     const mapToBatchPdfData = (list: Payslip[]) => {
         return list.map(p => ({
             employeeId: p.employeeId,
-            employeeName: getEmpName(p.employeeId),
+            employeeName: p.employeeName || getEmpName(p.employeeId),
+            employeePosition: p.employeePosition || getEmpPosition(p.employeeId),
             period: p.period,
+            periodStart: p.periodStart,
+            periodEnd: p.periodEnd,
+            workingDays: p.workingDays,
             basicSalary: p.basicSalary,
             overtime: p.overtime,
             allowances: (p.items?.filter(i => i.type === "ALLOWANCE") || []).map(i => ({ name: i.name, amount: i.amount })),
@@ -100,7 +105,7 @@ export function PayrollHistoryTab({
         }));
     };
 
-    const handleDownloadBatchPdf = (payslipSubset?: Payslip[]) => {
+    const handleDownloadBatchPdf = async (payslipSubset?: Payslip[]) => {
         const targetList = payslipSubset || filteredHistoryPayslips.filter(p => selectedIds.has(p.id));
         if (targetList.length === 0) {
             toast("Tidak ada slip gaji yang dipilih.", "warning");
@@ -110,7 +115,7 @@ export function PayrollHistoryTab({
         try {
             const batchData = mapToBatchPdfData(targetList);
             const periodLabel = targetList[0]?.period ? `_${targetList[0].period}` : "";
-            exportBatchPayslipsPdf(batchData, `Slip_Gaji_Kolektif${periodLabel}`);
+            await exportBatchPayslipsPdf(batchData, `Slip_Gaji_Kolektif${periodLabel}`);
             toast(`${targetList.length} slip gaji berhasil digabungkan dan diunduh.`, "success");
         } catch (error) {
             reportClientError("PayrollHistoryTab", "Gagal mengunduh batch slip gaji PDF", error);

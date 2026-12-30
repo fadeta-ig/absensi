@@ -2,7 +2,7 @@
 
 > **Purpose**: Alur sistem end-to-end utama (Data & Request Flows).  
 > **Source of Truth**: Alur navigasi UI, route handler API, dan service bisnis terpadu.  
-> **Last Verified**: 2026-12-23
+> **Last Verified**: 2026-12-30
 
 Dokumen ini memetakan alur kerja utama (*end-to-end user & data flows*) yang melintasi berbagai lapisan arsitektur platform dari interaksi pengguna, transport API, logika bisnis, hingga persistensi database.
 
@@ -106,11 +106,10 @@ Alur pemrosesan penggajian mengintegrasikan kehadiran, lembur, pemotongan iuran,
        │<── 9. Response: Rekapitulasi penggajian selesai─│<── Status batch selesai ──────────────│
 ```
 
-1. **Pengumpulan Komponen Gaji**: Mengambil data gaji pokok dan komponen tunjangan/potongan master setiap karyawan aktif.
-2. **Kalkulasi Lembur Otomatis & Alur 3-Jalur Lembur (`overtime_requests`)**: Mengumpulkan seluruh data lembur berstatus `approved` pada periode terkait (baik perintah lembur atasan `manager_assigned`, pengajuan mandiri yang disetujui atasan, maupun fallback persetujuan HR) dan menjumlahkan kolom `overtimePay` (rumus PP 35/2021) ke `PayslipRecord.overtime`. Alur lembur mengikuti 3 jalur: (a) Default Perintah Atasan (`POST /api/employee/overtime-approvals`, batch bawahan langsung -> langsung `approved` + notifikasi ke karyawan -> HR Mengetahui `PUT /api/overtime` `action: "acknowledge"`), (b) Mandiri ber-Atasan (`POST /api/overtime` `pending` -> Atasan ACC/Tolak -> HR Mengetahui), dan (c) Fallback tanpa Atasan (`assignedManagerId = null` -> HR ACC/Tolak dengan auto-ack).
-3. **Kalkulasi Iuran BPJS**: Menghitung porsi iuran yang ditanggung pemberi kerja dan pekerja untuk BPJS Kesehatan dan BPJS Ketenagakerjaan (JKK, JKM, JHT, JP).
-4. **Kalkulasi Pajak PPh 21 TER**: Mengklasifikasikan karyawan ke Kategori TER berdasarkan status PTKP, lalu mengalikan penghasilan bruto dengan tarif persentase TER bulanan yang berlaku.
-5. **Penerbitan Slip Gaji**: Menyimpan rekapitulasi ke tabel `payslip_records` dan menghasilkan berkas slip gaji PDF terenkripsi yang dapat diakses mandiri oleh pegawai di portal ESS.
+1. **Pengumpulan Komponen Gaji, Rentang Periode, & Potongan Kehadiran**: Mengambil gaji pokok (`Employee.basicSalary`) dan komponen tunjangan/potongan tetap per karyawan (`EmployeePayrollComponent` yang kini dikelola terpusat di `/dashboard/master-payroll` Tab *Gaji Karyawan*), rentang `Periode Penggajian` (`periodStart..periodEnd`, default cut-off tanggal 29 bulan sebelumnya s.d. 28 bulan periode), serta ringkasan kehadiran batch (`payrollAttendanceService.ts`) untuk menghitung `Jumlah Hari Kerja` efektif (`scheduledWorkDays - absentDays`) dan `Potongan Kehadiran` otomatis sesuai aturan `AppSetting` `payroll.attendance_penalty` (`fixed` IDR/hari, `prorata` Gapok÷HK, atau `disabled`/manual + override per karyawan; mengecualikan libur shift, libur nasional, cuti disetujui terpilih, dan tanggal mendatang, serta anti-double-count dengan komponen tetap).
+2. **Kalkulasi Lembur Otomatis & Alur 3-Jalur Lembur (`overtime_requests`)**: Mengumpulkan seluruh data lembur berstatus `approved` pada rentang periode terkait (baik perintah lembur atasan `manager_assigned`, pengajuan mandiri yang disetujui atasan, maupun fallback persetujuan HR) dan menjumlahkan kolom `overtimePay` (rumus PP 35/2021) ke `PayslipRecord.overtime`. Alur lembur mengikuti 3 jalur: (a) Default Perintah Atasan (`POST /api/employee/overtime-approvals`, batch bawahan langsung -> langsung `approved` + notifikasi ke karyawan -> HR Mengetahui `PUT /api/overtime` `action: "acknowledge"`), (b) Mandiri ber-Atasan (`POST /api/overtime` `pending` -> Atasan ACC/Tolak -> HR Mengetahui), dan (c) Fallback tanpa Atasan (`assignedManagerId = null` -> HR ACC/Tolak dengan auto-ack).
+3. **Kalkulasi Iuran BPJS & PPh 21 TER**: Pada jalur UI/Bulk (`/api/payslips`, `/api/payslips/bulk`), potongan BPJS dan PPh 21 mengikuti komponen yang dikonfigurasi pada karyawan/form (HR dapat mensimulasikannya lewat Kalkulator BPJS & PPh 21). Pada jalur Cron otomatis (`/api/cron/generate-payroll`), sistem memanggil `bpjsService` dan `pph21Service` (TER 2024) lalu menyisipkan hasilnya sebagai item `DEDUCTION`.
+4. **Penerbitan & Cetak PDF Resmi PT WIG**: Menyimpan snapshot slip (`payslip_records` + `payslip_items`) dengan `netSalary` dihitung ulang secara otoritatif di server. Berkas PDF slip gaji dibuat *on-the-fly* di browser via `src/lib/exportPayslipPdf.ts` (format resmi 2 kolom PT WIG dengan logo `logo_wig.png`, NIP tanpa prefiks `ID-`, `POTONGAN LAIN`, dan kotak kerahasiaan merah) baik dari HR `/dashboard/payroll` (tunggal/kolektif) maupun portal karyawan `/employee/payslip`.
 
 ---
 

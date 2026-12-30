@@ -154,7 +154,12 @@ export type PayslipItem = {
 export type PayslipRecord = {
     id: string;
     employeeId: string;
+    employeeName?: string;
+    employeePosition?: string;
     period: string;
+    periodStart?: string | null;
+    periodEnd?: string | null;
+    workingDays?: number | null;
     basicSalary: number;
     items: PayslipItem[];
     overtime: number;

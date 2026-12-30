@@ -5,6 +5,8 @@ import { calculateAllBpjs } from "@/lib/services/bpjsService";
 import { calculateMonthlyPph21, type Pph21Input } from "@/lib/services/pph21Service";
 import type { PayslipItemType } from "@prisma/client";
 import { logAction, SYSTEM_ACTOR } from "@/lib/services/auditService";
+import { getDefaultPayrollCutoffRange } from "@/lib/payslipFormat";
+import { countWorkingDaysBatch } from "@/lib/services/payslipService";
 
 interface PayrollItemInput {
     type: PayslipItemType;
@@ -43,6 +45,11 @@ export async function GET(req: Request) {
             where: { isActive: true },
             include: { payrollComponents: { include: { component: true } } }
         });
+
+        const { periodStart, periodEnd } = getDefaultPayrollCutoffRange(periodStr);
+        const workingDaysMap = periodStart && periodEnd
+            ? await countWorkingDaysBatch(employees.map((e) => e.employeeId), periodStart, periodEnd)
+            : new Map<string, number>();
 
         let generatedCount = 0;
         const failedEmployees: string[] = [];
@@ -115,6 +122,9 @@ export async function GET(req: Request) {
                     data: {
                         employeeId: emp.employeeId,
                         period: periodStr,
+                        periodStart: periodStart || null,
+                        periodEnd: periodEnd || null,
+                        workingDays: workingDaysMap.get(emp.employeeId) ?? null,
                         basicSalary: emp.basicSalary,
                         overtime: totalOvertime,
                         netSalary: netSalary,

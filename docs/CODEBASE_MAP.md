@@ -2,7 +2,7 @@
 
 > **Purpose**: Peta repository dan lokasi implementation penting.  
 > **Source of Truth**: Struktur file dan direktori aktual repository.  
-> **Last Verified**: 2026-12-28
+> **Last Verified**: 2026-12-30
 
 Dokumen ini menyediakan peta mental komprehensif mengenai struktur repository, batas-batas modul, tanggung jawab layer, dan lokasi file implementasi penting bagi AI agent dan pengembang.
 
@@ -98,7 +98,8 @@ hriswig/
   - `src/app/dashboard/attendance/page.tsx` & `exportAttendance.ts`: Monitoring presensi harian, rekap kehadiran, dan helper ekspor Excel/PDF lazy-loaded terpusat (termasuk bulk export `BulkActionBar` di tab Log, Belum Hadir, dan Koreksi).
   - `src/app/dashboard/overtime/page.tsx` & `exportOvertime.ts`: Manajemen perintah/pengajuan lembur HR (3 alur + `StepperTimeline` + Tandai Diketahui HR, filter Karyawan, Per Bulan, & Rentang Tanggal, peringatan non-blocking Pasal 26) serta helper ekspor **PDF & Excel per karyawan berformat identik** (A4 Landscape, 1 karyawan = 1 halaman PDF / 1 worksheet `ExcelJS` dengan blok `Nama`/`Jabatan`/`Skema Kerja`, merge vertikal `Upah per Bulan`/`Upah per Jam`, sub-kolom `Perhitungan Lembur Hari Kerja` `1`/`2-dst` & `Hari Libur` adaptif 6 hari `1-7`/`8`/`9-dst` atau 5 hari `1-8`/`9`/`10-dst` termasuk hari terpendek, `TOTAL JAM LEMBUR`, pengisian otomatis nominal Rp PP 35/2021 jika gaji master > 0 atau dikosongkan jika gaji = 0, serta rumus Excel aktif PP 35/2021 siap edit manual) secara lazy-loaded melalui tombol header maupun `BulkActionBar` (seleksi tersinkron dengan filter aktif).
   - `src/app/dashboard/overtime-calculator/page.tsx`: Simulasi kalkulator lembur penuh PP No. 35 Tahun 2021 (Pasal 26–33: upah bulanan + aturan lantai 75% tunjangan tidak tetap, upah harian ×25/×21, satuan hasil vs UMK/UMP, hari kerja terpendek 6 hari, serta breakdown per tier & per jam) berbagi engine tunggal `overtimeCalcService.ts`.
-  - `src/app/dashboard/payroll/page.tsx`: Pemrosesan dan penerbitan slip gaji bulanan.
+  - `src/app/dashboard/master-payroll/` (`page.tsx`, `types.ts`, `components/{PayrollComponentsTab,EmployeePayrollTab,AttendancePenaltyTab}.tsx`): Pusat Pengaturan Payroll 3 tab (Komponen Gaji, Gaji Karyawan pindahan dari `EmployeeForm`, serta Aturan Potongan Kehadiran custom IDR/hari, prorata, pengecualian cuti/libur nasional, & override per karyawan).
+  - `src/app/dashboard/payroll/page.tsx`: Pemrosesan dan penerbitan slip gaji bulanan (Tab Rekap dengan estimasi potongan kehadiran batch, Buat Slip Gaji dengan rentang `Periode Penggajian` default cut-off 29–28, `Jumlah Hari Kerja` efektif & auto-isi potongan kehadiran yang tetap editable, Riwayat + cetak PDF tunggal/kolektif format resmi PT WIG via `src/lib/exportPayslipPdf.ts` dan helper format `src/lib/payslipFormat.ts`).
   - `src/app/dashboard/users/page.tsx`: Manajemen akun login sistem dan role RBAC.
   - `src/app/dashboard/capa-settings/page.tsx`: Pengaturan daftar akun Tim QA/APJ & Kepala Bagian Quality untuk modul CAPA Internal (`WIG001` / `user.manage`) — saat ini terkunci (`CapaComingSoonCard`) oleh `CAPA_INTERNAL_ENABLED = false`.
   - `src/app/dashboard/surat-tugas/` (`page.tsx`, `create/page.tsx`, `[id]/page.tsx`, `exportSptRecap.ts`, `components/{SptFormEditor,SptTiersTab,SptSettingsTab}.tsx`): Modul **Surat Perintah Tugas (SPT) & Lampiran Biaya Perjalanan Dinas** eksklusif `WIG001` (daftar + KPI + `BulkActionBar` Excel/PDF, form buat/edit, detail pratinjau Hal. 1 & Hal. 2 + cetak PDF TTD basah + unggah scan basah, Master Golongan Tarif & pemetaan jabatan, serta pengaturan kop WIG/MKI & nomor awal tahunan).
@@ -110,7 +111,7 @@ hriswig/
   - `src/app/employee/attendance/page.tsx`: Halaman clock-in / clock-out terpadu dengan kamera selfie.
   - `src/app/employee/visits/page.tsx`: Formulir pelaporan kunjungan klien dan unggah foto bukti.
   - `src/app/employee/leave/page.tsx`: Pengajuan dan riwayat saldo cuti tahunan.
-  - `src/app/employee/payslip/page.tsx`: Daftar dan unduh slip gaji terenkripsi.
+  - `src/app/employee/payslip/page.tsx`: Daftar, detail, dan unduh PDF slip gaji format resmi PT WIG milik karyawan sendiri.
   - `src/app/employee/news/page.tsx`: Papan pengumuman dan berita internal perusahaan dengan filter kategori + `Khusus Anda` (`SELECTED`), pemisahan bagian `Disematkan oleh HR` vs `Berita Terbaru` (`src/lib/newsSort.ts`), dan sheet detail `NewsDetailSheet`.
   - `src/app/employee/schedule/page.tsx`: Jadwal shift kerja karyawan 14 hari ke depan.
   - `src/app/employee/my-tasks/` (`page.tsx`, `create/page.tsx`, `[id]/page.tsx`, `monitoring/page.tsx`): Pusat Tugas Satu Pintu (tab `Daftar Tugas` untuk sumber `APPOINTMENTS`/`OPERASIONAL`/`ASSET_TICKET`/`CAPA_INTERNAL` + tab `CAPA Internal` di `?view=capa` yang memuat `CapaWorkspaceSection`), pembuatan terpusat (`Operasional`, `CAPA Internal`, placeholder `CAPA Eksternal`), ruang kerja detail, dan Pantau Tugas.
@@ -176,7 +177,7 @@ hriswig/
   - `src/app/api/auth/[...]/route.ts`: Login, logout, me, refresh profil, dan reset password.
   - `src/app/api/attendance/route.ts`: Handler presensi harian (clock-in & clock-out).
   - `src/app/api/visits/route.ts`: Pelaporan dan verifikasi foto kunjungan lapangan.
-  - `src/app/api/payslips/route.ts`: Handler penerbitan slip gaji bulanan.
+  - `src/app/api/payslips/` (`route.ts`, `bulk/route.ts`, `working-days/route.ts`, `attendance-summary/route.ts`) & `src/app/api/master/` (`payroll-components/route.ts`, `employee-payroll/route.ts`, `payroll-settings/route.ts`): Handler penerbitan slip gaji satuan/massal (`canManageHr`), pengayaan profil & fallback hari kerja, kalkulasi batch potongan kehadiran tanpa N+1, serta pengelolaan gaji karyawan & aturan penalti kehadiran.
   - `src/app/api/cron/[...]/route.ts`: 7 endpoint terjadwal (`appointment-reminder`, `cleanup-photos`, `daily-greeting`, `daily-recap`, `generate-payroll`, `meeting-task-reminder`, `reset-leave`) yang diamankan dengan header `Authorization: Bearer <CRON_SECRET>`.
   - `src/app/api/green-meeting/`: 13 route handler untuk config, units, sessions, attendance (+quick), excuses, notes (+revisions), deadlines, holidays, employees, dan recap.
   - `src/app/api/cleaning/`: 7 route handler untuk petugas inspeksi: `rooms`, `checklists`, `checklist-items/[id]`, `evidence`, `evidence/[id]`, `paraf`, dan `holidays`.
@@ -201,6 +202,7 @@ hriswig/
   - `attendanceService.ts`: Validasi presensi 3-faktor dan persistensi `AttendanceRecord`.
   - `attendanceAbsentResolver.ts`: Klasifikasi status ketidakhadiran karyawan (cuti, libur shift, libur nasional, dan alpa/belum hadir).
   - `overtimeCalcService.ts` & `overtimeService.ts`: Engine murni PP No. 35 Tahun 2021 (Pasal 26–33: dasar upah bulanan/75%/harian/satuan hasil, deteksi shift 5 vs 6 hari kerja & hari kerja terpendek, tarif & tier breakdown, peringatan non-blocking Pasal 26) serta layanan persistensi lembur 3 alur dengan batch shift resolver (zero N+1) dan pembatasan privasi `monthlySalaryBasis` khusus HR.
+  - `payslipService.ts`, `payrollSettingsService.ts`, `payrollAttendanceService.ts`, `src/lib/payrollPenalty.ts`, `src/lib/payslipFormat.ts`, & `src/lib/exportPayslipPdf.ts`: Persistensi slip gaji dengan kalkulasi `netSalary` otoritatif server, konfigurasi aturan potongan kehadiran di `AppSetting` (`payroll.attendance_penalty`), mesin batch perhitungan hari kerja efektif & penalti ketidakhadiran (mengecualikan libur shift, libur nasional, cuti disetujui sesuai centang, & tanggal mendatang tanpa N+1; anti-double-count), helper cut-off 29–28 & pemetaan baris resmi PT WIG (mereuse WIB helper `@/lib/timezone`), serta generator PDF A4 Portrait resmi PT WIG (single & batch, re-exported via `src/lib/export.ts`).
   - `pph21Service.ts`: Perhitungan pajak bulanan berbasis tabel TER Kategori A, B, C.
   - `bpjsService.ts`: Perhitungan pemotongan iuran BPJS Kesehatan dan Ketenagakerjaan.
   - `assetService.ts`: Siklus hidup aset, mutasi, inspeksi, dan dokumen BAST.

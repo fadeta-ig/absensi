@@ -3,21 +3,24 @@ import { requireAuth, unauthorizedResponse, forbiddenResponse, serverErrorRespon
 import { payslipCreateSchema } from "@/lib/validations/validationSchemas";
 import { getPayslips, createPayslip, deletePayslip } from "@/lib/services/payslipService";
 import { actorFromSession, logAction } from "@/lib/services/auditService";
+import { canManageHr } from "@/lib/permissions";
 import logger from "@/lib/logger";
+
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
 export async function GET() {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
 
     try {
-        if (session.role === "hr") {
+        if (canManageHr(session)) {
             const payslips = await getPayslips();
-            return NextResponse.json(payslips);
+            return NextResponse.json(payslips, { headers: NO_STORE_HEADERS });
         }
 
         if (!session.employeeId) return forbiddenResponse();
         const payslips = await getPayslips(session.employeeId);
-        return NextResponse.json(payslips);
+        return NextResponse.json(payslips, { headers: NO_STORE_HEADERS });
     } catch (err) {
         return serverErrorResponse("PayslipsGET", err);
     }
@@ -26,25 +29,34 @@ export async function GET() {
 export async function POST(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "hr") return forbiddenResponse();
+    if (!canManageHr(session)) return forbiddenResponse();
 
     try {
         const result = await validateBody(request, payslipCreateSchema);
         if ("error" in result) return result.error;
         const body = result.data;
-        
+
         const payslip = await createPayslip({
             ...body,
             issuedDate: new Date().toISOString(),
         });
 
         await logAction("CREATE", "PAYSLIP", actorFromSession(session), payslip.id, {
-            period: body.period, 
-            targetEmployee: payslip.employeeId 
+            period: body.period,
+            periodStart: payslip.periodStart,
+            periodEnd: payslip.periodEnd,
+            workingDays: payslip.workingDays,
+            targetEmployee: payslip.employeeId,
         });
         logger.info("Payslip issued", { targetEmployee: payslip.employeeId, issuedBy: session.username });
         return NextResponse.json(payslip, { status: 201 });
     } catch (err) {
+        if ((err as { code?: string })?.code === "P2002") {
+            return NextResponse.json(
+                { error: "Slip gaji untuk karyawan dan periode ini sudah diterbitkan." },
+                { status: 409 }
+            );
+        }
         return serverErrorResponse("PayslipsPOST", err);
     }
 }
@@ -52,7 +64,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
     const session = await requireAuth();
     if (!session) return unauthorizedResponse();
-    if (session.role !== "hr") return forbiddenResponse();
+    if (!canManageHr(session)) return forbiddenResponse();
 
     try {
         const { searchParams } = new URL(request.url);
@@ -65,7 +77,7 @@ export async function DELETE(request: NextRequest) {
         if (!deleted) {
             return NextResponse.json({ error: "Slip gaji tidak ditemukan." }, { status: 404 });
         }
-        
+
         await logAction("DELETE", "PAYSLIP", actorFromSession(session), id);
         logger.info("Payslip deleted", { id, deletedBy: session.username });
         return NextResponse.json({ success: true, message: "Slip gaji berhasil dihapus." });
