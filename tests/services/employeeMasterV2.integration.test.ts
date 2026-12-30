@@ -33,6 +33,7 @@ describeWithDatabase("employee master V2 database integration", () => {
 
     afterAll(async () => {
         if (documentId && employeeDatabaseId) await deleteEmployeeDocument(employeeDatabaseId, documentId).catch(() => undefined);
+        await prisma.leaveBalanceLedger.deleteMany({ where: { employeeId } });
         await prisma.userAccount.deleteMany({ where: { employeeId } });
         await prisma.employee.deleteMany({ where: { employeeId } });
     });
@@ -65,6 +66,8 @@ describeWithDatabase("employee master V2 database integration", () => {
             preferredName: "V2 Test",
             birthPlace: "Jakarta",
             birthDate: "2000-01-02",
+            motherName: "Siti Aminah",
+            fatherName: "Budi Santoso",
             nationalId,
             bankName: "Bank Test",
             bankAccountNumber: `00${suffix}`,
@@ -81,9 +84,17 @@ describeWithDatabase("employee master V2 database integration", () => {
         expect(rawIdentity.nationalId).toMatch(/^enc:v1:/);
         expect(rawIdentity.nationalId).not.toContain(nationalId);
 
+        const rawProfile = await prisma.employeePrivateProfile.findUniqueOrThrow({ where: { employeeId } });
+        expect(rawProfile.motherName).toMatch(/^enc:v1:/);
+        expect(rawProfile.motherName).not.toContain("Siti Aminah");
+        expect(rawProfile.fatherName).toMatch(/^enc:v1:/);
+        expect(rawProfile.fatherName).not.toContain("Budi Santoso");
+
         const detail = await getEmployeePrivateDetailById(employee.id);
         expect(detail).not.toBeNull();
         expect(serializeEmployeePrivateData(detail!).nationalId).toBe(nationalId);
+        expect(serializeEmployeePrivateData(detail!).motherName).toBe("Siti Aminah");
+        expect(serializeEmployeePrivateData(detail!).fatherName).toBe("Budi Santoso");
 
         await updateEmployee(employee.id, { notes: "Catatan HR terverifikasi" }, actor);
         expect((await getEmployeePrivateDetailById(employee.id))?.privateProfile?.notes).toBe("Catatan HR terverifikasi");

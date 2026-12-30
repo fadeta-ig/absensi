@@ -33,7 +33,28 @@ export function PrivateDataSection({ form, setForm }: Props) {
                         </Field>
                         <Field label="Agama"><input className="form-input" value={form.religion} onChange={(event) => set("religion", event.target.value)} placeholder="Contoh: Islam" /></Field>
                         <Field label="Pendidikan Terakhir"><input className="form-input" value={form.lastEducation} onChange={(event) => set("lastEducation", event.target.value)} placeholder="Contoh: S1" /></Field>
+                        <Field label="Nama Ibu Kandung (Opsional)">
+                            <input
+                                className="form-input"
+                                value={form.motherName}
+                                onChange={(event) => set("motherName", event.target.value)}
+                                placeholder="Nama lengkap ibu kandung"
+                                maxLength={191}
+                                autoComplete="off"
+                            />
+                        </Field>
+                        <Field label="Nama Ayah Kandung (Opsional)">
+                            <input
+                                className="form-input"
+                                value={form.fatherName}
+                                onChange={(event) => set("fatherName", event.target.value)}
+                                placeholder="Nama lengkap ayah kandung"
+                                maxLength={191}
+                                autoComplete="off"
+                            />
+                        </Field>
                     </div>
+                    <p className="text-[10px] text-[var(--text-muted)]">Nama ibu kandung dan nama ayah kandung bersifat opsional dan disimpan terenkripsi.</p>
                 </section>
 
                 <section className="card p-6 space-y-4">

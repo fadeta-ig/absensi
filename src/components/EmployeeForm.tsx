@@ -82,6 +82,8 @@ export default function EmployeeForm({ initialData, isEdit }: Props) {
         managerId: initialData?.managerId || "",
         birthPlace: initialData?.birthPlace || "",
         birthDate: dateInput(initialData?.birthDate),
+        motherName: initialData?.motherName || "",
+        fatherName: initialData?.fatherName || "",
         maritalStatus: initialData?.maritalStatus || "",
         bloodType: initialData?.bloodType || "",
         religion: initialData?.religion || "",

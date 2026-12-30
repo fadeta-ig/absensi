@@ -53,6 +53,8 @@ export type Employee = {
     statusHistories?: EmployeeStatusHistory[];
     birthPlace?: string | null;
     birthDate?: string | null;
+    motherName?: string | null;
+    fatherName?: string | null;
     maritalStatus?: string | null;
     bloodType?: string | null;
     religion?: string | null;

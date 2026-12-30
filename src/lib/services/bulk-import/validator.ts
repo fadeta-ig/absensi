@@ -239,6 +239,8 @@ export async function prepareImport(buffer: ArrayBuffer, options: ImportOptions)
         if (row.birthDate && row.birthDate > new Date().toISOString().slice(0, 10)) addError("birthDate", "Tanggal lahir tidak boleh berada di masa depan.");
         if (row.employmentStartDate && row.employmentEndDate && row.employmentEndDate < row.employmentStartDate) addError("employmentEndDate", "Tanggal selesai kerja tidak boleh sebelum tanggal mulai.");
         if (row.basicSalary !== undefined && row.basicSalary !== null && (!Number.isFinite(row.basicSalary) || row.basicSalary < 0)) addError("basicSalary", "Gaji pokok harus berupa angka nol atau lebih.");
+        if (row.motherName && row.motherName.length > 191) addError("motherName", "Nama ibu kandung maksimal 191 karakter.");
+        if (row.fatherName && row.fatherName.length > 191) addError("fatherName", "Nama ayah kandung maksimal 191 karakter.");
         if (row.totalLeave !== undefined && row.totalLeave !== null && (!Number.isInteger(row.totalLeave) || row.totalLeave < 0)) addError("totalLeave", "Cuti tahunan harus berupa bilangan bulat nol atau lebih.");
         if (row.isActive === false && (!row.statusReason || row.statusReason.trim().length < 5)) addError("statusReason", "Alasan status minimal 5 karakter untuk karyawan nonaktif.");
 
@@ -294,7 +296,7 @@ export async function prepareImport(buffer: ArrayBuffer, options: ImportOptions)
                 ["employmentEndDate", exactExisting.employmentEndDate?.toISOString().slice(0, 10) ?? null],
                 ["probationEndDate", exactExisting.probationEndDate?.toISOString().slice(0, 10) ?? null],
                 ["basicSalary", exactExisting.basicSalary], ["totalLeave", exactExisting.totalLeave], ["isActive", exactExisting.isActive],
-                ["birthPlace", privateData.birthPlace], ["birthDate", privateData.birthDate], ["maritalStatus", privateData.maritalStatus],
+                ["birthPlace", privateData.birthPlace], ["birthDate", privateData.birthDate], ["motherName", privateData.motherName], ["fatherName", privateData.fatherName], ["maritalStatus", privateData.maritalStatus],
                 ["bloodType", privateData.bloodType], ["religion", privateData.religion], ["lastEducation", privateData.lastEducation], ["notes", privateData.notes],
                 ["nationalId", privateData.nationalId], ["familyCardNumber", privateData.familyCardNumber],
                 ["bpjsEmploymentNumber", privateData.bpjsEmploymentNumber], ["bpjsHealthNumber", privateData.bpjsHealthNumber],

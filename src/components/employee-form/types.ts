@@ -41,6 +41,8 @@ export interface FormState {
     managerId: string;
     birthPlace: string;
     birthDate: string;
+    motherName: string;
+    fatherName: string;
     maritalStatus: string;
     bloodType: string;
     religion: string;

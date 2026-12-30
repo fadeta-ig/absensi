@@ -1276,6 +1276,8 @@ model EmployeePrivateProfile {
   employeeId    String    @unique @map("employee_id")
   birthPlace    String?   @map("birth_place")
   birthDate     DateTime? @map("birth_date")
+  motherName    String?   @map("mother_name") @db.Text
+  fatherName    String?   @map("father_name") @db.Text
   maritalStatus String?   @map("marital_status") @db.VarChar(50)
   bloodType     String?   @map("blood_type") @db.VarChar(5)
   religion      String?   @db.VarChar(50)

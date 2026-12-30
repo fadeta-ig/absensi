@@ -133,6 +133,8 @@ const employeeExtendedFields = {
     probationEndDate: optionalEmployeeDate,
     birthPlace: optionalNullableText(191),
     birthDate: optionalEmployeeDate,
+    motherName: optionalNullableText(191),
+    fatherName: optionalNullableText(191),
     maritalStatus: optionalNullableText(50),
     bloodType: optionalNullableText(5),
     religion: optionalNullableText(50),

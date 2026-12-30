@@ -2,7 +2,7 @@
 
 > **Purpose**: Pengetahuan kapabilitas, modul fitur, dan batasan fungsional sistem.  
 > **Source of Truth**: Implementasi fitur di layer UI (`src/app/`) dan service bisnis (`src/lib/services/`).  
-> **Last Verified**: 2026-12-28
+> **Last Verified**: 2026-12-30
 
 Dokumen ini menjelaskan kapabilitas fungsional yang disediakan oleh platform **WITS (Wijaya Integrated Talent System)** untuk berbagai aktor pengguna (Super Admin, HR, GA, Karyawan, dan Akun Outsource E-Checklist).
 
@@ -117,8 +117,8 @@ via PATCH. Daftar dan filter karyawan menampilkan shift efektif beserta sumber r
 ## 4. Modul HR & Penggajian (Payroll)
 
 ### A. Manajemen Data Induk Karyawan (Employee 360)
-- **Data Karyawan Menyeluruh**: Biodata pribadi, nomor kontak darurat, informasi rekening bank, riwayat arsip dokumen kepegawaian (KTP, Ijazah, Kontrak), dan data perpajakan.
-- **Batch Import Excel**: Fasilitas import data pegawai secara massal dari file Excel dengan validasi format otomatis dan deduplikasi data.
+- **Data Karyawan Menyeluruh**: Biodata pribadi (termasuk kolom opsional terenkripsi **Nama Ibu Kandung** dan **Nama Ayah Kandung**), nomor kontak darurat, informasi rekening bank, riwayat arsip dokumen kepegawaian (KTP, Ijazah, Kontrak), dan data perpajakan.
+- **Batch Import Excel**: Fasilitas import data pegawai secara massal dari file Excel (`Template_Import_Karyawan_V2.xlsx`, termasuk kolom opsional `Nama Ibu Kandung` & `Nama Ayah Kandung` beserta dukungan `[HAPUS]`) dengan validasi format otomatis dan deduplikasi data.
 - **Riwayat Status Kepegawaian**: Pelacakan transisi status kerja (Permanent, Contract, Probation, Intern, Resign) dengan pencatatan tanggal efektif dan alasan resmi.
 
 ### B. Mesin Kalkulator Penggajian Otomatis

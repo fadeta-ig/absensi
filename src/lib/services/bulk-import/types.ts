@@ -23,6 +23,8 @@ export interface BulkRowInput {
     gender?: "Laki-Laki" | "Perempuan" | null;
     birthPlace?: string | null;
     birthDate?: string | null;
+    motherName?: string | null;
+    fatherName?: string | null;
     joinDate?: string | null;
     employmentStartDate?: string | null;
     employmentEndDate?: string | null;
@@ -168,6 +170,8 @@ export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
     { field: "isActive", header: "Status Aktif", aliases: [], kind: "boolean" },
     { field: "statusReason", header: "Alasan Status", aliases: [], kind: "text" },
     { field: "statusEffectiveDate", header: "Tanggal Efektif Status", aliases: [], kind: "date" },
+    { field: "motherName", header: "Nama Ibu Kandung", aliases: ["Ibu Kandung", "Nama Ibu"], kind: "text" },
+    { field: "fatherName", header: "Nama Ayah Kandung", aliases: ["Ayah Kandung", "Nama Ayah"], kind: "text" },
 ];
 
 export const TEMPLATE_HEADERS = COLUMN_DEFINITIONS.map((column) => column.header);

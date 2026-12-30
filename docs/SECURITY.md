@@ -2,7 +2,7 @@
 
 > **Purpose**: Security architecture and rules.  
 > **Source of Truth**: Authentication, authorization, PII encryption, and security middleware in `src/lib/`.  
-> **Last Verified**: 2026-12-23
+> **Last Verified**: 2026-12-30
 
 Dokumen ini mendokumentasikan mekanisme keamanan, autentikasi, otorisasi, penanganan rahasia (*secrets handling*), dan praktik yang dilarang pada sistem **WITS (Wijaya Integrated Talent System)**.
 
@@ -114,7 +114,7 @@ Aplikasi mengadopsi kontrol akses berbasis peran (*Role-Based Access Control* / 
 
 ## 3. Sensitive Data Protection & PII Encryption
 
-- **Standar Enkripsi**: `AES-256-GCM` dua arah dengan authenticated encryption.
+- **Standar Enkripsi**: `AES-256-GCM` dua arah dengan authenticated encryption untuk data identitas sensitif (`nationalId`, `familyCardNumber`, `bpjsEmploymentNumber`, `bpjsHealthNumber`), nomor rekening bank (`accountNumber`), serta biodata keluarga sensitif opsional (`motherName` / Nama Ibu Kandung & `fatherName` / Nama Ayah Kandung pada `EmployeePrivateProfile`).
 - **Format Payload**: `enc:v1:{iv}:{authTag}:{ciphertext}` (seluruh komponen di-encode menggunakan `base64url`).
 - **Derivasi Kunci**: Menggunakan SHA-256 dari string rahasia: `hris-pii-encryption:v1:${PII_ENCRYPTION_KEY ?? JWT_SECRET}`.
 - **Blind Index Hashing**:

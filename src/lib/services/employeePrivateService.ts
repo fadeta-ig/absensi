@@ -5,6 +5,8 @@ import { decryptPii, encryptPii, hashPii } from "@/lib/security/pii";
 export interface EmployeePrivateMutationInput {
     birthPlace?: string | null;
     birthDate?: string | null;
+    motherName?: string | null;
+    fatherName?: string | null;
     maritalStatus?: string | null;
     bloodType?: string | null;
     religion?: string | null;
@@ -57,6 +59,8 @@ export async function applyEmployeePrivateData(
     const profileUpdate: Prisma.EmployeePrivateProfileUncheckedUpdateInput = {};
     if (hasOwn(input, "birthPlace")) profileUpdate.birthPlace = nonEmpty(input.birthPlace);
     if (hasOwn(input, "birthDate")) profileUpdate.birthDate = dateOrNull(input.birthDate);
+    if (hasOwn(input, "motherName")) profileUpdate.motherName = encryptPii(input.motherName);
+    if (hasOwn(input, "fatherName")) profileUpdate.fatherName = encryptPii(input.fatherName);
     if (hasOwn(input, "maritalStatus")) profileUpdate.maritalStatus = nonEmpty(input.maritalStatus);
     if (hasOwn(input, "bloodType")) profileUpdate.bloodType = nonEmpty(input.bloodType)?.toUpperCase() ?? null;
     if (hasOwn(input, "religion")) profileUpdate.religion = nonEmpty(input.religion);
@@ -188,6 +192,8 @@ export function serializeEmployeePrivateData(employee: Prisma.EmployeeGetPayload
     return {
         birthPlace: employee.privateProfile?.birthPlace ?? null,
         birthDate: employee.privateProfile?.birthDate?.toISOString().slice(0, 10) ?? null,
+        motherName: decryptPii(employee.privateProfile?.motherName),
+        fatherName: decryptPii(employee.privateProfile?.fatherName),
         maritalStatus: employee.privateProfile?.maritalStatus ?? null,
         bloodType: employee.privateProfile?.bloodType ?? null,
         religion: employee.privateProfile?.religion ?? null,

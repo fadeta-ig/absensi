@@ -2,7 +2,7 @@
 
 > **Purpose**: Persistent data and schema knowledge.  
 > **Source of Truth**: `prisma/schema.prisma` and live database tables.  
-> **Last Verified**: 2026-12-22
+> **Last Verified**: 2026-12-30
 
 Dokumen ini mendokumentasikan teknologi penyimpanan, skema basis data MariaDB/Prisma, model entitas, relasi antar tabel, dan strategi migrasi. Skema aktual memuat **116 model Prisma** dan **38 enum**; setiap model dipetakan ke tabel fisik.
 
@@ -46,7 +46,7 @@ Basis data terdiri dari **116 model Prisma** yang dipetakan ke tabel fisik melal
 15. `EmployeeDocument` (`employee_documents`): Berkas arsip karyawan (KTP, NPWP, BPJS, Ijazah, Kontrak) dengan tanggal kedaluwarsa.
 
 ### C. Data Privat & Sensitif Karyawan (PII) (7 Model)
-16. `EmployeePrivateProfile` (`employee_private_profiles`): Data pribadi (tempat/tgl lahir, status pernikahan, golongan darah, agama, pendidikan).
+16. `EmployeePrivateProfile` (`employee_private_profiles`): Data pribadi HR-only (tempat/tgl lahir, `motherName`/`mother_name` & `fatherName`/`father_name` opsional tersimpan terenkripsi `AES-256-GCM`, status pernikahan, golongan darah, agama, pendidikan terakhir, catatan HR).
 17. `EmployeeIdentity` (`employee_identities`): NIK, No KK, BPJS Kesehatan, BPJS Ketenagakerjaan tersimpan terenkripsi, dilengkapi blind index hash (`national_id_hash`, `family_card_number_hash`, `bpjs_employment_hash`, `bpjs_health_hash`).
 18. `EmployeeAddress` (`employee_addresses`): Alamat KTP (`ID_CARD`) dan domisili (`DOMICILE`).
 19. `EmployeeEmergencyContact` (`employee_emergency_contacts`): Kontak darurat keluarga dengan flag `is_primary`.
