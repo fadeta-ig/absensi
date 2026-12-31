@@ -196,8 +196,8 @@ const LoginOfficeShowcase = memo(function LoginOfficeShowcase({
                             ? "(max-width: 1023px) 380px, 0px"
                             : "(min-width: 1280px) 660px, (min-width: 1024px) 520px, 0px"
                     }
+                    loading="eager"
                     className="object-contain mix-blend-multiply dark:mix-blend-normal"
-                    priority={variant === "desktop" && (isNewYear || isChristmas)}
                 />
 
                 {/* Lapisan animasi 2D presisi terkunci ke viewBox 1152x864 */}

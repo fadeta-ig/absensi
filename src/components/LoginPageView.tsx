@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import { AlertCircle, ArrowRight, Eye, EyeOff, FileText, Loader2 } from "lucide-react";
 import { consumeAuthRedirectMessage } from "@/lib/authRedirectMessage";
@@ -11,23 +12,73 @@ import { getLandingPath, resolveSafeRedirectPath, type AccessPrincipal } from "@
 import QualityPolicyModal from "@/components/QualityPolicyModal";
 import PasskeyLoginButton, { type PasskeyAuthSuccessPayload } from "@/components/PasskeyLoginButton";
 import LoginOfficeShowcase, { SwissWibClock } from "@/components/LoginOfficeShowcase";
-import {
-  ChristmasCornerScene,
-  ChristmasGarlandLights,
-  ChristmasSantaSleigh,
-  ChristmasSnowfall,
-  MobileChristmasHorizon,
-  MobileChristmasWreath,
-} from "@/components/ChristmasDecorations";
-import {
-  MobileNewYearCrest,
-  MobileNewYearHorizon,
-  NewYearConfettiAndSparkles,
-  NewYearCornerScene,
-  NewYearSkyFireworks,
-  NewYearTopGarland,
-} from "@/components/NewYearDecorations";
 import { ACTIVE_SEASONAL_THEME, type SeasonalTheme } from "@/lib/constants/seasonalTheme";
+
+// Code-split komponen tema musiman: tema nonaktif (Christmas saat New Year aktif, atau keduanya saat default)
+// tidak pernah diunduh browser (0 byte JS) dan overlay fixed tidak membebani SSR HTML.
+const ChristmasLoginOverlays = dynamic(
+  () =>
+    import("@/components/ChristmasDecorations").then((m) => {
+      function Layer() {
+        return (
+          <>
+            <m.ChristmasSnowfall />
+            <m.ChristmasSantaSleigh className="top-[58px] lg:top-10 z-[6]" />
+            <m.ChristmasCornerScene className="bottom-[66px] right-3 z-[6]" />
+            <div className="hidden lg:block pointer-events-none absolute top-[3px] inset-x-0 z-10">
+              <m.ChristmasGarlandLights />
+            </div>
+          </>
+        );
+      }
+      return Layer;
+    }),
+  { ssr: false }
+);
+const ChristmasMobileGarland = dynamic(
+  () => import("@/components/ChristmasDecorations").then((m) => m.ChristmasGarlandLights),
+  { ssr: false }
+);
+const MobileChristmasWreath = dynamic(
+  () => import("@/components/ChristmasDecorations").then((m) => m.MobileChristmasWreath),
+  { ssr: true }
+);
+const MobileChristmasHorizon = dynamic(
+  () => import("@/components/ChristmasDecorations").then((m) => m.MobileChristmasHorizon),
+  { ssr: true }
+);
+
+const NewYearLoginOverlays = dynamic(
+  () =>
+    import("@/components/NewYearDecorations").then((m) => {
+      function Layer() {
+        return (
+          <>
+            <m.NewYearConfettiAndSparkles />
+            <m.NewYearSkyFireworks className="top-[54px] lg:top-9 z-[6]" />
+            <m.NewYearCornerScene className="bottom-[66px] right-3 z-[6]" />
+            <div className="hidden lg:block pointer-events-none absolute top-[3px] inset-x-0 z-10">
+              <m.NewYearTopGarland />
+            </div>
+          </>
+        );
+      }
+      return Layer;
+    }),
+  { ssr: false }
+);
+const NewYearMobileGarland = dynamic(
+  () => import("@/components/NewYearDecorations").then((m) => m.NewYearTopGarland),
+  { ssr: false }
+);
+const MobileNewYearCrest = dynamic(
+  () => import("@/components/NewYearDecorations").then((m) => m.MobileNewYearCrest),
+  { ssr: true }
+);
+const MobileNewYearHorizon = dynamic(
+  () => import("@/components/NewYearDecorations").then((m) => m.MobileNewYearHorizon),
+  { ssr: true }
+);
 
 function getRequestedRedirect(): string | null {
   if (typeof window === "undefined") return null;
@@ -262,29 +313,9 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
       className="min-h-[100dvh] flex flex-col lg:grid lg:grid-cols-12 bg-[var(--card)] relative"
       data-login-theme={theme}
     >
-      {/* Efek partikel penuh layar: hujan salju (Natal) atau konfeti foil emas-burgundy (Tahun Baru 2027) */}
-      {isChristmas && <ChristmasSnowfall />}
-      {isNewYear && <NewYearConfettiAndSparkles />}
-
-      {/* Efek langit atas: Santa & kereta rusa (Natal) atau pertunjukan kembang api custom SVG (Tahun Baru 2027) */}
-      {isChristmas && <ChristmasSantaSleigh className="top-[58px] lg:top-10 z-[6]" />}
-      {isNewYear && <NewYearSkyFireworks className="top-[54px] lg:top-9 z-[6]" />}
-
-      {/* Diorama pojok kanan bawah desktop (di atas footer) */}
-      {isChristmas && <ChristmasCornerScene className="bottom-[66px] right-3 z-[6]" />}
-      {isNewYear && <NewYearCornerScene className="bottom-[66px] right-3 z-[6]" />}
-
-      {/* Ornamen gantung tepi atas desktop (membentang mulus melintasi kedua kolom) */}
-      {isChristmas && (
-        <div className="hidden lg:block pointer-events-none absolute top-[3px] inset-x-0 z-10">
-          <ChristmasGarlandLights />
-        </div>
-      )}
-      {isNewYear && (
-        <div className="hidden lg:block pointer-events-none absolute top-[3px] inset-x-0 z-10">
-          <NewYearTopGarland />
-        </div>
-      )}
+      {/* Overlay dekorasi musiman (di-code-split per tema, 0 byte untuk tema nonaktif) */}
+      {isChristmas && <ChristmasLoginOverlays />}
+      {isNewYear && <NewYearLoginOverlays />}
 
       {/* ================================================================
           LEFT VISUAL PANEL — DESKTOP ONLY (Swiss Architectural Grid)
@@ -387,12 +418,12 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
           {/* Ornamen gantung di bawah header mobile (overlay 0px ekstra tinggi kotak) */}
           {isChristmas && (
             <div className="lg:hidden pointer-events-none absolute top-0 inset-x-0 z-10">
-              <ChristmasGarlandLights />
+              <ChristmasMobileGarland />
             </div>
           )}
           {isNewYear && (
             <div className="lg:hidden pointer-events-none absolute top-0 inset-x-0 z-10">
-              <NewYearTopGarland />
+              <NewYearMobileGarland />
             </div>
           )}
 

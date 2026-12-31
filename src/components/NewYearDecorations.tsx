@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useId } from "react";
 import Image from "next/image";
 import { ACTIVE_SEASONAL_THEME, type SeasonalTheme } from "@/lib/constants/seasonalTheme";
 
@@ -16,9 +16,11 @@ interface ConfettiSpec {
     opacity: number;
     kind: "diamond" | "ribbon" | "foil" | "spark";
     color: string;
+    desktopOnly?: boolean;
 }
 
 // Koordinat & durasi deterministik (tanpa Math.random) agar 100% bebas hydration mismatch.
+// Mobile merender 18 partikel terpilih (hemat layer GPU/baterai); desktop (`sm:+`) penuh 30 partikel.
 const NEW_YEAR_CONFETTI: readonly ConfettiSpec[] = [
     // Layer depan: bintang berlian 4-sudut & pita metalik emas-burgundy
     { id: 1, leftPct: 5, size: 14, durationSec: 12.2, delaySec: -2.4, driftPx: 26, opacity: 0.78, kind: "diamond", color: "#D4A574" },
@@ -31,31 +33,31 @@ const NEW_YEAR_CONFETTI: readonly ConfettiSpec[] = [
     { id: 8, leftPct: 87, size: 14, durationSec: 12.6, delaySec: -5.1, driftPx: -24, opacity: 0.78, kind: "diamond", color: "#F5D79E" },
     { id: 9, leftPct: 95, size: 11, durationSec: 14.1, delaySec: -11.8, driftPx: -18, opacity: 0.68, kind: "foil", color: "#9B1B30" },
     // Layer tengah: potongan foil champagne, bintang kecil, & serbuk emas
-    { id: 10, leftPct: 2, size: 9, durationSec: 10.2, delaySec: -5.6, driftPx: 16, opacity: 0.68, kind: "foil", color: "#E8C5A0" },
+    { id: 10, leftPct: 2, size: 9, durationSec: 10.2, delaySec: -5.6, driftPx: 16, opacity: 0.68, kind: "foil", color: "#E8C5A0", desktopOnly: true },
     { id: 11, leftPct: 10, size: 10, durationSec: 11.1, delaySec: -1.2, driftPx: -15, opacity: 0.66, kind: "diamond", color: "#9B1B30" },
     { id: 12, leftPct: 19, size: 8, durationSec: 9.8, delaySec: -7.4, driftPx: 18, opacity: 0.64, kind: "foil", color: "#D4A574" },
-    { id: 13, leftPct: 29, size: 10, durationSec: 10.7, delaySec: -3.5, driftPx: -16, opacity: 0.7, kind: "ribbon", color: "#F5D79E" },
+    { id: 13, leftPct: 29, size: 10, durationSec: 10.7, delaySec: -3.5, driftPx: -16, opacity: 0.7, kind: "ribbon", color: "#F5D79E", desktopOnly: true },
     { id: 14, leftPct: 33, size: 6, durationSec: 9.4, delaySec: -8.8, driftPx: 14, opacity: 0.62, kind: "spark", color: "#D4A574" },
-    { id: 15, leftPct: 43, size: 9, durationSec: 11.5, delaySec: -2.1, driftPx: -14, opacity: 0.66, kind: "foil", color: "#800020" },
+    { id: 15, leftPct: 43, size: 9, durationSec: 11.5, delaySec: -2.1, driftPx: -14, opacity: 0.66, kind: "foil", color: "#800020", desktopOnly: true },
     { id: 16, leftPct: 54, size: 10, durationSec: 10.4, delaySec: -6.9, driftPx: 16, opacity: 0.7, kind: "diamond", color: "#F5D79E" },
-    { id: 17, leftPct: 58, size: 6, durationSec: 9.6, delaySec: -0.8, driftPx: -15, opacity: 0.6, kind: "spark", color: "#E8C5A0" },
+    { id: 17, leftPct: 58, size: 6, durationSec: 9.6, delaySec: -0.8, driftPx: -15, opacity: 0.6, kind: "spark", color: "#E8C5A0", desktopOnly: true },
     { id: 18, leftPct: 68, size: 9, durationSec: 11.3, delaySec: -4.4, driftPx: 18, opacity: 0.68, kind: "foil", color: "#D4A574" },
     { id: 19, leftPct: 79, size: 10, durationSec: 10.1, delaySec: -7.7, driftPx: -17, opacity: 0.66, kind: "diamond", color: "#9B1B30" },
-    { id: 20, leftPct: 83, size: 6, durationSec: 9.5, delaySec: -3.1, driftPx: 14, opacity: 0.64, kind: "spark", color: "#F5D79E" },
+    { id: 20, leftPct: 83, size: 6, durationSec: 9.5, delaySec: -3.1, driftPx: 14, opacity: 0.64, kind: "spark", color: "#F5D79E", desktopOnly: true },
     { id: 21, leftPct: 91, size: 9, durationSec: 10.9, delaySec: -6.0, driftPx: -15, opacity: 0.66, kind: "ribbon", color: "#D4A574" },
     // Layer jauh: serbuk kilau champagne halus untuk efek mewah berdimensi
     { id: 22, leftPct: 7, size: 5, durationSec: 8.6, delaySec: -4.2, driftPx: 11, opacity: 0.56, kind: "spark", color: "#F5D79E" },
-    { id: 23, leftPct: 17, size: 4, durationSec: 8.1, delaySec: -1.9, driftPx: -10, opacity: 0.52, kind: "spark", color: "#D4A574" },
-    { id: 24, leftPct: 27, size: 5, durationSec: 8.9, delaySec: -6.5, driftPx: 12, opacity: 0.54, kind: "spark", color: "#9B1B30" },
+    { id: 23, leftPct: 17, size: 4, durationSec: 8.1, delaySec: -1.9, driftPx: -10, opacity: 0.52, kind: "spark", color: "#D4A574", desktopOnly: true },
+    { id: 24, leftPct: 27, size: 5, durationSec: 8.9, delaySec: -6.5, driftPx: 12, opacity: 0.54, kind: "spark", color: "#9B1B30", desktopOnly: true },
     { id: 25, leftPct: 40, size: 4, durationSec: 8.3, delaySec: -2.7, driftPx: -11, opacity: 0.52, kind: "spark", color: "#F5D79E" },
-    { id: 26, leftPct: 52, size: 5, durationSec: 8.7, delaySec: -5.3, driftPx: 10, opacity: 0.56, kind: "spark", color: "#D4A574" },
-    { id: 27, leftPct: 65, size: 4, durationSec: 8.2, delaySec: -0.6, driftPx: -9, opacity: 0.54, kind: "spark", color: "#E8C5A0" },
-    { id: 28, leftPct: 73, size: 5, durationSec: 9.0, delaySec: -7.1, driftPx: 12, opacity: 0.52, kind: "spark", color: "#9B1B30" },
-    { id: 29, leftPct: 85, size: 4, durationSec: 8.4, delaySec: -3.8, driftPx: -11, opacity: 0.56, kind: "spark", color: "#F5D79E" },
-    { id: 30, leftPct: 97, size: 5, durationSec: 8.8, delaySec: -1.4, driftPx: -10, opacity: 0.5, kind: "spark", color: "#D4A574" },
+    { id: 26, leftPct: 52, size: 5, durationSec: 8.7, delaySec: -5.3, driftPx: 10, opacity: 0.56, kind: "spark", color: "#D4A574", desktopOnly: true },
+    { id: 27, leftPct: 65, size: 4, durationSec: 8.2, delaySec: -0.6, driftPx: -9, opacity: 0.54, kind: "spark", color: "#E8C5A0", desktopOnly: true },
+    { id: 28, leftPct: 73, size: 5, durationSec: 9.0, delaySec: -7.1, driftPx: 12, opacity: 0.52, kind: "spark", color: "#9B1B30", desktopOnly: true },
+    { id: 29, leftPct: 85, size: 4, durationSec: 8.4, delaySec: -3.8, driftPx: -11, opacity: 0.56, kind: "spark", color: "#F5D79E", desktopOnly: true },
+    { id: 30, leftPct: 97, size: 5, durationSec: 8.8, delaySec: -1.4, driftPx: -10, opacity: 0.5, kind: "spark", color: "#D4A574", desktopOnly: true },
 ];
 
-/** Hujan konfeti foil emas, pita burgundy, & bintang berlian 3-layer (GPU-only, 60fps, pointer-events-none, print:hidden). */
+/** Hujan konfeti foil emas, pita burgundy, & bintang berlian 3-layer (GPU-only, zero box-shadow repaint, pointer-events-none, print:hidden). */
 export const NewYearConfettiAndSparkles = memo(function NewYearConfettiAndSparkles({
     className = "z-[5]",
 }: {
@@ -63,14 +65,14 @@ export const NewYearConfettiAndSparkles = memo(function NewYearConfettiAndSparkl
 }) {
     return (
         <div
-            className={`pointer-events-none fixed inset-0 overflow-hidden print:hidden ${className}`}
+            className={`pointer-events-none fixed inset-0 overflow-hidden [contain:layout_style_paint] print:hidden ${className}`}
             aria-hidden="true"
             data-testid="newyear-confetti"
         >
             {NEW_YEAR_CONFETTI.map((item) => (
                 <span
                     key={item.id}
-                    className="absolute top-[-28px] will-change-transform"
+                    className={`absolute top-[-28px] ${item.desktopOnly ? "hidden sm:block" : ""}`}
                     style={
                         {
                             left: `${item.leftPct}%`,
@@ -108,7 +110,7 @@ export const NewYearConfettiAndSparkles = memo(function NewYearConfettiAndSparkl
                     )}
                     {item.kind === "spark" && (
                         <span
-                            className="block rounded-full bg-current shadow-[0_0_6px_currentColor]"
+                            className="block rounded-full bg-current"
                             style={{ width: item.size, height: item.size }}
                         />
                     )}
@@ -200,7 +202,6 @@ function LuxuryFireworkBurstSvg({
 }) {
     return (
         <svg viewBox="0 0 120 120" className="w-full h-full overflow-visible block" fill="none">
-            {/* Inti kilatan cahaya kembang api */}
             <circle
                 cx="60"
                 cy="60"
@@ -213,7 +214,6 @@ function LuxuryFireworkBurstSvg({
                 }}
             />
 
-            {/* Cincin ledakan utama: 12 sinar emas & titik percikan */}
             <g
                 style={{
                     transformOrigin: "60px 60px",
@@ -238,7 +238,6 @@ function LuxuryFireworkBurstSvg({
                 ))}
             </g>
 
-            {/* Cincin sekunder: 8 bintang berlian mekar beriringan */}
             <g
                 style={{
                     transformOrigin: "60px 60px",
@@ -267,7 +266,7 @@ function LuxuryFireworkBurstSvg({
     );
 }
 
-/** Pertunjukan kembang api custom SVG mewah bertahap di langit atas (non-interaktif, print:hidden). */
+/** Pertunjukan kembang api custom SVG mewah bertahap di langit atas (isolated paint containment, non-interaktif, print:hidden). */
 export const NewYearSkyFireworks = memo(function NewYearSkyFireworks({
     className = "top-12 lg:top-8 z-[6]",
 }: {
@@ -275,7 +274,7 @@ export const NewYearSkyFireworks = memo(function NewYearSkyFireworks({
 }) {
     return (
         <div
-            className={`pointer-events-none fixed left-0 right-0 h-[155px] overflow-hidden select-none print:hidden ${className}`}
+            className={`pointer-events-none fixed left-0 right-0 h-[155px] overflow-hidden select-none [contain:layout_style_paint] print:hidden ${className}`}
             aria-hidden="true"
             data-testid="newyear-sky-fireworks"
         >
@@ -304,11 +303,11 @@ export const NewYearSkyFireworks = memo(function NewYearSkyFireworks({
 const ARCH_STARTS = [0, 240, 480, 720, 960, 1200] as const;
 
 const PENNANT_COLORS = [
-    { fill: "#800020", trim: "#E8C5A0" }, // WITS Burgundy
-    { fill: "#D4A574", trim: "#FFF7E6" }, // Champagne Gold
-    { fill: "#1E293B", trim: "#D4A574" }, // Midnight Navy
-    { fill: "#9B1B30", trim: "#F5D79E" }, // Crimson Ruby
-    { fill: "#F5E6D0", trim: "#B8854C" }, // Ivory Pearl
+    { fill: "#800020", trim: "#E8C5A0" },
+    { fill: "#D4A574", trim: "#FFF7E6" },
+    { fill: "#1E293B", trim: "#D4A574" },
+    { fill: "#9B1B30", trim: "#F5D79E" },
+    { fill: "#F5E6D0", trim: "#B8854C" },
 ] as const;
 
 interface TopPennantSpec {
@@ -321,8 +320,6 @@ interface TopPennantSpec {
     durationSec: number;
 }
 
-// Lengkungan Bezier P0=(s,4), P1=(s+120,30), P2=(s+240,4)
-// Titik tepat pada kurva: t=0.22 -> (s+53, 12.9), t=0.5 -> (s+120, 17), t=0.78 -> (s+187, 12.9)
 const TOP_PENNANTS: readonly TopPennantSpec[] = ARCH_STARTS.flatMap((start, archIdx) =>
     [
         { x: start + 53, y: 12.9, tiltDeg: 11, offset: 0 },
@@ -357,9 +354,12 @@ export const NewYearTopGarland = memo(function NewYearTopGarland({
 }: {
     className?: string;
 }) {
+    const uid = useId();
+    const cableGradId = `ny-gold-cable-${uid}`;
+
     return (
         <div
-            className={`pointer-events-none w-full overflow-hidden select-none print:hidden ${className}`}
+            className={`pointer-events-none w-full overflow-hidden select-none [contain:layout_style_paint] print:hidden ${className}`}
             aria-hidden="true"
             data-testid="newyear-top-garland"
         >
@@ -369,7 +369,7 @@ export const NewYearTopGarland = memo(function NewYearTopGarland({
                 className="w-full h-10 sm:h-11 lg:h-12 block"
             >
                 <defs>
-                    <linearGradient id="ny-gold-cable" x1="0" y1="0" x2="1" y2="0">
+                    <linearGradient id={cableGradId} x1="0" y1="0" x2="1" y2="0">
                         <stop offset="0%" stopColor="#B8854C" />
                         <stop offset="50%" stopColor="#F5D79E" />
                         <stop offset="100%" stopColor="#B8854C" />
@@ -380,7 +380,7 @@ export const NewYearTopGarland = memo(function NewYearTopGarland({
                 <path
                     d="M 0 4 Q 120 30 240 4 Q 360 30 480 4 Q 600 30 720 4 Q 840 30 960 4 Q 1080 30 1200 4 Q 1320 30 1440 4"
                     fill="none"
-                    stroke="url(#ny-gold-cable)"
+                    stroke={`url(#${cableGradId})`}
                     strokeWidth="1.9"
                     strokeLinecap="round"
                 />
@@ -405,10 +405,8 @@ export const NewYearTopGarland = memo(function NewYearTopGarland({
                                 strokeWidth="0.95"
                                 strokeLinejoin="round"
                             />
-                            {/* Aksen bintang mikro di tengah bendera */}
                             <circle cx="0" cy="6.2" r="1.45" fill={pennant.trim} />
                         </g>
-                        {/* Kilau fairy light champagne di pangkal tiap bendera */}
                         <circle
                             cx="0"
                             cy="-0.5"
@@ -425,7 +423,6 @@ export const NewYearTopGarland = memo(function NewYearTopGarland({
                 {/* Charm mewah 2027 menggantung & berayun lembut pada 5 simpul lengkungan */}
                 {TOP_CHARMS.map((charm) => (
                     <g key={charm.x} transform={`translate(${charm.x}, 4)`}>
-                        {/* Simpul pita emas-burgundy */}
                         <circle cx="0" cy="1.5" r="3" fill="#800020" stroke="#F5D79E" strokeWidth="1" />
                         <g
                             style={{
@@ -503,26 +500,30 @@ export const NewYearTopGarland = memo(function NewYearTopGarland({
 
 // ─── 4. Diorama Gala New Year 2027 Pojok Kanan Bawah Desktop ─────────────────
 
-/** Diorama mewah pojok kanan bawah desktop: kembang api, skyline, plakat 2027 emas, gelas champagne bersulang, party popper, & kado. */
+/** Diorama mewah pojok kanan bawah desktop: kembang api, skyline, plakat 2027 emas, gelas champagne bersulang, balon foil, & kado. */
 export const NewYearCornerScene = memo(function NewYearCornerScene({
     className = "bottom-0 right-4 z-[34]",
 }: {
     className?: string;
 }) {
+    const uid = useId();
+    const goldGradId = `ny-corner-gold-${uid}`;
+    const stageGradId = `ny-corner-stage-${uid}`;
+
     return (
         <div
-            className={`pointer-events-none fixed hidden lg:block select-none print:hidden ${className}`}
+            className={`pointer-events-none fixed hidden lg:block select-none [contain:layout_style_paint] print:hidden ${className}`}
             aria-hidden="true"
             data-testid="newyear-corner-scene"
         >
             <svg viewBox="0 0 248 152" className="w-[204px] xl:w-[232px] h-auto block" fill="none">
                 <defs>
-                    <linearGradient id="ny-corner-gold" x1="0" y1="0" x2="1" y2="1">
+                    <linearGradient id={goldGradId} x1="0" y1="0" x2="1" y2="1">
                         <stop offset="0%" stopColor="#FFF5DB" />
                         <stop offset="48%" stopColor="#D4A574" />
                         <stop offset="100%" stopColor="#9A6B38" />
                     </linearGradient>
-                    <linearGradient id="ny-corner-stage" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={stageGradId} x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#1E293B" stopOpacity="0.16" />
                         <stop offset="100%" stopColor="#800020" stopOpacity="0.08" />
                     </linearGradient>
@@ -559,13 +560,11 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                     ))}
                 </g>
 
-                {/* Dasar panggung lengkung halus */}
                 <path
                     d="M 8 152 C 42 126, 108 122, 162 132 C 198 139, 224 128, 244 152 Z"
-                    fill="url(#ny-corner-stage)"
+                    fill={`url(#${stageGradId})`}
                 />
 
-                {/* Siluet gedung kota minimalis di belakang */}
                 <g fill="#1E293B" fillOpacity="0.16" className="dark:fill-slate-400/20">
                     <rect x="34" y="102" width="16" height="36" rx="1" />
                     <rect x="54" y="88" width="20" height="50" rx="1" />
@@ -573,7 +572,7 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                     <rect x="190" y="96" width="18" height="42" rx="1" />
                 </g>
 
-                {/* ── Balon Foil Burgundy & Emas Melayang di Sisi Kiri ── */}
+                {/* Balon Foil Burgundy & Emas Melayang di Sisi Kiri */}
                 <g
                     style={{
                         transformOrigin: "36px 115px",
@@ -584,15 +583,14 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                     <path d="M 46 86 Q 44 108 38 130" stroke="#B8854C" strokeWidth="1.1" />
                     <ellipse cx="32" cy="79" rx="12" ry="15" fill="#800020" />
                     <ellipse cx="28" cy="74" rx="3" ry="5" fill="#FFFFFF" fillOpacity="0.28" transform="rotate(-18 28 74)" />
-                    <ellipse cx="47" cy="71" rx="13" ry="16" fill="url(#ny-corner-gold)" />
+                    <ellipse cx="47" cy="71" rx="13" ry="16" fill={`url(#${goldGradId})`} />
                     <ellipse cx="43" cy="65" rx="3.2" ry="5.5" fill="#FFFFFF" fillOpacity="0.45" transform="rotate(-18 43 65)" />
                 </g>
 
-                {/* ── Plakat Mewah "2027" Burgundy & Emas (Tengah) ── */}
+                {/* Plakat Mewah "2027" Burgundy & Emas */}
                 <g transform="translate(64, 72)">
-                    <rect x="0" y="16" width="104" height="44" rx="10" fill="#1A1A2E" stroke="url(#ny-corner-gold)" strokeWidth="2.2" />
+                    <rect x="0" y="16" width="104" height="44" rx="10" fill="#1A1A2E" stroke={`url(#${goldGradId})`} strokeWidth="2.2" />
                     <rect x="4" y="20" width="96" height="36" rx="7" fill="#800020" stroke="#E8C5A0" strokeOpacity="0.55" strokeWidth="0.9" />
-                    {/* Bintang mahkota di puncak plakat */}
                     <path
                         d="M 52 2 L 54.6 9.2 L 62 11.8 L 54.6 14.4 L 52 21.6 L 49.4 14.4 L 42 11.8 L 49.4 9.2 Z"
                         fill="#F5D79E"
@@ -605,7 +603,7 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                         x="52"
                         y="46.5"
                         textAnchor="middle"
-                        fill="url(#ny-corner-gold)"
+                        fill={`url(#${goldGradId})`}
                         fontSize="26"
                         fontWeight="800"
                         fontFamily="system-ui, -apple-system, sans-serif"
@@ -615,9 +613,8 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                     </text>
                 </g>
 
-                {/* ── Dua Gelas Champagne Bersulang + Gelembung Naik (Kanan) ── */}
+                {/* Dua Gelas Champagne Bersulang + Gelembung Naik */}
                 <g transform="translate(174, 74)">
-                    {/* Gelembung champagne naik lembut */}
                     <circle
                         cx="24"
                         cy="8"
@@ -640,7 +637,6 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                         style={{ "--bubble-dx": "1px", animation: "newYearChampagneBubble 2.4s ease-out 1.6s infinite" } as React.CSSProperties}
                     />
 
-                    {/* Gelas kiri miring ke kanan */}
                     <g transform="translate(16, 36) rotate(16)">
                         <path d="M -7 -26 L 7 -26 L 4.5 -5 C 3.8 0, -3.8 0, -4.5 -5 Z" fill="#FFF7E6" fillOpacity="0.88" stroke="#B8854C" strokeWidth="1.3" />
                         <path d="M -5.4 -16 L 5.4 -16 L 4 -5.5 C 3.4 -1.5, -3.4 -1.5, -4 -5.5 Z" fill="#E8C5A0" />
@@ -648,7 +644,6 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                         <line x1="-8" y1="20" x2="8" y2="20" stroke="#B8854C" strokeWidth="2.2" strokeLinecap="round" />
                     </g>
 
-                    {/* Gelas kanan miring ke kiri */}
                     <g transform="translate(38, 36) rotate(-16)">
                         <path d="M -7 -26 L 7 -26 L 4.5 -5 C 3.8 0, -3.8 0, -4.5 -5 Z" fill="#FFF7E6" fillOpacity="0.88" stroke="#B8854C" strokeWidth="1.3" />
                         <path d="M -5.4 -16 L 5.4 -16 L 4 -5.5 C 3.4 -1.5, -3.4 -1.5, -4 -5.5 Z" fill="#D4A574" />
@@ -656,7 +651,6 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                         <line x1="-8" y1="20" x2="8" y2="20" stroke="#B8854C" strokeWidth="2.2" strokeLinecap="round" />
                     </g>
 
-                    {/* Kilatan bersulang di pertemuan kedua gelas */}
                     <path
                         d="M 27 8 L 28.6 12.2 L 32.8 13.8 L 28.6 15.4 L 27 19.6 L 25.4 15.4 L 21.2 13.8 L 25.4 12.2 Z"
                         fill="#FFF7E6"
@@ -667,7 +661,7 @@ export const NewYearCornerScene = memo(function NewYearCornerScene({
                     />
                 </g>
 
-                {/* ── Kotak Kado Mewah Burgundy & Emas di Depan ── */}
+                {/* Kotak Kado Mewah Burgundy & Emas */}
                 <g transform="translate(30, 122)">
                     <rect x="0" y="6" width="24" height="22" rx="2.5" fill="#800020" />
                     <rect x="10" y="6" width="4" height="22" fill="#F5D79E" />
@@ -691,6 +685,9 @@ export const MobileNewYearCrest = memo(function MobileNewYearCrest({
 }: {
     className?: string;
 }) {
+    const uid = useId();
+    const glowId = `mobile-ny-crest-glow-${uid}`;
+
     return (
         <div
             className={`relative w-[58px] h-[58px] min-[390px]:w-[64px] min-[390px]:h-[64px] shrink-0 select-none pointer-events-none print:hidden ${className}`}
@@ -705,17 +702,16 @@ export const MobileNewYearCrest = memo(function MobileNewYearCrest({
                 alt="Emblem Tahun Baru 2027 WITS"
                 fill
                 sizes="(max-width: 1023px) 64px, 0px"
+                loading="eager"
                 className="object-contain"
-                priority
             />
-            {/* Kilau bintang puncak & percikan berlian hidup di atas emblem */}
             <svg
                 viewBox="0 0 256 256"
                 className="pointer-events-none absolute inset-0 w-full h-full"
                 aria-hidden="true"
             >
                 <defs>
-                    <radialGradient id="mobile-ny-crest-glow" cx="50%" cy="50%" r="50%">
+                    <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
                         <stop offset="0%" stopColor="#FFF5DB" stopOpacity="0.92" />
                         <stop offset="55%" stopColor="#D4A574" stopOpacity="0.34" />
                         <stop offset="100%" stopColor="#D4A574" stopOpacity="0" />
@@ -725,7 +721,7 @@ export const MobileNewYearCrest = memo(function MobileNewYearCrest({
                     cx="128"
                     cy="28"
                     r="26"
-                    fill="url(#mobile-ny-crest-glow)"
+                    fill={`url(#${glowId})`}
                     style={{ animation: "christmasTwinkle 3s ease-in-out infinite" }}
                 />
                 <path
@@ -755,6 +751,9 @@ export const MobileNewYearHorizon = memo(function MobileNewYearHorizon({
 }: {
     className?: string;
 }) {
+    const uid = useId();
+    const glowId = `mobile-ny-fw-glow-${uid}`;
+
     return (
         <div
             className={`lg:hidden pointer-events-none select-none print:hidden w-full shrink-0 overflow-hidden relative z-[4] ${className}`}
@@ -766,38 +765,35 @@ export const MobileNewYearHorizon = memo(function MobileNewYearHorizon({
                     alt="Dekorasi kembang api dan perayaan Tahun Baru 2027 WITS"
                     fill
                     sizes="(max-width: 1023px) 100vw, 0px"
+                    loading="eager"
                     className="object-contain object-bottom"
-                    priority
                 />
-                {/* Lapisan kilau kembang api & percikan bintang animasi di atas horizon */}
                 <svg
                     viewBox="0 0 960 244"
                     className="pointer-events-none absolute inset-0 w-full h-full"
                     aria-hidden="true"
                 >
                     <defs>
-                        <radialGradient id="mobile-ny-fw-glow" cx="50%" cy="50%" r="50%">
+                        <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
                             <stop offset="0%" stopColor="#FFF5DB" stopOpacity="0.92" />
                             <stop offset="55%" stopColor="#D4A574" stopOpacity="0.34" />
                             <stop offset="100%" stopColor="#D4A574" stopOpacity="0" />
                         </radialGradient>
                     </defs>
-                    {/* Kilau kembang api sisi kiri */}
                     <circle
                         cx="68"
                         cy="48"
                         r="34"
-                        fill="url(#mobile-ny-fw-glow)"
+                        fill={`url(#${glowId})`}
                         style={{ animation: "christmasTwinkle 3.2s ease-in-out infinite" }}
                     />
                     <circle
                         cx="232"
                         cy="68"
                         r="30"
-                        fill="url(#mobile-ny-fw-glow)"
+                        fill={`url(#${glowId})`}
                         style={{ animation: "christmasTwinkle 2.8s ease-in-out 0.9s infinite" }}
                     />
-                    {/* Bintang berlian berkelip di area tengah & kembang api kanan */}
                     <path
                         d="M 480 156 L 484 166 L 494 170 L 484 174 L 480 184 L 476 174 L 466 170 L 476 166 Z"
                         fill="#D4A574"
@@ -810,7 +806,7 @@ export const MobileNewYearHorizon = memo(function MobileNewYearHorizon({
                         cx="796"
                         cy="64"
                         r="28"
-                        fill="url(#mobile-ny-fw-glow)"
+                        fill={`url(#${glowId})`}
                         style={{ animation: "christmasTwinkle 3.4s ease-in-out 1.2s infinite" }}
                     />
                     <path
@@ -845,11 +841,8 @@ const NAV_NY_SPARKLES: readonly {
 ];
 
 /**
- * Mahkota pesta mewah Tahun Baru 2027 custom SVG di tepi atas MobileBottomNav:
- * - Pita gelombang champagne-gold berkilau memeluk lengkungan kapsul nav
- * - Bahu kiri: 2 gelas champagne bersulang + gelembung emas naik + mini kembang api
- * - Puncak tengah: Medali perisai mewah "2027" burgundy-emas + bintang mahkota berkelip
- * - Bahu kanan: Party popper burgundy-emas + balon foil emas-burgundy mengayun + pita konfeti
+ * Mahkota pesta mewah Tahun Baru 2027 custom SVG di tepi atas MobileBottomNav.
+ * Tanpa CSS `filter: drop-shadow` pada SVG beranimasi agar tidak memicu rasterisasi filter 60x/detik di HP.
  * 100% custom SVG, GPU-only, pointer-events-none, print:hidden.
  */
 export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
@@ -857,6 +850,13 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
 }: {
     theme?: SeasonalTheme;
 }) {
+    const uid = useId();
+    const waveGradId = `ny-nav-gold-wave-${uid}`;
+    const burgundyGradId = `ny-nav-burgundy-trim-${uid}`;
+    const balloonGradId = `ny-nav-balloon-gold-${uid}`;
+    const plaqueGradId = `ny-plaque-gold-${uid}`;
+    const plaqueClipId = `ny-plaque-clip-${uid}`;
+
     if (theme !== "new-year-2027") return null;
 
     return (
@@ -868,29 +868,28 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
             {/* Lapisan kilau champagne gold hangat tepat di bibir atas kapsul nav */}
             <div className="absolute inset-x-4 top-0 h-3.5 rounded-t-[2rem] bg-gradient-to-b from-[#F5D79E]/45 via-[#D4A574]/18 to-transparent dark:from-[#D4A574]/28 dark:via-[#F5D79E]/10 dark:to-transparent" />
 
-            {/* ── Lapisan 1A: Gelombang Pita Emas Metalik & Tetesan Kilau Memeluk Tepi Kapsul ── */}
+            {/* ── Lapisan 1A: Gelombang Pita Emas Metalik & Permata di Tepi Kapsul ── */}
             <svg
                 viewBox="0 0 360 32"
                 preserveAspectRatio="none"
-                className="absolute -top-[10px] left-[10px] right-[10px] w-[calc(100%-20px)] h-[26px] block drop-shadow-[0_2px_5px_rgba(184,133,76,0.34)]"
+                className="absolute -top-[10px] left-[10px] right-[10px] w-[calc(100%-20px)] h-[26px] block"
                 fill="none"
             >
                 <defs>
-                    <linearGradient id="ny-nav-gold-wave" x1="0" y1="0" x2="1" y2="0">
+                    <linearGradient id={waveGradId} x1="0" y1="0" x2="1" y2="0">
                         <stop offset="0%" stopColor="#9A6B38" />
                         <stop offset="22%" stopColor="#F5D79E" />
                         <stop offset="50%" stopColor="#FFF5DB" />
                         <stop offset="78%" stopColor="#F5D79E" />
                         <stop offset="100%" stopColor="#9A6B38" />
                     </linearGradient>
-                    <linearGradient id="ny-nav-burgundy-trim" x1="0" y1="0" x2="1" y2="0">
+                    <linearGradient id={burgundyGradId} x1="0" y1="0" x2="1" y2="0">
                         <stop offset="0%" stopColor="#800020" stopOpacity="0.88" />
                         <stop offset="50%" stopColor="#9B1B30" stopOpacity="0.95" />
                         <stop offset="100%" stopColor="#800020" stopOpacity="0.88" />
                     </linearGradient>
                 </defs>
 
-                {/* Pita burgundy ramping yang menempel rapi di tepi atas kapsul */}
                 <path
                     d="M 4 13
                        C 26 7, 56 8, 86 11
@@ -903,45 +902,41 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
                        C 170 15.5, 162 13.5, 146 14.5
                        C 112 16.5, 82 14, 52 14
                        C 30 14, 12 16.5, 4 13 Z"
-                    fill="url(#ny-nav-burgundy-trim)"
+                    fill={`url(#${burgundyGradId})`}
                 />
 
-                {/* Garis mahkota emas metalik mengilap di sepanjang lengkungan atas */}
                 <path
                     d="M 3 12.5
                        C 26 6.2, 56 7.5, 86 10.5
                        C 118 13.5, 148 6.5, 180 6.5
                        C 212 6.5, 242 13.5, 274 10.5
                        C 304 7.5, 334 6.2, 357 12.5"
-                    stroke="url(#ny-nav-gold-wave)"
+                    stroke={`url(#${waveGradId})`}
                     strokeWidth="2.4"
                     strokeLinecap="round"
                 />
 
-                {/* Aksen permata titik emas di celah antar ikon navigasi (20%, 40%, 60%, 80%) */}
                 {[72, 144, 216, 288].map((cx, i) => (
-                    <g key={cx}>
-                        <path
-                            d={`M ${cx} 13.5 L ${cx + 2.6} 18 L ${cx} 22.5 L ${cx - 2.6} 18 Z`}
-                            fill="#F5D79E"
-                            stroke="#B8854C"
-                            strokeWidth="0.6"
-                            style={{
-                                transformOrigin: `${cx}px 18px`,
-                                animation: `christmasIcicleGlint ${2.8 + i * 0.35}s ease-in-out ${i * 0.4}s infinite`,
-                            }}
-                        />
-                    </g>
+                    <path
+                        key={cx}
+                        d={`M ${cx} 13.5 L ${cx + 2.6} 18 L ${cx} 22.5 L ${cx - 2.6} 18 Z`}
+                        fill="#F5D79E"
+                        stroke="#B8854C"
+                        strokeWidth="0.6"
+                        style={{
+                            transformOrigin: `${cx}px 18px`,
+                            animation: `christmasIcicleGlint ${2.8 + i * 0.35}s ease-in-out ${i * 0.4}s infinite`,
+                        }}
+                    />
                 ))}
             </svg>
 
             {/* ── Lapisan 1B: Bahu Kiri — Gelas Champagne Bersulang + Mini Kembang Api ── */}
             <svg
                 viewBox="0 0 60 46"
-                className="absolute left-[14px] sm:left-[24px] -top-[36px] w-[50px] h-[38px] block drop-shadow-[0_2px_4px_rgba(26,26,46,0.22)]"
+                className="absolute left-[14px] sm:left-[24px] -top-[36px] w-[50px] h-[38px] block"
                 fill="none"
             >
-                {/* Mini kembang api mekar di kiri atas */}
                 <g
                     transform="translate(14, 15)"
                     style={{
@@ -957,7 +952,6 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
                     ))}
                 </g>
 
-                {/* Gelembung champagne naik */}
                 <circle
                     cx="36"
                     cy="9"
@@ -973,20 +967,18 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
                     style={{ "--bubble-dx": "2px", animation: "newYearChampagneBubble 2.7s ease-out 0.8s infinite" } as React.CSSProperties}
                 />
 
-                {/* Dua gelas champagne bersulang */}
                 <g transform="translate(30, 30) rotate(14)">
-                    <path d="M -4.2 -16 L 4.2 -16 L 2.8 -3 C 2.3 0, -2.3 0, -2.8 -3 Z" fill="#FFF7E6" fillOpacity="0.92" stroke="#B8854C" strokeWidth="1" />
+                    <path d="M -4.2 -16 L 4.2 -16 L 2.8 -3 C 2.3 0, -2.3 0, -2.8 -3 Z" fill="#FFF7E6" fillOpacity="0.94" stroke="#9A6B38" strokeWidth="1.1" />
                     <path d="M -3.2 -10 L 3.2 -10 L 2.4 -3.2 C 2 -0.8, -2 -0.8, -2.4 -3.2 Z" fill="#E8C5A0" />
-                    <line x1="0" y1="0" x2="0" y2="11" stroke="#B8854C" strokeWidth="1.3" />
-                    <line x1="-4.5" y1="11" x2="4.5" y2="11" stroke="#B8854C" strokeWidth="1.5" strokeLinecap="round" />
+                    <line x1="0" y1="0" x2="0" y2="11" stroke="#9A6B38" strokeWidth="1.35" />
+                    <line x1="-4.5" y1="11" x2="4.5" y2="11" stroke="#9A6B38" strokeWidth="1.5" strokeLinecap="round" />
                 </g>
                 <g transform="translate(44, 30) rotate(-14)">
-                    <path d="M -4.2 -16 L 4.2 -16 L 2.8 -3 C 2.3 0, -2.3 0, -2.8 -3 Z" fill="#FFF7E6" fillOpacity="0.92" stroke="#B8854C" strokeWidth="1" />
+                    <path d="M -4.2 -16 L 4.2 -16 L 2.8 -3 C 2.3 0, -2.3 0, -2.8 -3 Z" fill="#FFF7E6" fillOpacity="0.94" stroke="#9A6B38" strokeWidth="1.1" />
                     <path d="M -3.2 -10 L 3.2 -10 L 2.4 -3.2 C 2 -0.8, -2 -0.8, -2.4 -3.2 Z" fill="#D4A574" />
-                    <line x1="0" y1="0" x2="0" y2="11" stroke="#B8854C" strokeWidth="1.3" />
-                    <line x1="-4.5" y1="11" x2="4.5" y2="11" stroke="#B8854C" strokeWidth="1.5" strokeLinecap="round" />
+                    <line x1="0" y1="0" x2="0" y2="11" stroke="#9A6B38" strokeWidth="1.35" />
+                    <line x1="-4.5" y1="11" x2="4.5" y2="11" stroke="#9A6B38" strokeWidth="1.5" strokeLinecap="round" />
                 </g>
-                {/* Kilatan bersulang */}
                 <path
                     d="M 37 11 L 38.2 14 L 41.2 15.2 L 38.2 16.4 L 37 19.4 L 35.8 16.4 L 32.8 15.2 L 35.8 14 Z"
                     fill="#FFF7E6"
@@ -1000,18 +992,17 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
             {/* ── Lapisan 1C: Bahu Kanan — Party Popper & Balon Foil Emas-Burgundy ── */}
             <svg
                 viewBox="0 0 62 48"
-                className="absolute right-[14px] sm:right-[24px] -top-[38px] w-[52px] h-[40px] block drop-shadow-[0_2px_4px_rgba(26,26,46,0.22)]"
+                className="absolute right-[14px] sm:right-[24px] -top-[38px] w-[52px] h-[40px] block"
                 fill="none"
             >
                 <defs>
-                    <linearGradient id="ny-nav-balloon-gold" x1="0" y1="0" x2="1" y2="1">
+                    <linearGradient id={balloonGradId} x1="0" y1="0" x2="1" y2="1">
                         <stop offset="0%" stopColor="#FFF5DB" />
                         <stop offset="55%" stopColor="#D4A574" />
                         <stop offset="100%" stopColor="#9A6B38" />
                     </linearGradient>
                 </defs>
 
-                {/* Party popper menembakkan pita & bintang ke kiri atas */}
                 <g transform="translate(8, 17)">
                     <path d="M 10 8 Q 3 1 1 5" stroke="#D4A574" strokeWidth="1.4" strokeLinecap="round" />
                     <path d="M 14 5 Q 11 -2 17 -3" stroke="#9B1B30" strokeWidth="1.4" strokeLinecap="round" />
@@ -1024,23 +1015,22 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
                             animation: "newYearSparklePulse 2.6s ease-in-out 0.6s infinite",
                         }}
                     />
-                    <polygon points="22,26 10,12 18,7" fill="#800020" stroke="#F5D79E" strokeWidth="1" strokeLinejoin="round" />
+                    <polygon points="22,26 10,12 18,7" fill="#800020" stroke="#F5D79E" strokeWidth="1.1" strokeLinejoin="round" />
                     <line x1="13" y1="14" x2="18.5" y2="11" stroke="#F5D79E" strokeWidth="1.5" />
                     <line x1="16" y1="19" x2="20" y2="16.5" stroke="#D4A574" strokeWidth="1.3" />
                 </g>
 
-                {/* Sepasang balon foil emas & burgundy mengayun ceria */}
                 <g
                     style={{
                         transformOrigin: "44px 40px",
                         animation: "newYearBalloonBob 4.2s ease-in-out infinite",
                     }}
                 >
-                    <path d="M 38 25 Q 39 34 42 42" stroke="#B8854C" strokeWidth="1" />
-                    <path d="M 49 21 Q 47 32 43 42" stroke="#B8854C" strokeWidth="1" />
-                    <ellipse cx="37" cy="17" rx="7.2" ry="9" fill="#800020" />
+                    <path d="M 38 25 Q 39 34 42 42" stroke="#9A6B38" strokeWidth="1.1" />
+                    <path d="M 49 21 Q 47 32 43 42" stroke="#9A6B38" strokeWidth="1.1" />
+                    <ellipse cx="37" cy="17" rx="7.2" ry="9" fill="#800020" stroke="#5C0017" strokeWidth="0.6" />
                     <ellipse cx="34.5" cy="14" rx="1.8" ry="3.2" fill="#FFFFFF" fillOpacity="0.32" transform="rotate(-16 34.5 14)" />
-                    <ellipse cx="49" cy="13" rx="7.8" ry="9.6" fill="url(#ny-nav-balloon-gold)" />
+                    <ellipse cx="49" cy="13" rx="7.8" ry="9.6" fill={`url(#${balloonGradId})`} stroke="#9A6B38" strokeWidth="0.6" />
                     <ellipse cx="46.5" cy="10" rx="2" ry="3.5" fill="#FFFFFF" fillOpacity="0.48" transform="rotate(-16 46.5 10)" />
                 </g>
             </svg>
@@ -1048,30 +1038,27 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
             {/* ── Lapisan 2: Mahkota Medali Perisai "2027" di Puncak Tengah ── */}
             <svg
                 viewBox="0 0 84 32"
-                className="absolute left-1/2 -translate-x-1/2 -top-[21px] w-[72px] h-[28px] block drop-shadow-[0_2px_5px_rgba(128,0,32,0.34)]"
+                className="absolute left-1/2 -translate-x-1/2 -top-[21px] w-[72px] h-[28px] block"
                 fill="none"
             >
                 <defs>
-                    <linearGradient id="ny-plaque-gold" x1="0" y1="0" x2="1" y2="1">
+                    <linearGradient id={plaqueGradId} x1="0" y1="0" x2="1" y2="1">
                         <stop offset="0%" stopColor="#FFF5DB" />
                         <stop offset="50%" stopColor="#D4A574" />
                         <stop offset="100%" stopColor="#A6763E" />
                     </linearGradient>
-                    <clipPath id="ny-plaque-clip">
+                    <clipPath id={plaqueClipId}>
                         <rect x="14" y="8" width="56" height="20" rx="10" />
                     </clipPath>
                 </defs>
 
-                {/* Sayap daun laurel emas di kiri & kanan medali */}
                 <path d="M 14 18 C 8 15, 5 11, 2 13 C 5 16, 7 20, 14 21 Z" fill="#D4A574" />
                 <path d="M 70 18 C 76 15, 79 11, 82 13 C 79 16, 77 20, 70 21 Z" fill="#D4A574" />
 
-                {/* Kapsul medali burgundy berlapis emas */}
-                <rect x="13" y="7" width="58" height="22" rx="11" fill="#1A1A2E" stroke="url(#ny-plaque-gold)" strokeWidth="1.8" />
+                <rect x="13" y="7" width="58" height="22" rx="11" fill="#1A1A2E" stroke={`url(#${plaqueGradId})`} strokeWidth="1.9" />
                 <rect x="15.5" y="9.5" width="53" height="17" rx="8.5" fill="#800020" stroke="#F5D79E" strokeOpacity="0.55" strokeWidth="0.7" />
 
-                {/* Sapuan kilau cahaya melintasi plakat 2027 */}
-                <g clipPath="url(#ny-plaque-clip)">
+                <g clipPath={`url(#${plaqueClipId})`}>
                     <rect
                         x="30"
                         y="6"
@@ -1083,7 +1070,6 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
                     />
                 </g>
 
-                {/* Bintang berlian puncak mahkota */}
                 <path
                     d="M 42 0.5 L 43.4 4.1 L 47 5.5 L 43.4 6.9 L 42 10.5 L 40.6 6.9 L 37 5.5 L 40.6 4.1 Z"
                     fill="#FFF5DB"
@@ -1095,12 +1081,11 @@ export const NewYearBottomNavCrown = memo(function NewYearBottomNavCrown({
                     }}
                 />
 
-                {/* Angka 2027 emas tajam & mewah */}
                 <text
                     x="42"
                     y="22.1"
                     textAnchor="middle"
-                    fill="url(#ny-plaque-gold)"
+                    fill={`url(#${plaqueGradId})`}
                     fontSize="12.5"
                     fontWeight="800"
                     fontFamily="system-ui, -apple-system, sans-serif"

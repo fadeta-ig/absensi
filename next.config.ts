@@ -57,6 +57,16 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // Aset visual statis (/assets/*): cache di browser 1 hari + revalidate latar belakang 7 hari.
+      {
+        source: "/assets/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
       {
         source: "/(.*)",
         headers: [

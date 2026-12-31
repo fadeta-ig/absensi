@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
+import dynamic from "next/dynamic";
 import {
     Home, Camera, ClipboardList, FileText, CalendarOff,
     Newspaper, NotebookPen, MapPinned, Clock4, Users, Monitor, User,
@@ -18,9 +19,17 @@ import { reportClientError } from "@/lib/clientErrors";
 import { useEmployeeLogout } from "@/hooks/useEmployeeLogout";
 import { EmployeeDraftProvider } from "@/components/employee/EmployeeDraftContext";
 import { EmployeeNewsSheetProvider } from "@/components/news/EmployeeNewsSheetContext";
-import { ChristmasBottomNavSnow } from "@/components/ChristmasDecorations";
-import { NewYearBottomNavCrown } from "@/components/NewYearDecorations";
 import { ACTIVE_SEASONAL_THEME } from "@/lib/constants/seasonalTheme";
+
+// Code-split dekorasi bottom-nav per tema agar tema nonaktif tidak masuk bundle awal client
+const ChristmasBottomNavSnow = dynamic(
+    () => import("@/components/ChristmasDecorations").then((m) => m.ChristmasBottomNavSnow),
+    { ssr: false }
+);
+const NewYearBottomNavCrown = dynamic(
+    () => import("@/components/NewYearDecorations").then((m) => m.NewYearBottomNavCrown),
+    { ssr: false }
+);
 import {
     buildOwnerScope,
     clearAllEmployeeDrafts,
