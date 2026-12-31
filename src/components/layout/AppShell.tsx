@@ -118,7 +118,7 @@ export default function AppShell({
     seasonalTheme = false,
     children,
 }: AppShellProps) {
-    const showChristmasDecor = seasonalTheme && ACTIVE_SEASONAL_THEME === "christmas";
+    const showSeasonalDecor = seasonalTheme && ACTIVE_SEASONAL_THEME !== "default";
     const toast = useToast();
     const router   = useRouter();
     const pathname  = usePathname();
@@ -476,7 +476,7 @@ export default function AppShell({
             )}
 
             {/* ── Main Content ──────────────────────────────────── */}
-            <main className={`flex-1 min-w-0 w-full min-h-screen transition-all duration-300 overflow-x-hidden ${showChristmasDecor ? "pt-[calc(3.5rem+env(safe-area-inset-top)+2rem)] lg:pt-8" : "pt-[calc(3.5rem+env(safe-area-inset-top))] lg:pt-0"} ${sidebarCollapsed ? "lg:ml-[72px]" : "lg:ml-64"} ${mobileBottomNav ? "pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-8" : "pb-8"}`}>
+            <main className={`flex-1 min-w-0 w-full min-h-screen transition-all duration-300 overflow-x-hidden ${showSeasonalDecor ? "pt-[calc(3.5rem+env(safe-area-inset-top)+2rem)] lg:pt-8" : "pt-[calc(3.5rem+env(safe-area-inset-top))] lg:pt-0"} ${sidebarCollapsed ? "lg:ml-[72px]" : "lg:ml-64"} ${mobileBottomNav ? "pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-8" : "pb-8"}`}>
                 <div className="p-3 sm:p-4 md:p-6 lg:p-8 max-w-[1200px] mx-auto w-full min-w-0">
                     {children}
                 </div>

@@ -115,6 +115,30 @@ const WINDOW_SNOW_DOTS = [
     { x: 708, r: 2.2, dur: 8.9, delay: -1.8 },
 ] as const;
 
+// Koordinat presisi untuk `login-office-newyear-2027-2d.webp` (1152×864)
+const NY_WINDOW_BULBS = [
+    { x: 356, y: 156, delay: 0.0, dur: 2.5 },
+    { x: 404, y: 138, delay: 0.4, dur: 2.9 },
+    { x: 454, y: 112, delay: 0.9, dur: 2.7 },
+    { x: 524, y: 120, delay: 1.3, dur: 3.1 },
+    { x: 576, y: 112, delay: 0.2, dur: 2.6 },
+    { x: 630, y: 116, delay: 0.7, dur: 3.0 },
+    { x: 696, y: 112, delay: 1.1, dur: 2.8 },
+    { x: 750, y: 136, delay: 1.6, dur: 2.5 },
+    { x: 794, y: 156, delay: 0.5, dur: 2.9 },
+] as const;
+
+const NY_WINDOW_FIREWORKS = [
+    { cx: 472, cy: 224, r: 66, dur: 4.8, delay: -0.4, color: "#F5D79E", accent: "#D4A574" },
+    { cx: 708, cy: 220, r: 68, dur: 5.2, delay: -2.5, color: "#E8C5A0", accent: "#9B1B30" },
+    { cx: 397, cy: 300, r: 34, dur: 5.6, delay: -1.7, color: "#F5D79E", accent: "#9B1B30" },
+    { cx: 622, cy: 166, r: 30, dur: 4.5, delay: -3.2, color: "#FFF5DB", accent: "#D4A574" },
+    { cx: 629, cy: 308, r: 42, dur: 5.0, delay: -1.1, color: "#F5D79E", accent: "#9B1B30" },
+    { cx: 760, cy: 324, r: 34, dur: 5.4, delay: -3.8, color: "#FFF5DB", accent: "#D4A574" },
+] as const;
+
+const NY_BURST_ANGLES = [0, 36, 72, 108, 144, 180, 216, 252, 288, 324] as const;
+
 interface LoginOfficeShowcaseProps {
     theme?: SeasonalTheme;
     variant?: "desktop" | "mobile";
@@ -122,26 +146,34 @@ interface LoginOfficeShowcaseProps {
 
 /**
  * Ilustrasi 2D ruang kerja Swiss-style dengan lapisan animasi 60fps presisi (`viewBox="0 0 1152 864"`).
- * - `"default"`   : Ruang kerja modern Swiss (`login-office-2d.webp`) — uap kopi, cahaya jendela, lampu meja.
- * - `"christmas"` : Edisi Natal sementara (`login-office-christmas-2d.webp`) — pohon Natal berkelip, bintang emas,
- *                   lampu jendela berkilau, salju turun di balik kaca jendela, uap kopi, dan lampu meja hangat.
+ * - `"default"`       : Ruang kerja modern Swiss (`login-office-2d.webp`) — uap kopi, cahaya jendela, lampu meja.
+ * - `"christmas"`     : Edisi Natal (`login-office-christmas-2d.webp`) — pohon Natal berkelip, salju jendela.
+ * - `"new-year-2027"` : Edisi Tahun Baru 2027 (`login-office-newyear-2027-2d.webp`) — kembang api emas-burgundy
+ *                       berkelip di balik jendela skyline malam, lampu gantung jendela, gelembung champagne,
+ *                       kilau balon foil bintang, plakat 2027, lampu meja hangat, & uap kopi.
  */
 const LoginOfficeShowcase = memo(function LoginOfficeShowcase({
     theme = ACTIVE_SEASONAL_THEME,
     variant = "desktop",
 }: LoginOfficeShowcaseProps) {
     const isChristmas = theme === "christmas";
+    const isNewYear = theme === "new-year-2027";
     const clipId = `office-window-clip-${variant}`;
+    const nyClipId = `office-ny-window-clip-${variant}`;
     const daylightGradId = `office-daylight-beam-${variant}`;
     const lampGradId = `office-lamp-cone-${variant}`;
     const starGlowId = `office-star-glow-${variant}`;
 
-    const imageSrc = isChristmas
-        ? "/assets/login-office-christmas-2d.webp"
-        : "/assets/login-office-2d.webp";
-    const imageAlt = isChristmas
-        ? "Ilustrasi ruang kerja modern WITS bertema Natal"
-        : "Ilustrasi ruang kerja modern WITS";
+    const imageSrc = isNewYear
+        ? "/assets/login-office-newyear-2027-2d.webp"
+        : isChristmas
+          ? "/assets/login-office-christmas-2d.webp"
+          : "/assets/login-office-2d.webp";
+    const imageAlt = isNewYear
+        ? "Ilustrasi ruang kerja modern WITS bertema Tahun Baru 2027"
+        : isChristmas
+          ? "Ilustrasi ruang kerja modern WITS bertema Natal"
+          : "Ilustrasi ruang kerja modern WITS";
 
     return (
         <div
@@ -165,7 +197,7 @@ const LoginOfficeShowcase = memo(function LoginOfficeShowcase({
                             : "(min-width: 1280px) 660px, (min-width: 1024px) 520px, 0px"
                     }
                     className="object-contain mix-blend-multiply dark:mix-blend-normal"
-                    priority={variant === "mobile" && isChristmas}
+                    priority={variant === "desktop" && (isNewYear || isChristmas)}
                 />
 
                 {/* Lapisan animasi 2D presisi terkunci ke viewBox 1152x864 */}
@@ -178,6 +210,9 @@ const LoginOfficeShowcase = memo(function LoginOfficeShowcase({
                         <clipPath id={clipId}>
                             <rect x="486" y="94" width="268" height="402" />
                         </clipPath>
+                        <clipPath id={nyClipId}>
+                            <rect x="334" y="74" width="484" height="486" />
+                        </clipPath>
                         <linearGradient id={daylightGradId} x1="0%" y1="0%" x2="100%" y2="0%">
                             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
                             <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.82" />
@@ -188,109 +223,226 @@ const LoginOfficeShowcase = memo(function LoginOfficeShowcase({
                             <stop offset="100%" stopColor="#D4A574" stopOpacity="0" />
                         </linearGradient>
                         <radialGradient id={starGlowId} cx="50%" cy="50%" r="50%">
-                            <stop offset="0%" stopColor="#F5D79E" stopOpacity="0.9" />
+                            <stop offset="0%" stopColor="#FFF5DB" stopOpacity="0.92" />
                             <stop offset="55%" stopColor="#D4A574" stopOpacity="0.35" />
                             <stop offset="100%" stopColor="#D4A574" stopOpacity="0" />
                         </radialGradient>
                     </defs>
 
-                    {/* Lapisan jendela: cahaya bergeser halus (default) atau salju turun + lampu gantung jendela (christmas) */}
-                    <g clipPath={`url(#${clipId})`}>
-                        {isChristmas ? (
-                            <>
-                                {WINDOW_SNOW_DOTS.map((dot) => (
-                                    <circle
-                                        key={`${dot.x}-${dot.delay}`}
-                                        cx={dot.x}
-                                        cy="94"
-                                        r={dot.r}
-                                        fill="#FFFFFF"
-                                        style={{
-                                            animation: `christmasWindowSnow ${dot.dur}s linear ${dot.delay}s infinite`,
-                                        }}
-                                    />
+                    {/* Lapisan jendela New Year 2027: kembang api mekar + fairy lights berkilau */}
+                    {isNewYear && (
+                        <>
+                            <g clipPath={`url(#${nyClipId})`}>
+                                {NY_WINDOW_FIREWORKS.map((fw) => (
+                                    <g key={`${fw.cx}-${fw.cy}`}>
+                                        <circle
+                                            cx={fw.cx}
+                                            cy={fw.cy}
+                                            r={fw.r * 0.72}
+                                            fill={`url(#${starGlowId})`}
+                                            style={{
+                                                transformOrigin: `${fw.cx}px ${fw.cy}px`,
+                                                animation: `newYearFireworkCore ${fw.dur}s ease-out ${fw.delay}s infinite`,
+                                            }}
+                                        />
+                                        <g
+                                            style={{
+                                                transformOrigin: `${fw.cx}px ${fw.cy}px`,
+                                                animation: `newYearFireworkBloom ${fw.dur}s cubic-bezier(0.16, 1, 0.3, 1) ${fw.delay}s infinite`,
+                                            }}
+                                        >
+                                            {NY_BURST_ANGLES.map((deg) => (
+                                                <g key={deg} transform={`rotate(${deg} ${fw.cx} ${fw.cy})`}>
+                                                    <line
+                                                        x1={fw.cx}
+                                                        y1={fw.cy - fw.r * 0.25}
+                                                        x2={fw.cx}
+                                                        y2={fw.cy - fw.r * 0.85}
+                                                        stroke={fw.color}
+                                                        strokeWidth="2.4"
+                                                        strokeLinecap="round"
+                                                        strokeDasharray="14 8"
+                                                    />
+                                                    <circle cx={fw.cx} cy={fw.cy - fw.r} r="3.2" fill={fw.accent} />
+                                                </g>
+                                            ))}
+                                        </g>
+                                    </g>
                                 ))}
-                                {WINDOW_STRING_BULBS.map((bulb) => (
+
+                                {NY_WINDOW_BULBS.map((bulb) => (
                                     <circle
                                         key={bulb.x}
                                         cx={bulb.x}
                                         cy={bulb.y}
-                                        r="14"
+                                        r="16"
                                         fill={`url(#${starGlowId})`}
                                         style={{
                                             animation: `christmasTwinkle ${bulb.dur}s ease-in-out ${bulb.delay}s infinite`,
                                         }}
                                     />
                                 ))}
-                            </>
-                        ) : (
-                            <g style={{ animation: "officeLightDrift 9s ease-in-out infinite" }}>
-                                <polygon
-                                    points="540,90 615,90 520,500 445,500"
-                                    fill={`url(#${daylightGradId})`}
-                                />
-                                <polygon
-                                    points="645,90 685,90 590,500 550,500"
-                                    fill={`url(#${daylightGradId})`}
-                                    opacity="0.65"
-                                />
                             </g>
-                        )}
-                    </g>
 
-                    {/* Pendar bintang emas & lampu pohon Natal berkelap-kelip */}
-                    {isChristmas && (
-                        <>
+                            {/* Kilau bintang foil balon kiri & plakat 2027 di tengah meja */}
                             <circle
-                                cx="448"
-                                cy="243"
+                                cx="178"
+                                cy="366"
                                 r="36"
                                 fill={`url(#${starGlowId})`}
-                                style={{ animation: "christmasTwinkle 3.2s ease-in-out infinite" }}
+                                style={{ animation: "christmasTwinkle 3.4s ease-in-out infinite" }}
                             />
-                            {TREE_FAIRY_LIGHTS.map((light) => (
-                                <g key={`${light.x}-${light.y}`}>
-                                    <circle
-                                        cx={light.x}
-                                        cy={light.y}
-                                        r="12"
-                                        fill={`url(#${starGlowId})`}
-                                        style={{
-                                            animation: `christmasTwinkle ${light.dur}s ease-in-out ${light.delay}s infinite`,
-                                        }}
-                                    />
-                                    <circle
-                                        cx={light.x}
-                                        cy={light.y}
-                                        r="3.2"
-                                        fill="#FFF6E0"
-                                        style={{
-                                            animation: `christmasBulbPulse ${light.dur}s ease-in-out ${light.delay}s infinite`,
-                                        }}
-                                    />
-                                </g>
+                            <path
+                                d="M 576 528 L 579.5 538.5 L 590 542 L 579.5 545.5 L 576 556 L 572.5 545.5 L 562 542 L 572.5 538.5 Z"
+                                fill="#FFF5DB"
+                                style={{
+                                    transformOrigin: "576px 542px",
+                                    animation: "newYearSparklePulse 2.8s ease-in-out 0.5s infinite",
+                                }}
+                            />
+
+                            {/* Gelembung champagne naik halus di atas kedua gelas meja */}
+                            {[
+                                { cx: 514, cy: 506, dx: -3, delay: 0.0, dur: 2.6 },
+                                { cx: 519, cy: 502, dx: 2, delay: 1.1, dur: 2.9 },
+                                { cx: 637, cy: 506, dx: 3, delay: 0.5, dur: 2.7 },
+                                { cx: 642, cy: 502, dx: -2, delay: 1.5, dur: 2.5 },
+                            ].map((b) => (
+                                <circle
+                                    key={`${b.cx}-${b.delay}`}
+                                    cx={b.cx}
+                                    cy={b.cy}
+                                    r="2.6"
+                                    fill="#F5D79E"
+                                    style={
+                                        {
+                                            "--bubble-dx": `${b.dx}px`,
+                                            animation: `newYearChampagneBubble ${b.dur}s ease-out ${b.delay}s infinite`,
+                                        } as React.CSSProperties
+                                    }
+                                />
                             ))}
+
+                            {/* Pendar lampu meja kanan & uap kopi cangkir kiri */}
+                            <polygon
+                                points="874,458 906,482 868,568 782,554"
+                                fill={`url(#${lampGradId})`}
+                                style={{ animation: "officeLampGlow 5.5s ease-in-out infinite" }}
+                            />
+                            <g stroke="#9B8E8E" strokeWidth="2.4" strokeLinecap="round" fill="none">
+                                <path
+                                    d="M 290 546 C 285 537, 294 530, 289 520"
+                                    style={{ animation: "officeSteam 4.2s ease-in-out infinite" }}
+                                />
+                                <path
+                                    d="M 302 544 C 307 535, 298 528, 303 518"
+                                    style={{ animation: "officeSteam 4.2s ease-in-out 2.1s infinite" }}
+                                />
+                            </g>
                         </>
                     )}
 
-                    {/* Pendar hangat halus dari lampu meja champagne gold */}
-                    <polygon
-                        points="832,386 868,412 830,536 732,512"
-                        fill={`url(#${lampGradId})`}
-                        style={{ animation: "officeLampGlow 5.5s ease-in-out infinite" }}
-                    />
+                    {/* Lapisan jendela Default & Christmas */}
+                    {!isNewYear && (
+                        <>
+                            <g clipPath={`url(#${clipId})`}>
+                                {isChristmas ? (
+                                    <>
+                                        {WINDOW_SNOW_DOTS.map((dot) => (
+                                            <circle
+                                                key={`${dot.x}-${dot.delay}`}
+                                                cx={dot.x}
+                                                cy="94"
+                                                r={dot.r}
+                                                fill="#FFFFFF"
+                                                style={{
+                                                    animation: `christmasWindowSnow ${dot.dur}s linear ${dot.delay}s infinite`,
+                                                }}
+                                            />
+                                        ))}
+                                        {WINDOW_STRING_BULBS.map((bulb) => (
+                                            <circle
+                                                key={bulb.x}
+                                                cx={bulb.x}
+                                                cy={bulb.y}
+                                                r="14"
+                                                fill={`url(#${starGlowId})`}
+                                                style={{
+                                                    animation: `christmasTwinkle ${bulb.dur}s ease-in-out ${bulb.delay}s infinite`,
+                                                }}
+                                            />
+                                        ))}
+                                    </>
+                                ) : (
+                                    <g style={{ animation: "officeLightDrift 9s ease-in-out infinite" }}>
+                                        <polygon
+                                            points="540,90 615,90 520,500 445,500"
+                                            fill={`url(#${daylightGradId})`}
+                                        />
+                                        <polygon
+                                            points="645,90 685,90 590,500 550,500"
+                                            fill={`url(#${daylightGradId})`}
+                                            opacity="0.65"
+                                        />
+                                    </g>
+                                )}
+                            </g>
 
-                    {/* Uap kopi 2D lembut naik dari cangkir di sisi kiri meja */}
-                    <g stroke="#9B8E8E" strokeWidth="2.5" strokeLinecap="round" fill="none">
-                        <path
-                            d="M 263 506 C 258 497, 267 490, 262 480"
-                            style={{ animation: "officeSteam 4.2s ease-in-out infinite" }}
-                        />
-                        <path
-                            d="M 275 504 C 280 495, 271 488, 276 478"
-                            style={{ animation: "officeSteam 4.2s ease-in-out 2.1s infinite" }}
-                        />
-                    </g>
+                            {/* Pendar bintang emas & lampu pohon Natal berkelap-kelip */}
+                            {isChristmas && (
+                                <>
+                                    <circle
+                                        cx="448"
+                                        cy="243"
+                                        r="36"
+                                        fill={`url(#${starGlowId})`}
+                                        style={{ animation: "christmasTwinkle 3.2s ease-in-out infinite" }}
+                                    />
+                                    {TREE_FAIRY_LIGHTS.map((light) => (
+                                        <g key={`${light.x}-${light.y}`}>
+                                            <circle
+                                                cx={light.x}
+                                                cy={light.y}
+                                                r="12"
+                                                fill={`url(#${starGlowId})`}
+                                                style={{
+                                                    animation: `christmasTwinkle ${light.dur}s ease-in-out ${light.delay}s infinite`,
+                                                }}
+                                            />
+                                            <circle
+                                                cx={light.x}
+                                                cy={light.y}
+                                                r="3.2"
+                                                fill="#FFF6E0"
+                                                style={{
+                                                    animation: `christmasBulbPulse ${light.dur}s ease-in-out ${light.delay}s infinite`,
+                                                }}
+                                            />
+                                        </g>
+                                    ))}
+                                </>
+                            )}
+
+                            {/* Pendar hangat halus dari lampu meja champagne gold */}
+                            <polygon
+                                points="832,386 868,412 830,536 732,512"
+                                fill={`url(#${lampGradId})`}
+                                style={{ animation: "officeLampGlow 5.5s ease-in-out infinite" }}
+                            />
+
+                            {/* Uap kopi 2D lembut naik dari cangkir di sisi kiri meja */}
+                            <g stroke="#9B8E8E" strokeWidth="2.5" strokeLinecap="round" fill="none">
+                                <path
+                                    d="M 263 506 C 258 497, 267 490, 262 480"
+                                    style={{ animation: "officeSteam 4.2s ease-in-out infinite" }}
+                                />
+                                <path
+                                    d="M 275 504 C 280 495, 271 488, 276 478"
+                                    style={{ animation: "officeSteam 4.2s ease-in-out 2.1s infinite" }}
+                                />
+                            </g>
+                        </>
+                    )}
                 </svg>
             </div>
         </div>

@@ -19,6 +19,14 @@ import {
   MobileChristmasHorizon,
   MobileChristmasWreath,
 } from "@/components/ChristmasDecorations";
+import {
+  MobileNewYearCrest,
+  MobileNewYearHorizon,
+  NewYearConfettiAndSparkles,
+  NewYearCornerScene,
+  NewYearSkyFireworks,
+  NewYearTopGarland,
+} from "@/components/NewYearDecorations";
 import { ACTIVE_SEASONAL_THEME, type SeasonalTheme } from "@/lib/constants/seasonalTheme";
 
 function getRequestedRedirect(): string | null {
@@ -64,6 +72,8 @@ function EntityMarks({ compact = false }: { compact?: boolean }) {
 
 export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme?: SeasonalTheme }) {
   const isChristmas = theme === "christmas";
+  const isNewYear = theme === "new-year-2027";
+  const isSeasonal = isChristmas || isNewYear;
   const router = useRouter();
   const [policyAgreed, setPolicyAgreed] = useState(false);
   const [reviewingPolicy, setReviewingPolicy] = useState(false);
@@ -252,19 +262,27 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
       className="min-h-[100dvh] flex flex-col lg:grid lg:grid-cols-12 bg-[var(--card)] relative"
       data-login-theme={theme}
     >
-      {/* Hujan salju penuh di seluruh layar (desktop & mobile) saat tema Natal aktif */}
+      {/* Efek partikel penuh layar: hujan salju (Natal) atau konfeti foil emas-burgundy (Tahun Baru 2027) */}
       {isChristmas && <ChristmasSnowfall />}
+      {isNewYear && <NewYearConfettiAndSparkles />}
 
-      {/* Santa & kereta rusa melintas halus di langit atas */}
+      {/* Efek langit atas: Santa & kereta rusa (Natal) atau pertunjukan kembang api custom SVG (Tahun Baru 2027) */}
       {isChristmas && <ChristmasSantaSleigh className="top-[58px] lg:top-10 z-[6]" />}
+      {isNewYear && <NewYearSkyFireworks className="top-[54px] lg:top-9 z-[6]" />}
 
-      {/* Diorama pohon Natal, manusia salju melambai, & kado di pojok kanan bawah desktop (di atas footer) */}
+      {/* Diorama pojok kanan bawah desktop (di atas footer) */}
       {isChristmas && <ChristmasCornerScene className="bottom-[66px] right-3 z-[6]" />}
+      {isNewYear && <NewYearCornerScene className="bottom-[66px] right-3 z-[6]" />}
 
-      {/* Lampu Natal gantung + charm di tepi atas desktop (membentang mulus melintasi kedua kolom) */}
+      {/* Ornamen gantung tepi atas desktop (membentang mulus melintasi kedua kolom) */}
       {isChristmas && (
         <div className="hidden lg:block pointer-events-none absolute top-[3px] inset-x-0 z-10">
           <ChristmasGarlandLights />
+        </div>
+      )}
+      {isNewYear && (
+        <div className="hidden lg:block pointer-events-none absolute top-[3px] inset-x-0 z-10">
+          <NewYearTopGarland />
         </div>
       )}
 
@@ -288,7 +306,7 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
 
         <div
           className={`relative flex-1 flex flex-col justify-between px-10 pb-10 xl:px-14 xl:pb-14 w-full max-w-[760px] mx-auto ${
-            isChristmas ? "pt-12 xl:pt-14" : "pt-10 xl:pt-14"
+            isSeasonal ? "pt-12 xl:pt-14" : "pt-10 xl:pt-14"
           }`}
         >
           {/* Brand Lockup + Live Swiss Clock */}
@@ -364,26 +382,31 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
           <EntityMarks compact />
         </header>
 
-        {/* Mobile Body: zero-scroll layout — lampu gantung di tepi atas, form di tengah, horizon salju di dasar */}
+        {/* Mobile Body: zero-scroll layout — ornamen gantung di tepi atas, form di tengah, horizon di dasar */}
         <div className="relative flex-1 flex flex-col">
-          {/* Lampu Natal gantung + charm di bawah header mobile (overlay 0px ekstra tinggi kotak) */}
+          {/* Ornamen gantung di bawah header mobile (overlay 0px ekstra tinggi kotak) */}
           {isChristmas && (
             <div className="lg:hidden pointer-events-none absolute top-0 inset-x-0 z-10">
               <ChristmasGarlandLights />
+            </div>
+          )}
+          {isNewYear && (
+            <div className="lg:hidden pointer-events-none absolute top-0 inset-x-0 z-10">
+              <NewYearTopGarland />
             </div>
           )}
 
           {/* Form Container */}
           <main
             className={`flex-1 flex flex-col justify-center px-5 sm:px-8 lg:px-12 xl:px-16 relative z-10 ${
-              isChristmas ? "pt-9 pb-2 sm:py-10 lg:py-12" : "py-6 sm:py-8 lg:py-12"
+              isSeasonal ? "pt-9 pb-2 sm:py-10 lg:py-12" : "py-6 sm:py-8 lg:py-12"
             }`}
           >
             <div className="w-full max-w-[380px] mx-auto">
-              {/* Swiss Left-Aligned Form Heading (+ 2D pine wreath emblem on mobile Christmas, 0px extra vertical height) */}
+              {/* Swiss Left-Aligned Form Heading (+ emblem 2D musiman di mobile, 0px extra vertical height) */}
               <div
                 className={`flex items-center justify-between gap-3 ${
-                  isChristmas ? "mb-3.5 sm:mb-6 lg:mb-8" : "mb-6 sm:mb-8"
+                  isSeasonal ? "mb-3.5 sm:mb-6 lg:mb-8" : "mb-6 sm:mb-8"
                 }`}
               >
                 <div className="min-w-0">
@@ -398,6 +421,7 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
                   </p>
                 </div>
                 {isChristmas && <MobileChristmasWreath className="lg:hidden" />}
+                {isNewYear && <MobileNewYearCrest className="lg:hidden" />}
               </div>
 
               {/* Inline Error Alert */}
@@ -514,8 +538,9 @@ export default function LoginPageView({ theme = ACTIVE_SEASONAL_THEME }: { theme
             </div>
           </main>
 
-          {/* Horizon 2D salju, pohon Natal, kado, & manusia salju menempel rapi di dasar (mobile only) */}
+          {/* Horizon 2D musiman menempel rapi di dasar (mobile only, zero-scroll) */}
           {isChristmas && <MobileChristmasHorizon />}
+          {isNewYear && <MobileNewYearHorizon />}
         </div>
 
         {/* Structural Footer — Calm, Non-Distracting Help & Policy Link */}

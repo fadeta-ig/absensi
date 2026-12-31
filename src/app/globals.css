@@ -634,6 +634,68 @@ select:focus-visible,
   50%      { opacity: 0.95; }
 }
 
+/* Temporary New Year 2027 luxury theme animations (GPU-only transform/opacity) */
+@keyframes newYearConfettiFall {
+  0%   { transform: translate3d(0, -28px, 0) rotate(0deg); }
+  50%  { transform: translate3d(var(--ny-drift, 22px), 52vh, 0) rotate(190deg); }
+  100% { transform: translate3d(0, 106vh, 0) rotate(380deg); }
+}
+
+@keyframes newYearConfettiFlip {
+  0%   { transform: translate3d(0, -28px, 0) rotate3d(1, 0.8, 0.2, 0deg); }
+  50%  { transform: translate3d(var(--ny-drift, -24px), 52vh, 0) rotate3d(1, 0.8, 0.2, 360deg); }
+  100% { transform: translate3d(0, 106vh, 0) rotate3d(1, 0.8, 0.2, 720deg); }
+}
+
+@keyframes newYearFireworkBloom {
+  0%   { transform: scale(0.08); opacity: 0; }
+  10%  { transform: scale(0.32); opacity: 0.98; }
+  38%  { transform: scale(1); opacity: 0.95; }
+  66%  { transform: scale(1.18); opacity: 0.42; }
+  84%, 100% { transform: scale(1.28); opacity: 0; }
+}
+
+@keyframes newYearFireworkRing {
+  0%, 12% { transform: scale(0.18) rotate(0deg); opacity: 0; }
+  26%     { transform: scale(0.76) rotate(8deg); opacity: 0.95; }
+  58%     { transform: scale(1.16) rotate(18deg); opacity: 0.6; }
+  86%, 100% { transform: scale(1.34) rotate(24deg); opacity: 0; }
+}
+
+@keyframes newYearFireworkCore {
+  0%   { transform: scale(0.2); opacity: 0; }
+  12%  { transform: scale(1.25); opacity: 1; }
+  34%  { transform: scale(0.75); opacity: 0.65; }
+  60%, 100% { transform: scale(0.3); opacity: 0; }
+}
+
+@keyframes newYearSparklePulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.68) rotate(0deg); }
+  50%      { opacity: 1; transform: scale(1.18) rotate(22deg); }
+}
+
+@keyframes newYearChampagneBubble {
+  0%   { transform: translate3d(0, 0, 0) scale(0.7); opacity: 0; }
+  20%  { opacity: 0.95; }
+  80%  { opacity: 0.7; }
+  100% { transform: translate3d(var(--bubble-dx, 2px), -18px, 0) scale(1.15); opacity: 0; }
+}
+
+@keyframes newYearBalloonBob {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-2.5deg); }
+  50%      { transform: translate3d(0, -4.5px, 0) rotate(2.5deg); }
+}
+
+@keyframes newYearCharmSway {
+  0%, 100% { transform: rotate(-5deg); }
+  50%      { transform: rotate(5deg); }
+}
+
+@keyframes newYearShimmer {
+  0%, 100% { opacity: 0.22; transform: translateX(-18px) skewX(-18deg); }
+  50%      { opacity: 0.85; transform: translateX(26px) skewX(-18deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
